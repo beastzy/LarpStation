@@ -1857,7 +1857,7 @@ impl Home {
 
 // Load artwork and sound before the dashboard entrance without blocking scanout.
 pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, active: bool, reset_volume: bool) {
-    state.home.audio = Some(Audio::start(&state.home.root));
+    state.home.audio = Some(Audio::start(&state.home.root, reset_volume));
     state.home.set_audio_active(active);
     status::monitor(state);
     updates::install(state);

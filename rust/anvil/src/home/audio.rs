@@ -85,18 +85,23 @@ pub(super) struct Audio {
 }
 
 enum Message {
+    OutputReady,
     Cue(Cue, Instant),
     Mix(f32, f32),
 }
 
 impl Audio {
-    pub(super) fn start(root: &Path) -> Self {
+    pub(super) fn start(root: &Path, native: bool) -> Self {
         let (send, receive) = mpsc::channel();
         let sfx = root.join("assets/sfx");
         let ready = Arc::new(AtomicBool::new(false));
         let worker_ready = ready.clone();
-        thread::spawn(move || run(sfx, receive, worker_ready));
+        thread::spawn(move || run(sfx, receive, worker_ready, native));
         Self { sender: send, ready }
+    }
+
+    pub(super) fn output_ready(&self) {
+        let _ = self.sender.send(Message::OutputReady);
     }
 
     pub(super) fn cue(&self, cue: Cue) {
@@ -152,6 +157,10 @@ extern "C" {
 extern "C" {
     fn SDL_InitSubSystem(flags: u32) -> bool;
     fn SDL_QuitSubSystem(flags: u32);
+    fn SDL_SetHint(key: *const c_char, value: *const c_char) -> bool;
+    fn SDL_ResetHint(key: *const c_char) -> bool;
+    fn SDL_GetCurrentAudioDriver() -> *const c_char;
+    fn SDL_GetAudioDeviceName(device: u32) -> *const c_char;
     fn SDL_GetError() -> *const c_char;
     fn SDL_OpenAudioDevice(device: u32, spec: *const AudioSpec) -> u32;
     fn SDL_CloseAudioDevice(device: u32);
@@ -209,12 +218,33 @@ impl Drop for Track {
 
 struct Device(u32);
 
+fn pulse_session() -> bool {
+    std::env::var_os("SDL_AUDIO_DRIVER").is_none()
+        && std::env::var_os("SDL_AUDIODRIVER").is_none()
+        && (std::env::var_os("PULSE_SERVER").is_some()
+            || std::env::var_os("XDG_RUNTIME_DIR")
+                .is_some_and(|dir| Path::new(&dir).join("pulse/native").exists()))
+}
+
 impl Device {
-    fn open() -> Option<Self> {
+    fn open(prefer_pulse: bool) -> Option<Self> {
         unsafe {
-            if SDL_InitSubSystem(AUDIO) {
+            // Follow the same server as the volume controls. Keep the hint local
+            // to SDL initialization and fall back to autodetection on failure.
+            let key = c"SDL_AUDIO_DRIVER".as_ptr();
+            let hinted = prefer_pulse && SDL_SetHint(key, c"pulseaudio".as_ptr());
+            let initialized = SDL_InitSubSystem(AUDIO);
+            if hinted {
+                SDL_ResetHint(key);
+            }
+            if initialized {
                 let id = SDL_OpenAudioDevice(DEFAULT_PLAYBACK, ptr::null());
                 if id != 0 {
+                    let driver = SDL_GetCurrentAudioDriver();
+                    let name = SDL_GetAudioDeviceName(id);
+                    if !driver.is_null() && !name.is_null() {
+                        tracing::info!(driver = ?CStr::from_ptr(driver), output = ?CStr::from_ptr(name), "PS5-WC audio connected");
+                    }
                     return Some(Self(id));
                 }
                 SDL_QuitSubSystem(AUDIO);
@@ -251,9 +281,9 @@ impl Stream {
         unsafe { SDL_SetAudioStreamGain(self.0.as_ptr(), value * FULL_VOLUME_GAIN) };
     }
 
-    fn append(&self, samples: &[f32]) {
+    fn append(&self, samples: &[f32]) -> bool {
         if samples.is_empty() {
-            return;
+            return true;
         }
         unsafe {
             SDL_PutAudioStreamData(
@@ -261,7 +291,7 @@ impl Stream {
                 samples.as_ptr().cast(),
                 std::mem::size_of_val(samples) as i32,
             )
-        };
+        }
     }
 }
 
@@ -288,7 +318,17 @@ fn ramp(current: f32, target: f32, elapsed: Duration) -> f32 {
     current + (target - current).clamp(-step, step)
 }
 
-fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>) {
+// A bound stream can survive a server disconnect without consuming any
+// more samples. Only time a full queue while music is supposed to play.
+fn stalled(full_since: &mut Option<Instant>, now: Instant, full: bool) -> bool {
+    if !full {
+        *full_since = None;
+        return false;
+    }
+    now.duration_since(*full_since.get_or_insert(now)) >= Duration::from_secs(2)
+}
+
+fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>, native: bool) {
     let mut theme = Track::open(&root.join("PS5_Home_Menu.mp3"));
     let effects: HashMap<_, _> = Cue::ALL
         .into_iter()
@@ -342,8 +382,28 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
     });
     let mut samples = vec![0.0; chunk];
     let mut next_device_attempt = Instant::now();
+    // Reuse the existing native session sink probe. Never wait indefinitely
+    // for pactl on minimal distributions or delay nested and explicit drivers.
+    let mut waiting = native && pulse_session();
+    if waiting {
+        next_device_attempt += Duration::from_secs(2);
+    }
+    let mut full_since = None;
+    let mut reconnect = false;
     let mut attempts = 0;
     loop {
+        if reconnect {
+            tracing::warn!("PS5-WC audio output stopped responding, reconnecting");
+            ready.store(false, Ordering::Release);
+            streams.clear();
+            music = None;
+            device = None;
+            playing = false;
+            full_since = None;
+            reconnect = false;
+            attempts = 0;
+            next_device_attempt = Instant::now() + Duration::from_millis(250);
+        }
         let timeout = if device.is_none() {
             Some(next_device_attempt.saturating_duration_since(Instant::now()))
         } else if music.is_some() && level != requested {
@@ -365,6 +425,16 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
             }
         };
         match message {
+            Some(Message::OutputReady) => {
+                if waiting {
+                    waiting = false;
+                    next_device_attempt = Instant::now();
+                    // If the timeout opened a fallback before the server
+                    // had a real sink, reconnect to the now usable output.
+                    reconnect = device.is_some();
+                    continue;
+                }
+            }
             Some(Message::Mix(target, volume)) => {
                 if target != requested {
                     last_step = Instant::now();
@@ -381,11 +451,18 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
             None => (),
         }
         if device.is_none() && Instant::now() >= next_device_attempt {
-            device = Device::open();
+            device = Device::open(attempts < 4 && pulse_session());
             attempts += 1;
-            next_device_attempt = Instant::now() + Duration::from_millis(if attempts < 4 { 100 } else { 750 });
+            next_device_attempt =
+                Instant::now() + Duration::from_millis(if attempts < 4 { 100 } else { 750 });
             if let Some(device) = &device {
-                music = theme.as_ref().and_then(|track| Stream::new(&track.spec(), 0.25));
+                music = theme
+                    .as_ref()
+                    .and_then(|track| Stream::new(&track.spec(), 0.25 * level));
+                if theme.is_some() && music.is_none() {
+                    reconnect = true;
+                    continue;
+                }
                 for cue in [Cue::Home, Cue::Peripherals] {
                     if let Some(stream) = effects.get(&cue).and_then(|effect| effect.bind(device)) {
                         streams.insert(cue, stream);
@@ -413,6 +490,9 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
             if let std::collections::hash_map::Entry::Vacant(entry) = streams.entry(cue) {
                 if let Some(stream) = effect.bind(device) {
                     entry.insert(stream);
+                } else {
+                    reconnect = true;
+                    break;
                 }
             }
             if let Some(stream) = streams.get(&cue) {
@@ -424,8 +504,10 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
                     unsafe { SDL_ClearAudioStream(stream.0.as_ptr()) };
                 }
                 stream.gain(effect.gain * effects_level);
-                stream.append(&effect.data);
-                unsafe { SDL_FlushAudioStream(stream.0.as_ptr()) };
+                if !stream.append(&effect.data) || !unsafe { SDL_FlushAudioStream(stream.0.as_ptr()) } {
+                    reconnect = true;
+                    break;
+                }
                 tracing::debug!(?cue, "Queued Console DE sound");
             }
         }
@@ -439,19 +521,31 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
             if (level > 0.0) != playing {
                 if level > 0.0 {
                     playing = music.bind(device);
+                    if !playing {
+                        reconnect = true;
+                        continue;
+                    }
                 } else {
                     unsafe { SDL_UnbindAudioStream(music.0.as_ptr()) };
                     playing = false;
                 }
             }
-            if playing
-                && unsafe { SDL_GetAudioStreamQueued(music.0.as_ptr()) } < std::mem::size_of_val(samples.as_slice()) as i32
-            {
+            let queued = if playing {
+                unsafe { SDL_GetAudioStreamQueued(music.0.as_ptr()) }
+            } else {
+                0
+            };
+            let full = queued >= std::mem::size_of_val(samples.as_slice()) as i32;
+            if queued < 0 || stalled(&mut full_since, Instant::now(), full) {
+                reconnect = true;
+                continue;
+            }
+            if playing && !full {
                 let mut read = track.read(&mut samples);
                 if read == 0 && track.rewind() {
                     read = track.read(&mut samples);
                 }
-                music.append(&samples[..read]);
+                reconnect |= !music.append(&samples[..read]);
             }
         }
     }
@@ -460,6 +554,18 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stalled_output_requires_two_seconds_without_a_refill() {
+        let mut since = None;
+        let start = Instant::now();
+        let later = |ms| start + Duration::from_millis(ms);
+        assert!(!stalled(&mut since, start, true));
+        assert!(!stalled(&mut since, later(1999), true));
+        assert!(!stalled(&mut since, later(2000), false));
+        assert!(!stalled(&mut since, later(8000), true));
+        assert!(stalled(&mut since, later(10000), true));
+    }
 
     #[test]
     fn fades_reverse_without_jumping_and_stop_at_target() {

@@ -267,6 +267,7 @@ fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &
 }
 
 enum Update {
+    OutputReady,
     Snapshot(Snapshot),
     Error(&'static str),
     Volume(VolumeNotice),
@@ -316,6 +317,9 @@ fn watch(
         if reset_attempts > 0 && Instant::now() >= reset_at {
             reset_attempts -= 1;
             if reset_output_level().is_some() {
+                if updates.send(Update::OutputReady).is_err() {
+                    return;
+                }
                 reset_attempts = 0;
             }
             reset_at = Instant::now() + Duration::from_millis(750);
@@ -346,6 +350,11 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg(update) = event {
             match update {
+                Update::OutputReady => {
+                    if let Some(audio) = &state.home.audio {
+                        audio.output_ready();
+                    }
+                }
                 Update::Snapshot(snapshot) => {
                     state.home.services = snapshot;
                     state.home.changed();
