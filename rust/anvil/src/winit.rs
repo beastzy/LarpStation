@@ -353,7 +353,9 @@ pub fn run_winit() {
             #[cfg(feature = "debug")]
             let mut renderdoc = state.renderdoc.as_mut();
 
-            let age = if *full_redraw > 0 {
+            // The nested host can retain stale damage behind the scaling tiles.
+            // Repaint the full surface only during the short greeter entrance.
+            let age = if *full_redraw > 0 || home.greeter_entrance_active() {
                 0
             } else {
                 backend.buffer_age().unwrap_or(0)
