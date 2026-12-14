@@ -267,7 +267,6 @@ fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &
 }
 
 enum Update {
-    OutputReady,
     Snapshot(Snapshot),
     Error(&'static str),
     Volume(VolumeNotice),
@@ -277,10 +276,11 @@ fn watch(
     requests: Receiver<Request>,
     updates: smithay::reexports::calloop::channel::Sender<Update>,
     reset_volume: bool,
+    audio: Option<super::audio::Audio>,
 ) {
     let mut active = false;
     let mut cached = Snapshot::default();
-    let mut reset_attempts = if reset_volume { 8 } else { 0 };
+    let mut reset_attempts = if reset_volume { 11 } else { 0 };
     let mut reset_at = Instant::now();
     loop {
         let timeout = if reset_attempts > 0 {
@@ -317,12 +317,12 @@ fn watch(
         if reset_attempts > 0 && Instant::now() >= reset_at {
             reset_attempts -= 1;
             if reset_output_level().is_some() {
-                if updates.send(Update::OutputReady).is_err() {
-                    return;
+                if let Some(audio) = &audio {
+                    audio.output_ready();
                 }
                 reset_attempts = 0;
             }
-            reset_at = Instant::now() + Duration::from_millis(750);
+            reset_at = Instant::now() + Duration::from_millis(if reset_attempts > 6 { 150 } else { 750 });
         }
         if active {
             let snapshot = Snapshot {
@@ -350,11 +350,6 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg(update) = event {
             match update {
-                Update::OutputReady => {
-                    if let Some(audio) = &state.home.audio {
-                        audio.output_ready();
-                    }
-                }
                 Update::Snapshot(snapshot) => {
                     state.home.services = snapshot;
                     state.home.changed();
@@ -372,7 +367,9 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     }
     let (send, requests) = mpsc::channel();
     state.home.service_requests = Some(send);
-    thread::spawn(move || watch(requests, updates, reset_volume));
+    // Notify the mixer directly even while the main loop is initializing DRM.
+    let audio = state.home.audio.clone();
+    thread::spawn(move || watch(requests, updates, reset_volume, audio));
 }
 
 #[cfg(test)]

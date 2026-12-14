@@ -74,7 +74,7 @@ impl Cue {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Audio {
     sender: Sender<Message>,
 }
@@ -317,6 +317,49 @@ fn stalled(full_since: &mut Option<Instant>, now: Instant, full: bool) -> bool {
     now.duration_since(*full_since.get_or_insert(now)) >= Duration::from_secs(2)
 }
 
+// SDDM and the compositor run in different login sessions. Their monotonic
+// clocks share a boot epoch, including time spent opening the new output.
+fn resume_frame(marker: &str, now: i64, info: &SfInfo) -> Option<i64> {
+    let (submitted, origin) = marker.split_once(' ')?;
+    let submitted = submitted.parse::<i64>().ok()?;
+    let origin = origin.parse::<i64>().ok()?;
+    if origin < 0 || origin > submitted || submitted > now || now - submitted > 60_000
+        || info.frames <= 0 || info.sample_rate <= 0 || info.seekable == 0
+    {
+        return None;
+    }
+    let elapsed = i128::from(now - origin) * i128::from(info.sample_rate) / 1000;
+    Some((elapsed % i128::from(info.frames)) as i64)
+}
+
+fn greeter_frame(info: &SfInfo) -> Option<i64> {
+    use smithay::reexports::rustix::{
+        fs::{open, Mode, OFlags},
+        time::{clock_gettime, ClockId},
+    };
+    use std::{fs::File, io::Read, os::unix::fs::MetadataExt};
+
+    let seat = std::env::var("XDG_SEAT").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "seat0".into());
+    if seat.len() > 64 || seat.contains('/') {
+        return None;
+    }
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let file = File::from(open(format!("/dev/shm/ps5-wc-music-{seat}"), flags, Mode::empty()).ok()?);
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > 64 || meta.mode() & 0o022 != 0 {
+        return None;
+    }
+    let accounts = std::fs::read_to_string("/etc/passwd").ok()?;
+    let uid = accounts.lines().find(|line| line.starts_with("sddm:"))?.split(':').nth(2)?;
+    if uid.parse::<u32>().ok()? != meta.uid() {
+        return None;
+    }
+    let mut marker = String::new();
+    file.take(65).read_to_string(&mut marker).ok()?;
+    let now = clock_gettime(ClockId::Monotonic);
+    resume_frame(&marker, now.tv_sec * 1000 + i64::from(now.tv_nsec) / 1_000_000, info)
+}
+
 fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let mut theme = Track::open(&root.join("PS5_Home_Menu.mp3"));
     let effects: HashMap<_, _> = Cue::ALL
@@ -359,6 +402,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let mut music = None;
     let mut streams = HashMap::<Cue, Stream>::new();
     let mut playing = false;
+    let mut handoff = native && std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
     let mut requested = 0.0;
     let mut level = 0.0;
     let mut effects_level = 1.0;
@@ -508,6 +552,13 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             if (level > 0.0) != playing {
                 if level > 0.0 {
                     playing = music.bind(device);
+                    if playing && std::mem::take(&mut handoff) {
+                        if let Some(frame) = greeter_frame(&track.info) {
+                            if unsafe { sf_seek(track.file.as_ptr(), frame, 0) } != frame {
+                                track.rewind();
+                            }
+                        }
+                    }
                     if !playing {
                         reconnect = true;
                         continue;
@@ -541,6 +592,16 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn greeter_music_advances_through_login_and_wraps_at_song_end() {
+        let info = SfInfo { frames: 441_000, sample_rate: 44_100, seekable: 1, ..Default::default() };
+        assert_eq!(resume_frame("4000 1000", 4500, &info), Some(154_350));
+        assert_eq!(resume_frame("20500 1000", 21250, &info), Some(11_025));
+        for marker in ["", "1 0", "70000 80000", "90000 0", "70000 -1", "3 4 5"] {
+            assert_eq!(resume_frame(marker, 80000, &info), None);
+        }
+    }
 
     #[test]
     fn stalled_output_requires_two_seconds_without_a_refill() {

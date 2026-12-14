@@ -8,14 +8,10 @@ const INFO_DELAY: f64 = 0.5;
 const INFO_DURATION: f64 = 1.5;
 const ENTRANCE_START: f64 = WELCOME_DURATION + REVEAL_PAUSE;
 const GREETER_ENTRANCE_START: f64 = 0.07;
-// Overlap the reveals only after SDDM. Keep normal carousel navigation
-// and the standalone Welcome timeline unchanged.
-const GREETER_SLIDE: f64 = 1.0;
-const GREETER_CAROUSEL_END: f64 = GREETER_ENTRANCE_START + GREETER_SLIDE;
-const GREETER_HEADER_START: f64 = 0.38;
-const GREETER_NOTICES_START: f64 = GREETER_HEADER_START + 0.42;
-const GREETER_INFO_START: f64 = GREETER_NOTICES_START + 0.08;
-const GREETER_END: f64 = GREETER_INFO_START + 0.48;
+const GREETER_CAROUSEL_END: f64 = GREETER_ENTRANCE_START + ENTRANCE_DURATION;
+const GREETER_NOTICES_START: f64 = GREETER_CAROUSEL_END + HEADER_DURATION;
+const GREETER_INFO_START: f64 = GREETER_NOTICES_START + INFO_DELAY;
+const GREETER_END: f64 = GREETER_INFO_START + 0.64;
 const HEADER_START: f64 = ENTRANCE_START + ENTRANCE_DURATION;
 const NOTICES_START: f64 = HEADER_START + HEADER_DURATION;
 const END: f64 = NOTICES_START + INFO_DELAY + INFO_DURATION;
@@ -119,8 +115,8 @@ impl Intro {
             return Some(Phase {
                 welcome: None,
                 entrance: (elapsed < GREETER_CAROUSEL_END)
-                    .then_some((elapsed - GREETER_ENTRANCE_START).max(0.0) * ENTRANCE_DURATION / GREETER_SLIDE),
-                header: fade(GREETER_HEADER_START, GREETER_NOTICES_START - GREETER_HEADER_START),
+                    .then_some((elapsed - GREETER_ENTRANCE_START).max(0.0)),
+                header: fade(GREETER_CAROUSEL_END, HEADER_DURATION),
                 info: fade(GREETER_INFO_START, GREETER_END - GREETER_INFO_START),
             });
         }

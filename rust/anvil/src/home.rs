@@ -1859,6 +1859,11 @@ impl Home {
     }
 }
 
+pub(crate) fn start_login_audio<B: Backend + 'static>(state: &mut AnvilState<B>, active: bool) {
+    state.home.set_audio_active(active);
+    services::install(state, true);
+}
+
 // Load artwork and sound before the dashboard entrance without blocking scanout.
 pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, active: bool, reset_volume: bool) {
     if state.home.audio.is_none() {
@@ -1868,7 +1873,9 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     status::monitor(state);
     updates::install(state);
     notifications::install(state);
-    services::install(state, reset_volume);
+    if state.home.service_requests.is_none() {
+        services::install(state, reset_volume);
+    }
     hubs::install(state);
     crate::recording::install(state);
     crate::capture::install(state);

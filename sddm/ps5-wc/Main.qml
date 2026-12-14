@@ -129,6 +129,9 @@ Rectangle {
         const name = loginName || manual.text.trim()
         const secret = password.text
         password.clear()
+        // Login must also work with an older audio plugin during an update.
+        if (controller.item && typeof controller.item.sound.handoffMusic === "function")
+            controller.item.sound.handoffMusic()
         sddm.login(name, secret, sessions.currentIndex)
     }
 

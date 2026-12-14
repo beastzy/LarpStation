@@ -355,7 +355,12 @@ pub fn run_udev() -> Result<(), String> {
     let mut state = AnvilState::init_with_home(display, event_loop.handle(), data, true, home);
     state.controller_active = state.backend_data.session.is_active();
     // Read Steam and desktop entries and decode sound while DRM initializes.
-    let catalog = greeter_handoff.then(|| state.home.preload_catalog());
+    let catalog = greeter_handoff.then(|| {
+        let catalog = state.home.preload_catalog();
+        let active = state.controller_active;
+        crate::home::start_login_audio(&mut state, active);
+        catalog
+    });
 
     /*
      * Initialize the udev backend

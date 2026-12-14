@@ -1338,14 +1338,14 @@ mod tests {
         assert!(carousel.len() > 1);
         assert_eq!(carousel.last().unwrap().id(), wallpaper_only[0].id());
         assert!(home.intro.home_cue);
+        let header = at(&mut home, ready + Duration::from_millis(2250));
         assert!(!home.intro.notices, "the peripheral cue must wait for the header fade");
-        at(&mut home, ready + Duration::from_millis(830));
+        at(&mut home, ready + Duration::from_millis(2430));
         assert!(home.intro.notices);
-        let phase = home.intro.phase(ready + Duration::from_millis(950)).unwrap();
-        assert!(phase.entrance.is_some() && phase.header == 1.0 && phase.info > 0.0);
-        let with_cards = at(&mut home, ready + Duration::from_millis(1400));
-        assert!(home.intro.done);
-        assert!(with_cards.len() > carousel.len());
+        let notices = at(&mut home, ready + Duration::from_millis(2600));
+        assert!(notices.len() > header.len());
+        let with_cards = at(&mut home, ready + Duration::from_millis(3400));
+        assert!(with_cards.len() > notices.len());
         assert_eq!(with_cards.last().unwrap().id(), wallpaper_only[0].id());
     }
 

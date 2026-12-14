@@ -10,6 +10,9 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QTemporaryFile>
+#include <cstdio>
+#include <ctime>
 #include <QUrl>
 #include <QWindow>
 #include <QQmlExtensionPlugin>
@@ -193,6 +196,33 @@ private:
     }
 
 public:
+    // Publish only a seat-local song clock, never login details. The user
+    // session has its own audio server and cannot inherit our SDL stream.
+    Q_INVOKABLE void handoffMusic() const {
+        if (!player)
+            return;
+        if (qgetenv("XDG_SESSION_CLASS") != "greeter") {
+            const auto *account = getpwuid(geteuid());
+            if (!account || QByteArray(account->pw_name) != "sddm")
+                return;
+        }
+        const auto origin = player->musicOrigin.load();
+        if (origin < 0)
+            return;
+        auto seat = qgetenv("XDG_SEAT");
+        if (seat.isEmpty())
+            seat = "seat0";
+        if (seat.size() > 64 || seat.contains('/'))
+            return;
+        const QByteArray path = "/dev/shm/ps5-wc-music-" + seat;
+        const auto data = QByteArray::number(nowMs()) + ' ' + QByteArray::number(origin);
+        QTemporaryFile file(QString::fromLatin1(path) + ".XXXXXX");
+        if (file.open() && file.write(data) == data.size() && file.flush()
+            && file.setPermissions(QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther)
+            && ::rename(QFile::encodeName(file.fileName()).constData(), path.constData()) == 0)
+            file.setAutoRemove(false);
+    }
+
     Q_INVOKABLE void cue(const QString &name) {
         if (player && player != this) {
             player->cue(name);
@@ -399,6 +429,15 @@ private:
         return true;
     }
 
+    static qint64 nowMs() {
+        timespec ts{};
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        return qint64(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+    }
+
+    std::atomic<qint64> musicOrigin{-1};
+    sf_count_t musicFrames = 0;
+
     void readMusic(float *samples, sf_count_t frames) {
         while (frames > 0) {
             auto count = sf_readf_float(track, samples, frames);
@@ -408,6 +447,7 @@ private:
                 std::fill_n(samples, frames * channels, 0.0f);
                 return;
             }
+            musicFrames += count;
             samples += count * channels;
             frames -= count;
         }
@@ -493,6 +533,10 @@ private:
                         qWarning("PS5-WC login audio queue: %s", SDL_GetError());
                         return;
                     }
+                    // Exclude buffered frames and the boot-only portion of the crossfade.
+                    const auto audible = musicFrames - queued / (int(sizeof(float)) * channels);
+                    if (audible > 0)
+                        musicOrigin.store(nowMs() - audible * 1000 / sampleRate);
                     while (queued < 3 * chunkBytes && !stopping.load()) {
                         mixChunk();
                         if (!SDL_PutAudioStreamData(music, buffer.data(), chunkBytes)) {
@@ -515,6 +559,8 @@ private:
         stopping.store(true);
         if (playback.joinable())
             playback.join();
+        musicOrigin.store(-1);
+        musicFrames = 0;
         if (music) {
             SDL_DestroyAudioStream(music);
             music = nullptr;
