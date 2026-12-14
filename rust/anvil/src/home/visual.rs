@@ -65,6 +65,7 @@ impl CarouselPose {
 }
 
 const RAPID_SELECTION_INTERVAL: Duration = Duration::from_millis(155);
+const BACKDROP_FADE: Duration = Duration::from_millis(450);
 const BACKDROP_SETTLE_DELAY: Duration = Duration::from_millis(250);
 
 #[derive(Debug)]
@@ -122,7 +123,7 @@ impl CarouselMotion {
         if self.reduced_motion {
             return 1.0;
         }
-        let fraction = ((elapsed - BACKDROP_SETTLE_DELAY).as_secs_f64() / 0.18).min(1.0);
+        let fraction = ((elapsed - BACKDROP_SETTLE_DELAY).as_secs_f64() / BACKDROP_FADE.as_secs_f64()).min(1.0);
         fraction * fraction * (3.0 - 2.0 * fraction)
     }
 
@@ -1270,7 +1271,8 @@ mod carousel_motion_tests {
         let deadline = third_input + Duration::from_millis(250);
         assert_eq!(third.backdrop_progress(deadline - sample), 0.0);
         assert!(third.backdrop_progress(deadline + sample) > 0.0);
-        assert!(!third.active(deadline + Duration::from_millis(180)));
+        assert!((third.backdrop_progress(deadline + BACKDROP_FADE / 2) - 0.5).abs() < 1e-6);
+        assert!(!third.active(deadline + BACKDROP_FADE));
 
         let reduced = CarouselMotion::new(previous, 2, second_input, Page::Games, None, true);
         assert_eq!(reduced.pose(second_input).grow, CarouselPose::resting(2).grow);

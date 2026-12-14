@@ -9,6 +9,7 @@ mod intro;
 mod library;
 mod launch;
 mod native;
+mod notifications;
 mod scene;
 mod search_keyboard;
 mod services;
@@ -168,7 +169,10 @@ pub struct Home {
     high_contrast: bool,
     swap_confirm: bool,
     do_not_disturb: bool,
+    desktop_notifications: bool,
     notifications: VecDeque<String>,
+    banner: Option<(String, Instant, u64)>,
+    clock_text: Option<(u64, String)>,
     last_capture: Option<PathBuf>,
     gpu: usize,
     action_focus: usize,
@@ -188,7 +192,7 @@ pub struct Home {
     pub(crate) launch: Option<launch::Launch>,
     audio: Option<Audio>,
     audio_active: bool,
-    music_playing: bool,
+    mix: [u8; 2],
     status: Status,
     particles: Vec<Particle>,
     view_height: f64,
@@ -200,7 +204,12 @@ pub struct Home {
     control_opened: Option<Instant>,
     control_panel: Option<control::Panel>,
     control_row: usize,
-    control_windows: Vec<String>,
+    pub(crate) control_game: Option<String>,
+    control_windows: Vec<(String, &'static str)>,
+    dock: [control::Control; CONTROL.len()],
+    editing_dock: Option<([control::Control; CONTROL.len()], usize)>,
+    panel_opened: Option<Instant>,
+    confirming_close: bool,
     control_close_window: bool,
     control_music_focused: bool,
     control_parent: Option<control::Panel>,
@@ -251,11 +260,19 @@ impl Home {
         let reduced_motion = read_toggle("reduced_motion");
         let high_contrast = read_toggle("high_contrast");
         let swap_confirm = read_toggle("swap_confirm");
+        let desktop_notifications = read_toggle("desktop_notifications");
         let do_not_disturb = read_toggle("do_not_disturb");
+        let mix = ["music_volume", "effects_volume"].map(|file| {
+            fs::read_to_string(root.join(file)).ok()
+                .and_then(|raw| raw.trim().parse::<u8>().ok())
+                .filter(|level| *level <= 100).unwrap_or(100)
+        });
         let mut intro = Intro::default();
         intro.done = reduced_motion;
         intro.greeter_entrance = std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
         intro.notices = reduced_motion;
+        let dock = fs::read_to_string(root.join("control_order")).ok()
+            .and_then(|raw| control::parse_order(&raw)).unwrap_or(CONTROL);
         let profile = visual::profile(&root);
         let favorites = favorites::Favorites::read(&root);
         let hubs = hubs::Hubs::load(&root);
@@ -286,7 +303,10 @@ impl Home {
             high_contrast,
             swap_confirm,
             do_not_disturb,
+            desktop_notifications,
             notifications: VecDeque::new(),
+            banner: None,
+            clock_text: None,
             last_capture: None,
             gpu,
             action_focus: 0,
@@ -306,7 +326,7 @@ impl Home {
             launch: None,
             audio: None,
             audio_active: false,
-            music_playing: false,
+            mix,
             status: Status::default(),
             particles: visual::particles(),
             view_height: visual::DESIGN_HEIGHT,
@@ -318,7 +338,12 @@ impl Home {
             control_opened: None,
             control_panel: None,
             control_row: 0,
+            control_game: None,
             control_windows: Vec::new(),
+            dock,
+            editing_dock: None,
+            panel_opened: None,
+            confirming_close: false,
             control_close_window: false,
             control_music_focused: false,
             control_parent: None,
@@ -380,8 +405,8 @@ impl Home {
         self.reset_control();
         self.launch = None;
         self.visible = true;
-        self.sync_music();
         self.overlay = Overlay::None;
+        self.sync_music();
         self.action_focus = 0;
         self.header_focus = None;
         self.reset_welcome_focus();
@@ -404,6 +429,10 @@ impl Home {
         if self.control_open() {
             self.watch_services(false);
         }
+        self.cancel_dock_edit();
+        self.confirming_close = false;
+        self.panel_opened = None;
+        self.control_game = None;
         self.control_opened = None;
         self.control_panel = None;
         self.control_power = None;
@@ -416,8 +445,8 @@ impl Home {
         if self.control_open() {
             self.reset_control();
             self.visible = self.home_before_control;
-            self.sync_music();
             self.overlay = self.overlay_before_control;
+            self.sync_music();
             self.cue(Cue::ControlClose);
             self.changed();
             return if self.visible { HomeAction::None } else { HomeAction::ResumeControl };
@@ -426,9 +455,10 @@ impl Home {
         self.overlay_before_control = self.overlay;
         self.overlay = Overlay::Control;
         self.scale_menu = None;
-        self.control = 0;
+        self.sync_music();
         self.control_opened = Some(Instant::now());
         self.watch_services(true);
+        self.refresh_welcome();
         self.cue(Cue::ControlOpen);
         self.changed();
         HomeAction::None
@@ -669,6 +699,23 @@ impl Home {
                 return HomeAction::CheckUpdates;
             }
             (0, 4) => return HomeAction::OpenDisplays,
+            (7, 0) => {
+                self.do_not_disturb = !self.do_not_disturb;
+                self.banner = None;
+                self.persist_toggle("do_not_disturb", self.do_not_disturb);
+            }
+            (7, 1) => {
+                self.desktop_notifications = !self.desktop_notifications;
+                self.persist_toggle("desktop_notifications", self.desktop_notifications);
+            }
+            (6, index @ 0..=1) => {
+                let level = (self.mix[index] as isize + direction * 5).clamp(0, 100) as u8;
+                if level != self.mix[index] {
+                    self.mix[index] = level;
+                    self.sync_music();
+                    self.persist_setting(["music_volume", "effects_volume"][index], &level.to_string());
+                }
+            }
             (5, 0) => self.open_welcome_hub(),
             (5, 1) => self.customize_welcome(),
             (5, 2) => self.open_collections(),
@@ -727,6 +774,9 @@ impl Home {
                         .find_map(|row| row.strip_prefix("VmRSS:").map(|s| s.trim().to_owned()))
                 })
                 .unwrap_or_default(),
+            (7, 0) => if self.do_not_disturb { "On" } else { "Off" }.into(),
+            (7, 1) => if self.desktop_notifications { "On" } else { "Off" }.into(),
+            (6, 0..=1) => format!("{} %", self.mix[index]),
             (3, 3) => std::process::id().to_string(),
             (4, 0) => if self.reduced_motion { "On" } else { "Off" }.into(),
             (4, 1) => if self.high_contrast { "On" } else { "Off" }.into(),
@@ -812,7 +862,7 @@ impl Home {
             }
             Keysym::Left
                 if self.settings_options
-                    && (self.category == 4
+                    && (matches!(self.category, 4 | 6 | 7)
                         || (self.category == 0 && (1..=3).contains(&self.setting))) =>
             {
                 return self.activate_setting(-1)
@@ -820,7 +870,7 @@ impl Home {
             Keysym::Left => self.settings_options = false,
             Keysym::Right
                 if self.settings_options
-                    && (self.category == 4 || (self.category == 0 && self.setting <= 3)) =>
+                    && (matches!(self.category, 4 | 6 | 7) || (self.category == 0 && self.setting <= 3)) =>
             {
                 return self.activate_setting(1)
             }
@@ -846,12 +896,15 @@ impl Home {
     }
 
     fn sync_music(&mut self) {
-        let playing = self.visible && self.audio_active && self.launch.is_none();
-        if self.music_playing != playing {
-            self.music_playing = playing;
-            if let Some(audio) = &self.audio {
-                audio.music(playing);
-            }
+        if let Some(audio) = &self.audio {
+            let factor = if !self.audio_active || !self.visible || self.launch.is_some() {
+                0.0
+            } else if self.control_open() {
+                0.45
+            } else {
+                1.0
+            };
+            audio.mix(factor * f32::from(self.mix[0]) / 100., f32::from(self.mix[1]) / 100.);
         }
     }
 
@@ -880,11 +933,18 @@ impl Home {
             return;
         }
         let just_connected = connected && !self.status.controller;
+        let disconnected = !connected && self.status.controller;
+        let low = connected && battery.is_some_and(|n| n <= 15)
+            && self.status.battery.is_some_and(|n| n > 15);
         self.status.controller = connected;
         self.status.battery = battery;
         self.scene.invalidate_welcome_cards();
         self.status.revision = self.status.revision.wrapping_add(1);
-        if just_connected && self.intro.notices {
+        if disconnected && self.intro.notices {
+            self.notify("Controller disconnected", Cue::Notification);
+        } else if low && self.intro.notices {
+            self.notify("Controller battery low", Cue::Notification);
+        } else if just_connected && self.intro.notices {
             self.record_notification("Controller connected");
             self.show_peripherals(true, false, Instant::now());
         }
@@ -964,10 +1024,11 @@ impl Home {
     pub(crate) fn animating(&self) -> bool {
         let now = Instant::now();
         self.launch_is_animating(now)
+            || (!self.reduced_motion && self.banner_alpha(now).is_some_and(|alpha| alpha < 1.))
             || (!self.reduced_motion && self.status.capture_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (!self.reduced_motion && self.status.volume_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (self.overlay == Overlay::Hubs && self.hub_progress(now) < 1.0)
-            || (self.control_open() && self.control_progress(now) < 1.0)
+            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0))
             || self.focus_sheen_phase(now).is_some()
             || (self.visible
                 && (!self.intro.done
@@ -1463,6 +1524,7 @@ impl Home {
         if !enabled
             || (!self.uses_keyboard()
                 && self.launch.is_none()
+                && self.banner_alpha(presentation_time).is_none()
                 && self.status.capture_at(presentation_time).is_none()
                 && self.status.volume_at(presentation_time).is_none())
         {
@@ -1487,9 +1549,12 @@ impl Home {
         self.last_frame_time = Some(now);
         self.advance_intro(now);
         self.check_launch(Instant::now());
-        let local = Local::now();
-        let minute = (local.timestamp() / 60) as u64;
-        let time = local.format("%H:%M").to_string();
+        // The header changes once a minute. Avoid timezone lookups and string
+        // allocation on every animation tick.
+        let minute = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default().as_secs() / 60;
+        let (_, time) = self.clock_text.take().filter(|(stamp, _)| *stamp == minute)
+            .unwrap_or_else(|| (minute, Local::now().format("%H:%M").to_string()));
         let mut scene = std::mem::take(&mut self.scene);
         let elements = scene.render(
             self,
@@ -1500,6 +1565,7 @@ impl Home {
             &time,
             minute,
         );
+        self.clock_text = Some((minute, time));
         self.scene = scene;
         elements
     }
@@ -1795,6 +1861,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     state.home.set_audio_active(active);
     status::monitor(state);
     updates::install(state);
+    notifications::install(state);
     services::install(state, reset_volume);
     hubs::install(state);
     crate::recording::install(state);
@@ -1895,7 +1962,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     });
 }
 
-const SETTINGS: [(&str, &[&str]); 6] = [
+const SETTINGS: [(&str, &[&str]); 8] = [
     (
         "Display",
         &[
@@ -1930,6 +1997,8 @@ const SETTINGS: [(&str, &[&str]); 6] = [
             "Media Gallery",
         ],
     ),
+    ("Sound", &["Home Music", "Sound Effects"]),
+    ("Notifications", &["Do Not Disturb", "App Alerts (next login)"]),
 ];
 
 fn read_choice<T: Copy + PartialEq + std::str::FromStr>(

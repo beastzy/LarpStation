@@ -8,7 +8,7 @@ use super::{
     native::{label, Align},
     services::{Audio, Request},
     visual::{hub_panel_gradient, orbit, paint_hub_panel, Layout, Rect, DESIGN_WIDTH},
-    wrap, Home, HomeAction,
+    Home, HomeAction,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,9 +16,9 @@ pub(super) enum Control {
     Home,
     Switcher,
     Notifications,
-    Friends,
+    Create,
     Music,
-    GameAlerts,
+    Downloads,
     Sound,
     Microphone,
     Controller,
@@ -30,9 +30,9 @@ pub(super) const CONTROL: [Control; 11] = [
     Control::Home,
     Control::Switcher,
     Control::Notifications,
-    Control::Friends,
+    Control::Create,
     Control::Music,
-    Control::GameAlerts,
+    Control::Downloads,
     Control::Sound,
     Control::Microphone,
     Control::Controller,
@@ -46,9 +46,9 @@ impl Control {
             Self::Home => "icons/control_center/cc-home.svg",
             Self::Switcher => "icons/control_center/cc-storage.svg",
             Self::Notifications => "icons/control_center/cc-notifications.svg",
-            Self::Friends => "icons/control_center/cc-friends.svg",
+            Self::Create => "icons/control_center/cc-create.svg",
             Self::Music => "icons/control_center/cc-music.svg",
-            Self::GameAlerts => "icons/control_center/cc-alert.svg",
+            Self::Downloads => "icons/control_center/cc-downloads.svg",
             Self::Sound => "icons/control_center/cc-volume.svg",
             Self::Microphone => "icons/control_center/cc-microphone.svg",
             Self::Controller => "icons/control_center/cc-controller.svg",
@@ -57,14 +57,17 @@ impl Control {
         }
     }
 
-    fn unavailable(self) -> &'static str {
-        match self {
-            Self::Friends => "Friends",
-            Self::GameAlerts => "Game Alerts",
-            Self::Profile => "Profile",
-            _ => unreachable!("an implemented Control Center action"),
-        }
+}
+
+pub(super) fn parse_order(raw: &str) -> Option<[Control; CONTROL.len()]> {
+    let mut order = CONTROL;
+    let mut names = raw.split_whitespace();
+    for item in &mut order {
+        let name = names.next()?;
+        *item = CONTROL.into_iter().find(|candidate| candidate.icon() == name)?;
     }
+    (names.next().is_none() && order[0] == Control::Home && order.last() == Some(&Control::Power)
+        && CONTROL.iter().all(|item| order.contains(item))).then_some(order)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +77,8 @@ pub(super) enum Panel {
     Music,
     Controller,
     Notifications,
+    Profile,
+    Downloads,
     Create,
     Gallery,
 }
@@ -217,7 +222,37 @@ impl Layout {
 }
 
 impl Home {
+    pub(super) fn cancel_dock_edit(&mut self) {
+        if let Some((order, index)) = self.editing_dock.take() {
+            self.dock = order;
+            self.control = index;
+        }
+    }
+
+    fn edit_dock(&mut self, sym: Keysym) {
+        match sym {
+            Keysym::Escape => self.cancel_dock_edit(),
+            Keysym::Left | Keysym::Right => {
+                let next = bounded(self.control, if sym == Keysym::Left { -1 } else { 1 }, CONTROL.len())
+                    .clamp(1, CONTROL.len() - 2);
+                self.dock.swap(self.control, next);
+                self.control = next;
+            }
+            Keysym::Return | Keysym::KP_Enter | Keysym::space | Keysym::Menu => {
+                let order = self.dock.map(Control::icon).join(" ");
+                self.editing_dock = None;
+                self.persist_setting("control_order", &order);
+            }
+            _ => return,
+        }
+        self.changed();
+    }
+
     pub(super) fn click_control(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
+        if self.editing_dock.is_some() {
+            self.edit_dock(Keysym::Escape);
+            return HomeAction::None;
+        }
         if self.control_panel.is_some() {
             return self.click_panel(layout, x, y);
         }
@@ -249,6 +284,10 @@ impl Home {
         if sym == Keysym::F1 {
             return HomeAction::ToggleControl;
         }
+        if self.editing_dock.is_some() {
+            self.edit_dock(sym);
+            return HomeAction::None;
+        }
         if self.control_panel.is_some() {
             return self.press_panel(sym);
         }
@@ -274,11 +313,16 @@ impl Home {
                     }
                     self.control_music_focused = false;
                 }
+                Keysym::Menu if !self.music_card_focused() => {
+                    let previous = (self.dock, self.control);
+                    self.control = self.control.clamp(1, CONTROL.len() - 2);
+                    self.editing_dock = Some(previous);
+                }
                 Keysym::Up => self.control_music_focused = self.services.media.is_some(),
                 Keysym::Down => self.control_music_focused = false,
                 Keysym::Left | Keysym::Right if !self.music_card_focused() => {
                     let delta = if sym == Keysym::Left { -1 } else { 1 };
-                    self.control = wrap(self.control, delta, CONTROL.len());
+                    self.control = bounded(self.control, delta, CONTROL.len());
                     self.notice = None;
                 }
                 Keysym::Return | Keysym::KP_Enter | Keysym::space => {
@@ -296,7 +340,7 @@ impl Home {
     }
 
     fn activate_control(&mut self) -> HomeAction {
-        let item = CONTROL[self.control];
+        let item = self.dock[self.control];
         match item {
             Control::Home => return HomeAction::ShowHome,
             Control::Switcher => {
@@ -309,7 +353,9 @@ impl Home {
             Control::Microphone => self.open_panel(Panel::Audio(Audio::Input)),
             Control::Controller => self.open_panel(Panel::Controller),
             Control::Power => self.control_power = Some(0),
-            item => self.notice = Some(format!("{} is unavailable", item.unavailable())),
+            Control::Create => self.open_create(),
+            Control::Downloads => self.open_panel(Panel::Downloads),
+            Control::Profile => self.open_panel(Panel::Profile),
         }
         self.changed();
         HomeAction::None
@@ -352,7 +398,7 @@ impl Home {
     ) -> Result<(), cairo::Error> {
         let side = layout.y(82.5 * CONTROL_ICON_SCALE);
         let radius = layout.y(CONTROL_FOCUS_RADIUS);
-        for (index, item) in CONTROL.into_iter().enumerate() {
+        for (index, item) in self.dock.into_iter().enumerate() {
             let (x, y) = layout.control_center(index);
             let selected = index == self.control && !self.music_card_focused();
             if selected {
@@ -440,8 +486,18 @@ impl Home {
         }
         self.control_opened.map_or(1.0, |start| {
             let progress =
-                (now.saturating_duration_since(start).as_secs_f64() / 0.17).clamp(0.0, 1.0);
+                (now.saturating_duration_since(start).as_secs_f64() / 0.27).clamp(0.0, 1.0);
             1.0 - (1.0 - progress).powi(3)
+        })
+    }
+
+    pub(super) fn panel_progress(&self, now: Instant) -> f64 {
+        if self.reduced_motion || self.control_panel.is_none() {
+            return 1.;
+        }
+        self.panel_opened.map_or(1., |start| {
+            let t = (now.saturating_duration_since(start).as_secs_f64() / 0.22).min(1.);
+            1. - (1. - t).powi(3)
         })
     }
 
@@ -452,6 +508,9 @@ impl Home {
     }
 
     fn open_panel(&mut self, panel: Panel) {
+        self.cancel_dock_edit();
+        self.panel_opened = Some(Instant::now());
+        self.confirming_close = false;
         self.control_panel = Some(panel);
         self.control_parent = None;
         self.control_row = 0;
@@ -464,7 +523,8 @@ impl Home {
         self.open_panel(Panel::Create);
     }
 
-    pub(crate) fn set_switcher(&mut self, windows: Vec<String>) {
+    pub(crate) fn set_switcher(&mut self, windows: Vec<(String, &'static str)>) {
+        self.confirming_close = false;
         self.control_windows = windows;
         self.control_row = self
             .control_row
@@ -474,6 +534,7 @@ impl Home {
 
     pub(crate) fn remove_switcher_row(&mut self, index: usize) {
         if index < self.control_windows.len() {
+            self.confirming_close = false;
             self.control_windows.remove(index);
             if index < self.control_row {
                 self.control_row -= 1;
@@ -484,6 +545,31 @@ impl Home {
             self.control_close_window = false;
             self.changed();
         }
+    }
+
+    pub(super) fn notify(&mut self, message: &str, cue: super::Cue) {
+        self.record_notification(message);
+        if self.do_not_disturb || !self.audio_active {
+            return;
+        }
+        self.cue(cue);
+        self.changed();
+        self.banner = Some((message.to_owned(), Instant::now(), self.version));
+    }
+
+    pub(super) fn banner_alpha(&self, now: Instant) -> Option<f64> {
+        let (_, start, _) = self.banner.as_ref()?;
+        let t = now.saturating_duration_since(*start).as_secs_f64();
+        if self.do_not_disturb || t >= 3.6 {
+            return None;
+        }
+        Some(if self.reduced_motion { 1. } else { (t / 0.18).min((3.6 - t) / 0.25).min(1.) })
+    }
+
+    pub(super) fn paint_banner(&self, cr: &Context, rect: Rect, message: &str) -> Result<(), cairo::Error> {
+        let Rect(x, y, w, h) = rect;
+        paint_hub_panel(cr, rect, 24.)?;
+        card_line(cr, message, Rect(x + 32., y + h * 0.62, w - 64., h), 33., ON_PANEL, Align::Left)
     }
 
     pub(super) fn record_notification(&mut self, message: &str) {
@@ -518,6 +604,8 @@ impl Home {
                     0
                 }
             }
+            Panel::Downloads => 1,
+            Panel::Profile => 3,
             Panel::Controller => 0,
             Panel::Notifications => self.notifications.len() + 1,
             Panel::Create => 5,
@@ -552,6 +640,9 @@ impl Home {
         if let Some(index) = (0..count.saturating_sub(start).min(VISIBLE_ROWS))
             .find(|&i| card.item(i, layout).contains(x, y))
         {
+            if self.control_row != start + index {
+                self.confirming_close = false;
+            }
             self.control_row = start + index;
             self.control_close_window = panel == Panel::Switcher && x > card.x + card.width - 230.0;
             self.changed();
@@ -576,6 +667,14 @@ impl Home {
         self.control_row = self.control_row.min(count.saturating_sub(1));
         let index = self.control_row;
         let confirm = matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::space);
+        if self.confirming_close && !confirm {
+            self.confirming_close = false;
+            self.changed();
+            if sym == Keysym::Escape {
+                self.control_close_window = false;
+                return HomeAction::None;
+            }
+        }
         match sym {
             Keysym::Escape => {
                 self.control_panel = self.control_parent.take();
@@ -595,6 +694,14 @@ impl Home {
             _ => match panel {
                 Panel::Switcher if confirm && index < self.control_windows.len() => {
                     return if self.control_close_window {
+                        if !self.confirming_close {
+                            self.confirming_close = true;
+                            self.changed();
+                            return HomeAction::None;
+                        }
+                        self.confirming_close = false;
+                        self.control_close_window = false;
+                        self.changed();
                         HomeAction::CloseWindow(index)
                     } else {
                         HomeAction::ResumeWindow(index)
@@ -641,8 +748,23 @@ impl Home {
                 }
                 Panel::Notifications if confirm && index == 0 => {
                     self.do_not_disturb = !self.do_not_disturb;
+                    self.banner = None;
                     self.persist_toggle("do_not_disturb", self.do_not_disturb);
                 }
+                Panel::Notifications if sym == Keysym::Menu && index > 0 => {
+                    self.notifications.remove(index - 1);
+                    self.control_row = index.min(self.notifications.len());
+                }
+                Panel::Downloads if confirm => return HomeAction::SteamPage("steam://open/downloads".into()),
+                Panel::Profile if confirm => match index {
+                    0 => return HomeAction::SteamPage("steam://open/friends".into()),
+                    1 => self.open_panel(Panel::Notifications),
+                    _ => {
+                        self.control_panel = None;
+                        self.control = CONTROL.len() - 1;
+                        self.control_power = Some(0);
+                    }
+                },
                 Panel::Music if confirm => {
                     if let Some(media) = &self.services.media {
                         let action = ["previous", "play-pause", "next"][index];
@@ -681,7 +803,7 @@ impl Home {
 
     pub(super) fn has_control_panel(&self) -> bool {
         self.control_power.is_none()
-            && (self.control_panel.is_some() || self.services.media.is_some())
+            && (self.editing_dock.is_some() || self.control_panel.is_some() || self.services.media.is_some() || self.control_game.is_some())
     }
 
     pub(super) fn panel_top(&self, layout: Layout) -> f64 {
@@ -702,7 +824,23 @@ impl Home {
         if self.control_power.is_some() {
             return Ok(());
         }
+        if self.editing_dock.is_some() {
+            let Rect(_, y, _, h) = Self::music_card(layout);
+            self.paint_card(cr, 800., y, 1280., h)?;
+            label(cr, "← / → Move control     Select to save     Back to cancel",
+                (1440., y + h * 0.59), layout.y(36.), 500, ON_PANEL, Align::Center);
+            return Ok(());
+        }
         let Some(panel) = self.control_panel else {
+            if let Some(counts) = self.control_achievements() {
+                let Rect(_, y, w, h) = Self::music_card(layout);
+                let x = 1710.;
+                self.paint_card(cr, x, y, w, h)?;
+                label(cr, "Steam Achievements", (x + 32., y + layout.y(46.)),
+                    layout.y(30.), 500, ON_PANEL, Align::Left);
+                card_line(cr, &counts, Rect(x + 32., y + layout.y(94.), w - 64., h),
+                    layout.y(36.), (0.39, 0.94, 0.67), Align::Left)?;
+            }
             if let Some(media) = self.services.media.as_ref() {
                 let Rect(x, y, w, h) = Self::music_card(layout);
                 self.paint_card(cr, x, y, w, h)?;
@@ -781,6 +919,8 @@ impl Home {
             Panel::Audio(Audio::Input) => "Microphone",
             Panel::Switcher => "Switcher",
             Panel::Music => "Now Playing",
+            Panel::Downloads => "Downloads",
+            Panel::Profile => "Profile",
             Panel::Controller => "Controller",
             Panel::Notifications => "Notifications",
             Panel::Create => "Create",
@@ -800,7 +940,9 @@ impl Home {
         } else {
             match panel {
                 Panel::Audio(_) if count > 0 => "← / → Level     Enter Default     Options Mute",
-                Panel::Switcher if count > 0 => "Select Resume or Close",
+                Panel::Switcher if self.confirming_close => "Select Close again to confirm     Back to cancel",
+                Panel::Switcher if count > 0 => "← / → Resume or Close",
+                Panel::Notifications if count > 1 => "Options removes a selected notification",
                 Panel::Music => self
                     .services
                     .media
@@ -829,7 +971,7 @@ impl Home {
                 Panel::Controller if self.status.controller => "Controller connected",
                 Panel::Controller => "No controller connected",
                 Panel::Notifications => "No notifications",
-                Panel::Create | Panel::Gallery => unreachable!(),
+                Panel::Downloads | Panel::Profile | Panel::Create | Panel::Gallery => unreachable!(),
             };
             let Rect(x, y, _, h) = card.item(0, layout);
             label(
@@ -871,7 +1013,9 @@ impl Home {
                     };
                     (format!("{mark}{}", device.name), format!("{level}   −  +"))
                 }
-                Panel::Switcher => (self.control_windows[index].clone(), String::new()),
+                Panel::Switcher => (self.control_windows[index].0.clone(), self.control_windows[index].1.into()),
+                Panel::Downloads => ("Open Steam".into(), self.download_summary()),
+                Panel::Profile => (["Steam Friends", "Notifications", "Log Out or Power"][index].into(), String::new()),
                 Panel::Music => {
                     let track = self.services.media.as_ref().unwrap();
                     (
@@ -926,7 +1070,7 @@ impl Home {
             };
             let label_width = w - match panel {
                 Panel::Audio(_) => 260.0,
-                Panel::Switcher => 380.0,
+                Panel::Switcher => 550.0,
                 _ => 36.0,
             };
             card_line(
@@ -938,9 +1082,10 @@ impl Home {
                 Align::Left,
             )?;
             if panel == Panel::Switcher {
+                label(cr, &value, (x + w - 368., y + h * 0.64), layout.y(27.), 400, (0.72, 0.76, 0.82), Align::Right);
                 for (left, name, close) in [
                     (x + w - 342.0, "Resume", false),
-                    (x + w - 163.0, "Close", true),
+                    (x + w - 163.0, if focused && self.confirming_close { "Confirm" } else { "Close" }, true),
                 ] {
                     let active = focused && close == self.control_close_window;
                     if active {
@@ -999,4 +1144,62 @@ fn card_line(
     cr.clip();
     label(cr, message, (x, baseline), size, 500, color, alignment);
     cr.restore()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dock_rejects_duplicate_missing_or_moved_anchors() {
+        let mut icons = CONTROL.map(Control::icon);
+        icons.swap(2, 4);
+        assert_eq!(parse_order(&icons.join(" ")).unwrap()[2], Control::Music);
+        assert!(parse_order(&icons[1..].join(" ")).is_none());
+        icons.swap(0, 1);
+        assert!(parse_order(&icons.join(" ")).is_none());
+        icons.swap(0, 1);
+        icons[1] = icons[2];
+        assert!(parse_order(&icons.join(" ")).is_none());
+    }
+
+    #[test]
+    fn dock_back_cancels_and_close_targets_cannot_drift() {
+        let mut home = Home::new();
+        home.toggle_control();
+        home.control = 2;
+        let dock = home.dock;
+        home.press_control(Keysym::Menu);
+        home.press_control(Keysym::Right);
+        assert_ne!(home.dock, dock);
+        home.press_control(Keysym::Escape);
+        assert_eq!(home.dock, dock);
+        assert_eq!(home.control, 2);
+        home.open_panel(Panel::Switcher);
+        home.set_switcher(vec![("Game".into(), "Parked"), ("App".into(), "Running")]);
+        home.press_control(Keysym::Right);
+        assert!(matches!(home.press_control(Keysym::Return), HomeAction::None));
+        assert!(home.confirming_close);
+        home.remove_switcher_row(0);
+        assert!(!home.confirming_close);
+        assert!(!home.control_close_window);
+        home.press_control(Keysym::Right);
+        home.press_control(Keysym::Return);
+        assert!(matches!(home.press_control(Keysym::Return), HomeAction::CloseWindow(0)));
+    }
+
+    #[test]
+    fn quiet_notifications_keep_history_without_a_banner() {
+        let mut home = Home::new();
+        home.audio_active = true;
+        home.do_not_disturb = true;
+        home.notify("Quiet", super::super::Cue::Notification);
+        assert!(home.banner.is_none());
+        assert_eq!(home.notifications.front().unwrap(), "Quiet");
+        home.do_not_disturb = false;
+        home.notify("Ready", super::super::Cue::Notification);
+        let start = home.banner.as_ref().unwrap().1;
+        assert_eq!(home.banner_alpha(start + std::time::Duration::from_secs(1)), Some(1.));
+        assert_eq!(home.banner_alpha(start + std::time::Duration::from_secs(4)), None);
+    }
 }

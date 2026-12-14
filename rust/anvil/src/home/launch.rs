@@ -8,7 +8,8 @@ use tracing::info;
 
 use super::Home;
 
-const REVEAL: f64 = 0.30;
+const REVEAL: f64 = 0.50;
+const PRESENT_TIMEOUT: Duration = Duration::from_secs(8);
 const READY_HOLD: Duration = Duration::from_millis(500);
 const WINDOW_TIMEOUT: Duration = Duration::from_secs(150);
 
@@ -70,7 +71,7 @@ impl Home {
         }
     }
 
-    pub(super) fn cancel_launch(&mut self) {
+    pub(crate) fn cancel_launch(&mut self) {
         if self.launch.take().is_some() {
             self.sync_music();
             self.changed();
@@ -101,6 +102,11 @@ impl Home {
             .is_some_and(|launch| launch.reveal_game)
     }
 
+    pub(crate) fn presentation_stalled(&self, now: Instant) -> bool {
+        self.launch.as_ref().and_then(|launch| launch.ready_at)
+            .is_some_and(|ready| now.saturating_duration_since(ready) >= PRESENT_TIMEOUT)
+    }
+
     pub(crate) fn presented_game(&mut self) {
         if self.cover_underlay() {
             if let Some(launch) = self.launch.take() {
@@ -128,14 +134,14 @@ impl Home {
         })
     }
 
-    pub(super) fn launch_cover_clip(&mut self, now: Instant, width: i32) -> Option<(u64, i32)> {
+    pub(super) fn launch_cover_alpha(&mut self, now: Instant) -> Option<(u64, f64)> {
         let (serial, art, ready) = self
             .launch
             .as_ref()
             .map(|launch| (launch.serial, launch.art.clone(), launch.ready_at.is_some()))?;
         let art_ready = art.as_deref().and_then(|path| self.art(path)).is_some();
         if ready || self.reduced_motion {
-            return Some((serial, width));
+            return Some((serial, 1.0));
         }
         if art
             .as_ref()
@@ -144,17 +150,38 @@ impl Home {
             return None;
         }
         if !art_ready {
-            return Some((serial, width));
+            return Some((serial, 1.0));
         }
         let started = self.launch.as_mut()?.revealed_at.get_or_insert(now);
         let elapsed = now.saturating_duration_since(*started).as_secs_f64();
         let t = (elapsed / REVEAL).clamp(0.0, 1.0);
         let fraction = 1.0 - (1.0 - t).powi(3);
-        Some((serial, (f64::from(width) * fraction).round() as i32))
+        Some((serial, fraction))
     }
 
     pub(super) fn launch_art(&mut self) -> Option<ImageSurface> {
         let art = self.launch.as_ref().and_then(|launch| launch.art.clone());
         art.as_deref().and_then(|path| self.art(path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handoff_requires_hold_and_recovers_if_presentation_stalls() {
+        let mut home = Home::new();
+        home.begin_launch("42".into(), "Fixture".into(), None);
+        home.game_ready();
+        let ready = home.launch.as_ref().unwrap().ready_at.unwrap();
+        home.check_launch(ready + Duration::from_millis(499));
+        assert!(!home.cover_underlay());
+        home.check_launch(ready + READY_HOLD);
+        assert!(home.cover_underlay());
+        assert!(!home.presentation_stalled(ready + READY_HOLD));
+        assert!(home.presentation_stalled(ready + PRESENT_TIMEOUT));
+        home.presented_game();
+        assert!(!home.presentation_stalled(ready + PRESENT_TIMEOUT));
     }
 }

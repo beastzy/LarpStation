@@ -312,7 +312,21 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             HomeAction::RefreshSwitcher => self.refresh_console_switcher(),
             HomeAction::ResumeWindow(index) => {
                 if let Some(window) = self.switcher_windows.get(index).filter(|window| self.console_window_ready(window)).cloned() {
-                    self.control_return = None;
+                    // An explicit switch should park the previous session just as
+                    // Home does. Never suspend a game for a transient popup.
+                    if let Some(previous) = self.control_return.take().filter(|old| *old != window) {
+                        if let Some(game) = self.console_games.iter_mut().find(|g| g.window == previous) {
+                            if game.session.mode == Mode::Playing {
+                                game.window.set_hidden(true);
+                                game.session.set_mode(Mode::Parked);
+                            }
+                        } else if let Some(player) = previous.0.user_data().get::<crate::apps::MediaWindow>() {
+                            player.pause(true);
+                            previous.set_hidden(true);
+                        } else if previous.0.user_data().get::<RedWindow>().is_some() {
+                            self.home.pause_red();
+                        }
+                    }
                     self.home.hide();
                     self.focus_game_or_app(window);
                 } else {
@@ -446,6 +460,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         if !self.home.control_open() {
             let focus = self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
+            self.home.control_game = self.focused_console_game().map(|game| game.app_id.clone());
             self.control_return = self.space.elements().rev().find(|window| {
                 matches!(&focus, Some(KeyboardFocusTarget::Window(focused)) if focused == &window.0)
                     && self.console_window_ready(window)
@@ -464,14 +479,21 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         for window in self.space.elements().rev().filter(|window| self.console_window_ready(window)) {
             let Some(surface) = window.wl_surface() else { continue };
             let identity = Identity::read(window, &surface, &self.display_handle);
-            labels.push(identity.label().to_owned());
+            let status = if self.control_return.as_ref() == Some(window) {
+                "Current"
+            } else if window.hidden() && self.is_parked_game(window) {
+                "Parked"
+            } else {
+                "Running"
+            };
+            labels.push((identity.label().to_owned(), status));
             windows.push(window.clone());
         }
         self.switcher_windows = windows;
         self.home.set_switcher(labels);
     }
 
-    fn show_console_home(&mut self) {
+    pub(crate) fn show_console_home(&mut self) {
         if self.home.launch.as_ref().is_some_and(|launch| launch.ready_at.is_some()) {
             return;
         }

@@ -86,7 +86,7 @@ pub(super) struct Audio {
 
 enum Message {
     Cue(Cue, Instant),
-    Music(bool),
+    Mix(f32, f32),
 }
 
 impl Audio {
@@ -103,8 +103,8 @@ impl Audio {
         let _ = self.sender.send(Message::Cue(cue, Instant::now()));
     }
 
-    pub(super) fn music(&self, enabled: bool) {
-        let _ = self.sender.send(Message::Music(enabled));
+    pub(super) fn mix(&self, music: f32, effects: f32) {
+        let _ = self.sender.send(Message::Mix(music, effects));
     }
 
     pub(super) fn is_ready(&self) -> bool {
@@ -247,6 +247,10 @@ impl Stream {
         unsafe { SDL_BindAudioStream(device.0, self.0.as_ptr()) }
     }
 
+    fn gain(&self, value: f32) {
+        unsafe { SDL_SetAudioStreamGain(self.0.as_ptr(), value * FULL_VOLUME_GAIN) };
+    }
+
     fn append(&self, samples: &[f32]) {
         if samples.is_empty() {
             return;
@@ -277,6 +281,11 @@ impl Effect {
     fn bind(&self, device: &Device) -> Option<Stream> {
         Stream::new(&self.spec, self.gain).filter(|stream| stream.bind(device))
     }
+}
+
+fn ramp(current: f32, target: f32, elapsed: Duration) -> f32 {
+    let step = elapsed.as_secs_f32() / 0.24;
+    current + (target - current).clamp(-step, step)
 }
 
 fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>) {
@@ -321,7 +330,10 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
     let mut music = None;
     let mut streams = HashMap::<Cue, Stream>::new();
     let mut playing = false;
-    let mut requested = false;
+    let mut requested = 0.0;
+    let mut level = 0.0;
+    let mut effects_level = 1.0;
+    let mut last_step = Instant::now();
     let mut pending = Vec::new();
     // Music has its own stream, so a longer decode buffer absorbs scheduling
     // delays without delaying navigation effects or pausing music on launch.
@@ -334,7 +346,9 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
     loop {
         let timeout = if device.is_none() {
             Some(next_device_attempt.saturating_duration_since(Instant::now()))
-        } else if requested && music.is_some() {
+        } else if music.is_some() && level != requested {
+            Some(Duration::from_millis(8))
+        } else if requested > 0.0 && music.is_some() {
             Some(Duration::from_millis(60))
         } else {
             None
@@ -351,7 +365,18 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
             }
         };
         match message {
-            Some(Message::Music(enabled)) => requested = enabled,
+            Some(Message::Mix(target, volume)) => {
+                if target != requested {
+                    last_step = Instant::now();
+                    requested = target;
+                }
+                if effects_level != volume {
+                    effects_level = volume;
+                    for (cue, stream) in &streams {
+                        stream.gain(effects[cue].gain * volume);
+                    }
+                }
+            }
             Some(Message::Cue(cue, requested_at)) => pending.push((cue, requested_at)),
             None => (),
         }
@@ -379,7 +404,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
         };
         for (cue, requested_at) in pending.drain(..) {
             // Never replay stale input after a device or session becomes available.
-            if requested_at.elapsed() > Duration::from_millis(250) {
+            if effects_level == 0.0 || requested_at.elapsed() > Duration::from_millis(250) {
                 continue;
             }
             let Some(effect) = effects.get(&cue) else {
@@ -398,14 +423,21 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
                 } else {
                     unsafe { SDL_ClearAudioStream(stream.0.as_ptr()) };
                 }
+                stream.gain(effect.gain * effects_level);
                 stream.append(&effect.data);
                 unsafe { SDL_FlushAudioStream(stream.0.as_ptr()) };
                 tracing::debug!(?cue, "Queued Console DE sound");
             }
         }
         if let (Some(music), Some(track)) = (&music, &mut theme) {
-            if requested != playing {
-                if requested {
+            if level != requested {
+                let now = Instant::now();
+                level = ramp(level, requested, now.duration_since(last_step));
+                last_step = now;
+                music.gain(0.25 * level);
+            }
+            if (level > 0.0) != playing {
+                if level > 0.0 {
                     playing = music.bind(device);
                 } else {
                     unsafe { SDL_UnbindAudioStream(music.0.as_ptr()) };
@@ -428,6 +460,14 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fades_reverse_without_jumping_and_stop_at_target() {
+        let half = ramp(0., 1., Duration::from_millis(120));
+        assert_eq!(half, 0.5);
+        assert_eq!(ramp(half, 0.45, Duration::from_millis(80)), 0.45);
+        assert_eq!(ramp(half, 0., Duration::from_secs(1)), 0.);
+    }
 
     #[test]
     fn effects_decode_and_have_headroom() {

@@ -904,6 +904,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                 }
             }
         }
+        // A mapped but never presented window should remain recoverable via
+        // Switcher. Only time out after checking this frame for presentation.
+        if self.home.presentation_stalled(std::time::Instant::now()) {
+            self.home.cancel_launch();
+            self.show_console_home();
+            self.home.show_error("Game did not display a frame. Retry from Switcher.".into());
+        }
         let covered_game = if self
             .home
             .launch

@@ -191,7 +191,7 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
     let _ = state
         .handle
         .insert_source(Timer::from_duration(interval), move |_, _, state| {
-            if state.home.visible
+            if state.home.control_open() || state.home.visible
                 && ((state.home.page == Page::Games && state.home.overlay == Overlay::None)
                     || matches!(state.home.hubs.view(), Some(View::Game(..))))
             {
@@ -511,8 +511,8 @@ impl Home {
         ) {
             return false;
         }
-        if !self.do_not_disturb && self.intro.done && snapshot.has_unlock(&self.hubs) {
-            self.cue(Cue::Achievement);
+        if self.intro.done && snapshot.has_unlock(&self.hubs) {
+            self.notify("New Steam achievements earned", Cue::Achievement);
         }
         self.hubs.account = snapshot.account;
         self.hubs.achievements = snapshot.achievements;
@@ -718,6 +718,22 @@ impl Home {
             .ok()
             .and_then(|id| self.hubs.achievements.get(&id).copied())
             .unwrap_or_default()
+    }
+
+    pub(super) fn control_achievements(&self) -> Option<String> {
+        let game = self.control_game.as_ref()?.parse::<u32>().ok()?;
+        let progress = *self.hubs.achievements.get(&game)?;
+        progress.total.filter(|n| *n > 0).map(|_| achievement_counts(progress))
+    }
+
+    pub(super) fn download_summary(&self) -> String {
+        match &self.hubs.downloads {
+            Some(stats) if stats.count == 0 => "No pending downloads".into(),
+            Some(stats) if stats.bytes == 0 => format!("{} pending", stats.count),
+            Some(stats) => format!("{} pending · {:.0}% downloaded", stats.count,
+                100. * stats.received as f64 / stats.bytes as f64),
+            None => "Waiting for Steam data".into(),
+        }
     }
 
     pub(super) fn carousel_achievement_progress(&self) -> Option<GameProgress> {

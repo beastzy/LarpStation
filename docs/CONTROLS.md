@@ -113,3 +113,37 @@ game name, unlocked achievements, and total achievements from the active Steam
 account's local cache. A dash means Steam has not cached that count. Select the
 card to cycle through the games in carousel order.
 Media Gallery previews the latest screenshot from the gallery.
+
+## Control Center customization
+
+Tap Guide to reopen Control Center at the previous selection. Press Options
+or the keyboard Menu key on the icon row, move a control with Left or Right,
+then Select to save or Back to cancel. Home and Power stay at the ends.
+Opening another panel or closing the dock cancels an unfinished move.
+
+- **Switcher** shows the current, running and parked windows. Move right to
+  Close and confirm a second time. Switching away from a running game here
+  parks it through the same game-session helper used by Home. An online game
+  can disconnect while parked.
+- **Downloads** shows Steam's local queue. Select Open Steam to manage it.
+- **Create** opens capture and replay options. The Share shortcuts still work.
+- **Profile** opens Steam Friends, Notifications, or the logout and power menu.
+- **Notifications** keeps up to 20 recent entries in memory. Use Options on
+  a notification to remove it. Do Not Disturb silences background alerts
+  and hides their banners. Capture confirmations and volume feedback remain.
+- During a Steam game, Control Center can show cached achievement counts.
+  Steam controls when these become available.
+
+## Sound and app notifications
+
+Settings → Sound provides independent Home Music and Sound Effects levels.
+Use Left and Right to change them in five-percent steps. Opening Control
+Center lowers Home music temporarily. These controls leave game audio and
+the system mixer unchanged.
+
+Settings → Notifications → App Alerts is off by default. Enable it and log
+back in to let native PS5-WC handle basic Linux desktop notifications when
+no other notification service owns the session bus name. Nested mode never
+claims it. The banner shows the app and summary for about 3.6 seconds.
+Summaries can contain sensitive information. Message bodies, app-specific
+actions and custom expiration times are not supported.

@@ -62,6 +62,7 @@ pub(super) struct Scene {
     hero_cache: VecDeque<(usize, Option<Layer>)>,
     notices: Option<Layer>,
     capture_notice: Option<Layer>,
+    banner: Option<Layer>,
     volume_notice: Option<Layer>,
     control: Option<Layer>,
     control_panel: Option<Layer>,
@@ -439,6 +440,16 @@ impl Scene {
         let scale = output.scale;
         let whole = output.band(0.0, layout.height);
         let mut elements = Vec::with_capacity(5);
+        if let (Some(alpha), Some((message, _, revision))) = (home.banner_alpha(now), &home.banner) {
+            let x = DESIGN_WIDTH - 894.;
+            let y = layout.y(210.);
+            let bounds = output.region(x, y, x + 840., y + 102.);
+            output.add(
+                &mut elements, renderer, &mut self.banner, bounds, 1, false,
+                Revision::fixed(*revision, 0), alpha, -16. * (1. - alpha),
+                |cr| home.paint_banner(cr, Rect(x, y, 840., 102.), message),
+            );
+        }
         if let Some((notice, alpha)) = home.status.volume_at(now) {
             use super::status::VolumeNotice;
             let x = DESIGN_WIDTH - VolumeNotice::WIDTH - 54.;
@@ -468,7 +479,7 @@ impl Scene {
         let intro = home.intro_at(now);
         let version = home.version;
 
-        if let Some((serial, width)) = home.launch_cover_clip(now, size.0) {
+        if let Some((serial, alpha)) = home.launch_cover_alpha(now) {
             let mut cover = Vec::with_capacity(1);
             let art = home.launch_art();
             output.add(
@@ -479,12 +490,12 @@ impl Scene {
                 output.backdrop_divisor(art.as_ref()),
                 true,
                 Revision::fixed(serial, u64::from(art.is_some())),
-                1.0,
+                alpha,
                 0.0,
                 |cr| visual::paint_launch_cover(cr, layout, art.as_ref()),
             );
             if let Some(CustomRenderElements::Home(element)) = cover.pop() {
-                let crop = Rectangle::from_size((width, size.1).into());
+                let crop = Rectangle::from_size(size.into());
                 if let Some(element) = CropRenderElement::from_element(element, scale, crop) {
                     elements.push(CustomRenderElements::Cover(element));
                 }
@@ -496,7 +507,7 @@ impl Scene {
             self.launch_cover = None;
         }
 
-        if let Some((alpha, id)) = home.status.opacity(now).filter(|_| !home.do_not_disturb) {
+        if let Some((alpha, id)) = home.status.opacity(now).filter(|_| !home.do_not_disturb && home.banner_alpha(now).is_none()) {
             let alpha = if home.reduced_motion { 1.0 } else { alpha };
             let bounds = output.region(2585.0, layout.y(207.0) - 2.0, 2840.0, layout.y(220.0) + 265.0);
             output.add(
@@ -516,6 +527,7 @@ impl Scene {
         if control_open {
             let progress = home.control_progress(now);
             if home.has_control_panel() {
+                let progress = progress.min(home.panel_progress(now));
                 let panel = output.region(480.0, home.panel_top(layout), 2340.0, layout.y(1577.0));
                 output.add(
                     &mut elements,
