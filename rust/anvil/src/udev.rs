@@ -745,7 +745,46 @@ pub type GbmDrmCompositor = DrmCompositor<
     DrmDeviceFd,
 >;
 
+// The output clock is authoritative. Reserve more time ahead of the next
+// vblank when recent CPU-side composition is expensive on this output.
+#[derive(Clone, Copy, Default)]
+struct RepaintBudget {
+    work: Duration,
+}
+
+impl RepaintBudget {
+    fn observe(&mut self, work: Duration, period: Duration) {
+        // React immediately to load, then release headroom over several frames.
+        self.work = work.max(self.work.mul_f64(0.90)).min(period);
+    }
+
+    fn lead(&self, period: Duration) -> Duration {
+        // Preserve the normal 40% budget for cheap frames. The extra 10%
+        // gives the GPU and event loop some slack after CPU submission.
+        (self.work + period / 10).clamp(period.mul_f64(0.4), period)
+    }
+}
+
+#[test]
+fn repaint_budget_tracks_output_load_and_recovers() {
+    for refresh in [30_000, 59_940, 60_000, 120_000, 144_000, 240_000] {
+        let period = crate::render::refresh_period(refresh).unwrap();
+        let mut budget = RepaintBudget::default();
+        let normal = period.mul_f64(0.4);
+        assert_eq!(budget.lead(period), normal);
+        budget.observe(period / 2, period);
+        assert!(budget.lead(period) > period / 2);
+        budget.observe(period * 10, period);
+        assert_eq!(budget.lead(period), period);
+        for _ in 0..16 {
+            budget.observe(period / 8, period);
+        }
+        assert_eq!(budget.lead(period), normal);
+    }
+}
+
 struct SurfaceData {
+    budget: RepaintBudget,
     dh: DisplayHandle,
     device_id: DrmNode,
     render_node: Option<DrmNode>,
@@ -780,6 +819,7 @@ impl SurfaceData {
             handle.remove(token);
         }
         self.last_presentation_time = None;
+        self.budget = RepaintBudget::default();
     }
 }
 
@@ -1235,6 +1275,7 @@ impl AnvilState<UdevData> {
             });
 
             let surface = SurfaceData {
+                budget: RepaintBudget::default(),
                 dh: self.display_handle.clone(),
                 device_id: node,
                 render_node: device.render_node,
@@ -1532,36 +1573,9 @@ impl AnvilState<UdevData> {
         if schedule_render {
             let next_frame_target = clock + frame_duration;
 
-            // What are we trying to solve by introducing a delay here:
-            //
-            // Basically it is all about latency of client provided buffers.
-            // A client driven by frame callbacks will wait for a frame callback
-            // to repaint and submit a new buffer. As we send frame callbacks
-            // as part of the repaint in the compositor the latency would always
-            // be approx. 2 frames. By introducing a delay before we repaint in
-            // the compositor we can reduce the latency to approx. 1 frame + the
-            // remaining duration from the repaint to the next VBlank.
-            //
-            // With the delay it is also possible to further reduce latency if
-            // the client is driven by presentation feedback. As the presentation
-            // feedback is directly sent after a VBlank the client can submit a
-            // new buffer during the repaint delay that can hit the very next
-            // VBlank, thus reducing the potential latency to below one frame.
-            //
-            // Choosing a good delay is a topic on its own so we just implement
-            // a simple strategy here. We just split the duration between two
-            // VBlanks into two steps, one for the client repaint and one for the
-            // compositor repaint. Theoretically the repaint in the compositor should
-            // be faster so we give the client a bit more time to repaint. On a typical
-            // modern system the repaint in the compositor should not take more than 2ms
-            // so this should be safe for refresh rates up to at least 120 Hz. For 120 Hz
-            // this results in approx. 3.33ms time for repainting in the compositor.
-            // A too big delay could result in missing the next VBlank in the compositor.
-            //
-            // A more complete solution could work on a sliding window analyzing past repaints
-            // and do some prediction for the next repaint.
-            let repaint_delay = Duration::from_secs_f64(frame_duration.as_secs_f64() * 0.6f64);
-
+            // Delay inexpensive client repaints for fresher buffers, while
+            // animations and cross-GPU copies retain the entire frame period.
+            let repaint_delay = frame_duration - surface.budget.lead(frame_duration);
             let timer = if self.home.animating()
                 || surface
                     .render_node
@@ -1732,21 +1746,26 @@ impl AnvilState<UdevData> {
             primary_output.then_some(&mut self.capture),
             animation_time,
         );
+        let last_budget = surface.budget;
         let reschedule = match result {
             Ok((has_rendered, states)) => {
                 if has_rendered {
                     surface.inherited_scanout = false;
                 }
                 let dmabuf_feedback = surface.dmabuf_feedback.clone();
-                self.post_repaint(&output, frame_target, dmabuf_feedback, &states);
-                if primary_output && has_rendered {
+                if has_rendered {
                     if let Some(period) = output
                         .current_mode()
                         .and_then(|mode| crate::render::refresh_period(mode.refresh))
                     {
-                        self.home.observe_render_time(start.elapsed(), period);
+                        let work = start.elapsed();
+                        surface.budget.observe(work, period);
+                        if primary_output {
+                            self.home.observe_render_time(work, period);
+                        }
                     }
                 }
+                self.post_repaint(&output, frame_target, dmabuf_feedback, &states);
                 !has_rendered
             }
             Err(err) => {
@@ -1818,7 +1837,7 @@ impl AnvilState<UdevData> {
             let budget = if primary_output && (self.home.uses_keyboard() || self.home.animating()) {
                 period
             } else {
-                period.mul_f64(0.4)
+                last_budget.lead(period)
             };
             let reschedule_timeout = Time::elapsed(&now, next_frame_target).saturating_sub(budget);
             trace!(

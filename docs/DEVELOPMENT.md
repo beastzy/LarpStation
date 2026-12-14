@@ -33,3 +33,16 @@ The accepted views are `welcome`, `games`, `apps`, `settings`, `control`,
 live under `docs/media/`. The compositor loads
 its bundled art and sound from `assets/`; keep user settings and captured
 screens outside committed media unless they are intentionally part of a demo.
+
+## Regression checks
+
+Run `sh tests/session-launch.sh`, `python3 tests/build-jobs.py` and
+`sh tests/installer-families.sh` on a build host with the development
+packages installed. The installer test uses distribution fixtures and dry
+runs. It does not install packages or exercise real display managers.
+
+The audio worker loads effects once. The WAV files for recording, saves,
+notifications, errors, and achievements are original synthesized chimes.
+The achievement cue compares successive Steam snapshots for the same
+account. It can play when returning to Home after Steam updates its cache.
+Do Not Disturb suppresses achievement and background update chimes.

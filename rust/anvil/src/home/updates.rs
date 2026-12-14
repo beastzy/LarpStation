@@ -26,6 +26,9 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
         .handle
         .insert_source(receive, |event, _, state| {
             if let Event::Msg(message) = event {
+                if !state.home.do_not_disturb {
+                    state.home.cue(super::Cue::Notification);
+                }
                 state.home.record_notification(&message);
             }
         })

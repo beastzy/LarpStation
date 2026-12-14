@@ -54,7 +54,10 @@ done
 
 # Fail before installing packages if the checkout is missing its UI assets.
 for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.png \
-    assets/ui/welcome-hub-wallpaper.png assets/sfx/PS5_Home_Menu.mp3; do
+    assets/ui/welcome-hub-wallpaper.png assets/sfx/PS5_Home_Menu.mp3 \
+    "assets/sfx/Open Control Center.mp3" "assets/sfx/Close Control Center.mp3" \
+    "assets/sfx/Take Screenshot.mp3" assets/sfx/achievement.wav assets/sfx/notification.wav \
+    assets/sfx/record-start.wav assets/sfx/record-saved.wav assets/sfx/error.wav; do
     [ -r "$root/$asset" ] || die "Missing $asset. Use a complete PS5-WC checkout."
 done
 
@@ -169,7 +172,20 @@ install_dependencies() {
                 ;;
         esac
     done
-    die "Automatic package installation is unavailable for ${ID:-this distribution}. See README.md and use --skip-deps."
+    # Other package managers may already have provisioned the development environment.
+    missing=
+    for tool in python3 cc pkg-config git; do
+        command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+    done
+    modules="sdl3 sndfile"
+    if ! "$theme_only"; then
+        modules="$modules wayland-server wayland-client xkbcommon libudev libdrm libdisplay-info gbm egl glesv2 libinput libseat libevdev pixman-1 cairo pangocairo gio-2.0 gtk+-3.0 gdk-pixbuf-2.0 librsvg-2.0"
+    fi
+    for module in $modules; do
+        pkg-config --exists "$module" 2>/dev/null || missing="$missing $module"
+    done
+    [ -z "$missing" ] || die "Missing tools or pkg-config modules on ${ID:-this distribution}:$missing. See docs/INSTALLATION.md."
+    printf '%s\n' "Using existing build dependencies on ${ID:-this distribution}."
 }
 
 rust_available() (
@@ -242,6 +258,10 @@ fi
 
 set -- --locked --target-dir "$root/rust/target"
 if [ -n "$profile" ]; then set -- "$@" "$profile"; fi
+if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
+    jobs=$(python3 "$root/bin/ps5-wc-build-jobs" 2>/dev/null) || jobs=2
+    set -- "$@" --jobs "$jobs"
+fi
 progress 65
 run "$root/build-rust" "$@"
 if ! "$dry_run"; then

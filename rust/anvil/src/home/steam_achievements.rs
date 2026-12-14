@@ -180,12 +180,24 @@ struct StatsFiles {
 }
 
 #[derive(PartialEq, Eq)]
-struct FileStamp {
+pub(super) struct FileStamp {
     device: u64,
     inode: u64,
     size: u64,
     modified: (i64, i64),
     changed: (i64, i64),
+}
+
+impl From<std::fs::Metadata> for FileStamp {
+    fn from(meta: std::fs::Metadata) -> Self {
+        Self {
+            device: meta.dev(),
+            inode: meta.ino(),
+            size: meta.len(),
+            modified: (meta.mtime(), meta.mtime_nsec()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -219,13 +231,7 @@ impl AchievementCache {
             let Ok(meta) = std::fs::metadata(entry.path()) else {
                 continue;
             };
-            let stamp = FileStamp {
-                device: meta.dev(),
-                inode: meta.ino(),
-                size: meta.len(),
-                modified: (meta.mtime(), meta.mtime_nsec()),
-                changed: (meta.ctime(), meta.ctime_nsec()),
-            };
+            let stamp = FileStamp::from(meta);
             let pair = files.entry(app).or_default();
             if schema {
                 pair.schema = Some(stamp)

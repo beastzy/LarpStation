@@ -418,7 +418,7 @@ impl Home {
             self.visible = self.home_before_control;
             self.sync_music();
             self.overlay = self.overlay_before_control;
-            self.cue(Cue::Control);
+            self.cue(Cue::ControlClose);
             self.changed();
             return if self.visible { HomeAction::None } else { HomeAction::ResumeControl };
         }
@@ -429,12 +429,13 @@ impl Home {
         self.control = 0;
         self.control_opened = Some(Instant::now());
         self.watch_services(true);
-        self.cue(Cue::Control);
+        self.cue(Cue::ControlOpen);
         self.changed();
         HomeAction::None
     }
 
     pub fn show_error(&mut self, error: String) {
+        self.cue(Cue::Error);
         self.record_notification(&error);
         self.notice = Some(error);
         self.visible = true;
@@ -607,11 +608,12 @@ impl Home {
         match result {
             Ok(path) => {
                 self.restore_screenshot(path);
-                self.cue(Cue::Select);
+                self.cue(Cue::Screenshot);
                 self.status.show_capture(CaptureNotice::ScreenshotSaved);
                 self.record_notification("Screenshot saved");
             }
             Err(error) => {
+                self.cue(Cue::Error);
                 self.status.show_capture(CaptureNotice::ScreenshotFailed);
                 self.record_notification(&format!("Could not save screenshot: {error}"));
             }
@@ -996,7 +998,7 @@ impl Home {
 
     fn feedback(&self, previous: (u64, Overlay, Option<usize>), action: &HomeAction, default: Option<Cue>) {
         let (version, overlay, scale) = previous;
-        if matches!(action, HomeAction::ToggleControl) {
+        if matches!(action, HomeAction::ToggleControl | HomeAction::Capture | HomeAction::Recording(_)) {
             return;
         }
         let cue = match (overlay, self.overlay) {

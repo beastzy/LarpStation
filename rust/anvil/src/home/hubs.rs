@@ -1,8 +1,8 @@
 //! Controller-operated game, media, display, and welcome pages.
 use super::{
-    bounded, image,
+    bounded, image, Cue,
     native::{label, Align},
-    steam_achievements::{AchievementCache, GameProgress},
+    steam_achievements::{AchievementCache, FileStamp, GameProgress},
     visual::{paint_hub_panel, Layout, Rect},
     Entry, Home, HomeAction, Overlay, Page,
 };
@@ -52,11 +52,13 @@ pub(super) struct Hubs {
     theme: u8,
     wallpaper: PathBuf,
     playtime: BTreeMap<String, Option<u64>>,
+    account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
     welcome_achievement: Option<String>,
     downloads: Option<SteamDownloads>,
     recent: Option<(String, u64)>,
     requests: Option<Sender<Request>>,
+    welcome_pending: bool,
     displays: Vec<Display>,
     pub(super) media: Vec<Media>,
 }
@@ -168,6 +170,7 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                     state.home.hubs.playtime.insert(id, minutes);
                 }
                 Event::Msg(Update::Welcome(snapshot)) => {
+                    state.home.hubs.welcome_pending = false;
                     if !state.home.apply_welcome_snapshot(snapshot) {
                         return;
                     }
@@ -198,14 +201,14 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
         });
     std::thread::spawn(move || {
         let steam = super::steam_directory();
-        let mut achievements = AchievementCache::default();
+        let mut cache = WelcomeCache::default();
         for request in jobs {
             let update = match request {
                 Request::Game(id) => {
                     let minutes = steam.as_deref().and_then(|path| steam_minutes(path, &id));
                     Update::Game(id, minutes)
                 }
-                Request::Welcome => Update::Welcome(welcome_snapshot(steam.as_deref(), &mut achievements)),
+                Request::Welcome => Update::Welcome(welcome_snapshot(steam.as_deref(), &mut cache)),
             };
             if send.send(update).is_err() {
                 break;
@@ -222,27 +225,60 @@ struct SteamDownloads {
 }
 
 struct WelcomeSnapshot {
+    account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
     downloads: Option<SteamDownloads>,
     recent: Option<(String, u64)>,
 }
 
-fn welcome_snapshot(steam: Option<&std::path::Path>, cache: &mut AchievementCache) -> WelcomeSnapshot {
-    let account = steam.and_then(steam_account);
-    WelcomeSnapshot {
-        achievements: steam
-            .zip(account)
-            .map(|(steam, account)| cache.read(steam, account))
-            .unwrap_or_default(),
-        downloads: steam.map(downloads),
-        recent: steam.zip(account).and_then(|(steam, account)| {
-            let config = account_config(steam, account)?;
-            recent_game(&config)
-        }),
+impl WelcomeSnapshot {
+    // A fresh account, a new game or missing cache data only establishes a baseline.
+    fn has_unlock(&self, previous: &Hubs) -> bool {
+        self.account.is_some() && self.account == previous.account && self.achievements.iter().any(|(id, game)| {
+            previous.achievements.get(id).and_then(|old| old.unlocked)
+                .zip(game.unlocked).is_some_and(|(old, new)| new > old)
+        })
     }
 }
 
-fn downloads(steam: &std::path::Path) -> SteamDownloads {
+// Worker-local only. Retain parsed values, never whole account or manifest files.
+#[derive(Default)]
+struct WelcomeCache {
+    achievements: AchievementCache,
+    manifests: BTreeMap<PathBuf, (FileStamp, (u64, u64))>,
+    recent: Option<(u32, FileStamp, Option<(String, u64)>)>,
+}
+
+impl WelcomeCache {
+    fn recent(&mut self, steam: &std::path::Path, account: u32) -> Option<(String, u64)> {
+        let path = steam.join(format!("userdata/{account}/config/localconfig.vdf"));
+        let stamp = FileStamp::from(fs::metadata(&path).ok()?);
+        if let Some((user, old, recent)) = &self.recent {
+            if *user == account && *old == stamp {
+                return recent.clone();
+            }
+        }
+        let recent = recent_game(&fs::read_to_string(path).ok()?);
+        self.recent = Some((account, stamp, recent.clone()));
+        recent
+    }
+}
+
+fn welcome_snapshot(steam: Option<&std::path::Path>, cache: &mut WelcomeCache) -> WelcomeSnapshot {
+    let account = steam.and_then(steam_account);
+    WelcomeSnapshot {
+        account,
+        achievements: steam
+            .zip(account)
+            .map(|(steam, account)| cache.achievements.read(steam, account))
+            .unwrap_or_default(),
+        downloads: steam.map(|path| downloads(path, cache)),
+        recent: steam.zip(account).and_then(|(path, account)| cache.recent(path, account)),
+    }
+}
+
+fn downloads(steam: &std::path::Path, cache: &mut WelcomeCache) -> SteamDownloads {
+    let mut previous = std::mem::take(&mut cache.manifests);
     let mut libraries = BTreeSet::from([steam.to_owned()]);
     if let Ok(vdf) = fs::read_to_string(steam.join("steamapps/libraryfolders.vdf")) {
         libraries.extend(
@@ -276,18 +312,27 @@ fn downloads(steam: &std::path::Path) -> SteamDownloads {
             else {
                 continue;
             };
-            let Ok(manifest) = fs::read_to_string(entry.path()) else {
-                continue;
+            let path = entry.path();
+            let Ok(meta) = fs::metadata(&path) else { continue };
+            let stamp = FileStamp::from(meta);
+            let (total, received) = if let Some((_, counts)) =
+                previous.remove(&path).filter(|(old, _)| *old == stamp)
+            {
+                counts
+            } else {
+                let Ok(manifest) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                let bytes = |key| {
+                    manifest
+                        .lines()
+                        .find_map(|line| super::field(line, key))
+                        .and_then(|value| value.parse::<u64>().ok())
+                        .unwrap_or(0)
+                };
+                (bytes("BytesToDownload"), bytes("BytesDownloaded"))
             };
-            let bytes = |key| {
-                manifest
-                    .lines()
-                    .find_map(|line| super::field(line, key))
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(0)
-            };
-            let total = bytes("BytesToDownload");
-            let received = bytes("BytesDownloaded");
+            cache.manifests.insert(path, (stamp, (total, received)));
             if total > received {
                 pending.insert(id.to_owned(), (total, received));
             }
@@ -445,24 +490,31 @@ impl Home {
         self.open_hub(View::Customize);
     }
 
-    pub(super) fn refresh_welcome(&self) {
-        if let Some(requests) = &self.hubs.requests {
-            let _ = requests.send(Request::Welcome);
+    pub(super) fn refresh_welcome(&mut self) {
+        if !self.hubs.welcome_pending {
+            self.hubs.welcome_pending = self.hubs.requests.as_ref()
+                .is_some_and(|requests| requests.send(Request::Welcome).is_ok());
         }
     }
 
     fn apply_welcome_snapshot(&mut self, snapshot: WelcomeSnapshot) -> bool {
         if (
+            self.hubs.account,
             &self.hubs.achievements,
             self.hubs.downloads.as_ref(),
             self.hubs.recent.as_ref(),
         ) == (
+            snapshot.account,
             &snapshot.achievements,
             snapshot.downloads.as_ref(),
             snapshot.recent.as_ref(),
         ) {
             return false;
         }
+        if !self.do_not_disturb && self.intro.done && snapshot.has_unlock(&self.hubs) {
+            self.cue(Cue::Achievement);
+        }
+        self.hubs.account = snapshot.account;
         self.hubs.achievements = snapshot.achievements;
         self.hubs.downloads = snapshot.downloads;
         self.hubs.recent = snapshot.recent;
@@ -472,7 +524,7 @@ impl Home {
 
     pub(super) fn load_welcome_preview(&mut self) {
         let steam = super::steam_directory();
-        self.apply_welcome_snapshot(welcome_snapshot(steam.as_deref(), &mut AchievementCache::default()));
+        self.apply_welcome_snapshot(welcome_snapshot(steam.as_deref(), &mut WelcomeCache::default()));
         self.update_media(crate::capture::media_library(&self.root));
     }
 
@@ -1286,13 +1338,16 @@ impl Home {
     }
     pub(crate) fn recording_status(&mut self, manual: bool, replay: bool) {
         let message = if manual && !self.recording_manual {
+            self.cue(Cue::RecordStart);
             self.status.show_capture(super::CaptureNotice::RecordingStarted);
             Some("Recording started")
         } else if replay && !self.recording_replay {
+            self.cue(Cue::RecordStart);
             Some("Replay buffer enabled")
         } else if self.recording_manual && !manual {
             Some("Recording stopped")
         } else if self.recording_replay && !replay {
+            self.cue(Cue::RecordSaved);
             Some("Replay buffer disabled")
         } else {
             None
@@ -1308,6 +1363,7 @@ impl Home {
         self.status.show_capture(super::CaptureNotice::RecordingSaving);
     }
     pub(crate) fn media_saved(&mut self, path: PathBuf) {
+        self.cue(Cue::RecordSaved);
         self.status.show_capture(super::CaptureNotice::RecordingSaved);
         self.record_notification(&format!(
             "Recording saved · {}",
@@ -1315,6 +1371,7 @@ impl Home {
         ));
     }
     pub(crate) fn recording_error(&mut self, error: String) {
+        self.cue(Cue::Error);
         self.status.show_capture(super::CaptureNotice::RecordingFailed);
         self.control_error(&error);
     }
@@ -1332,6 +1389,44 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         root
     }
+    #[test]
+    fn unlock_requires_a_known_baseline_for_the_same_account() {
+        let mut hubs = Hubs::default();
+        let progress = |n| GameProgress { unlocked: Some(n), total: Some(10) };
+        let mut snapshot = welcome_snapshot(None, &mut WelcomeCache::default());
+        snapshot.account = Some(7);
+        snapshot.achievements.insert(42, progress(2));
+        assert!(!snapshot.has_unlock(&hubs));
+        hubs.account = Some(7);
+        hubs.achievements.insert(42, progress(1));
+        assert!(snapshot.has_unlock(&hubs));
+        hubs.achievements.insert(42, progress(2));
+        assert!(!snapshot.has_unlock(&hubs));
+        hubs.account = Some(8);
+        hubs.achievements.insert(42, progress(0));
+        assert!(!snapshot.has_unlock(&hubs));
+    }
+
+    #[test]
+    fn manifest_cache_tracks_same_size_replacements_and_removals() {
+        let root = root();
+        let apps = root.join("steamapps");
+        fs::create_dir_all(&apps).unwrap();
+        let path = apps.join("appmanifest_42.acf");
+        let mut cache = WelcomeCache::default();
+        for size in [12, 34] {
+            let tmp = apps.join("new");
+            fs::write(&tmp, format!(r#""BytesToDownload" "{size}""#)).unwrap();
+            fs::rename(tmp, &path).unwrap();
+            assert_eq!(downloads(&root, &mut cache).bytes, size);
+            assert_eq!(downloads(&root, &mut cache).bytes, size);
+        }
+        fs::remove_file(path).unwrap();
+        assert_eq!(downloads(&root, &mut cache).count, 0);
+        assert!(cache.manifests.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn steam_snapshot_reads_timestamp_accounts_and_deduplicates_downloads() {
         let root = root();
@@ -1354,12 +1449,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            welcome_snapshot(Some(&root), &mut AchievementCache::default()).recent,
+            welcome_snapshot(Some(&root), &mut WelcomeCache::default()).recent,
             Some(("42".into(), 125))
         );
         assert_eq!(steam_minutes(&root, "42"), Some(125));
         assert_eq!(
-            downloads(&root),
+            downloads(&root, &mut WelcomeCache::default()),
             SteamDownloads {
                 count: 1,
                 bytes: 2000,

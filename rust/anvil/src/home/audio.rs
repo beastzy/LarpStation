@@ -20,7 +20,14 @@ pub(super) enum Cue {
     Move,
     Select,
     Cancel,
-    Control,
+    ControlOpen,
+    ControlClose,
+    Screenshot,
+    RecordStart,
+    RecordSaved,
+    Notification,
+    Achievement,
+    Error,
     OptionsOpen,
     OptionsClose,
     Dialog,
@@ -28,13 +35,20 @@ pub(super) enum Cue {
 }
 
 impl Cue {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 17] = [
         Self::Home,
         Self::Peripherals,
         Self::Move,
         Self::Select,
         Self::Cancel,
-        Self::Control,
+        Self::ControlOpen,
+        Self::ControlClose,
+        Self::Screenshot,
+        Self::RecordStart,
+        Self::RecordSaved,
+        Self::Notification,
+        Self::Achievement,
+        Self::Error,
         Self::OptionsOpen,
         Self::OptionsClose,
         Self::Dialog,
@@ -48,7 +62,14 @@ impl Cue {
             Self::Move => ("PS5_Change.mp3", 4.0),
             Self::Select => ("PS5_Select.mp3", 2.1),
             Self::Cancel => ("Cancel.mp3", 2.1),
-            Self::Control => ("PS5_Control_Center.mp3", 2.1),
+            Self::ControlOpen => ("Open Control Center.mp3", 2.9),
+            Self::ControlClose => ("Close Control Center.mp3", 2.9),
+            Self::Screenshot => ("Take Screenshot.mp3", 2.8),
+            Self::RecordStart => ("record-start.wav", 1.8),
+            Self::RecordSaved => ("record-saved.wav", 1.8),
+            Self::Notification => ("notification.wav", 1.65),
+            Self::Achievement => ("achievement.wav", 1.85),
+            Self::Error => ("error.wav", 1.7),
             Self::OptionsOpen => ("Open Option Menu.mp3", 2.1),
             Self::OptionsClose => ("Close Option Menu.mp3", 2.1),
             Self::Dialog => ("Open Dialog.mp3", 2.1),
@@ -357,9 +378,8 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
             continue;
         };
         for (cue, requested_at) in pending.drain(..) {
-            if matches!(cue, Cue::Home | Cue::Peripherals)
-                && requested_at.elapsed() > Duration::from_millis(250)
-            {
+            // Never replay stale input after a device or session becomes available.
+            if requested_at.elapsed() > Duration::from_millis(250) {
                 continue;
             }
             let Some(effect) = effects.get(&cue) else {
@@ -401,6 +421,24 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>)
                 }
                 music.append(&samples[..read]);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effects_decode_and_have_headroom() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx");
+        for cue in Cue::ALL {
+            let (file, gain) = cue.asset();
+            let mut track = Track::open(&root.join(file)).unwrap_or_else(|| panic!("{file}"));
+            let mut samples = vec![0.0; (track.info.frames * i64::from(track.info.channels)) as usize];
+            assert!(track.read(&mut samples) > 0, "{file}");
+            let peak = samples.into_iter().map(f32::abs).fold(0.0, f32::max) * gain * FULL_VOLUME_GAIN;
+            assert!(peak > 0.0 && peak <= 1.0, "{file}: {peak}");
         }
     }
 }

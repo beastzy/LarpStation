@@ -15,6 +15,10 @@ The installer verifies that the compiled compositor matches the checked-out
 commit before registering it. `./start --version` shows the revision of the
 binary the login screen will run.
 
+The installer limits parallel Rust compilation using available memory, Linux
+cgroup v2 memory limits, and the CPUs available to the session. It uses
+one to eight jobs. Set `CARGO_BUILD_JOBS=1 ./install.sh` to force a single job.
+
 ## Distributions
 
 Automatic dependency installation supports Arch and CachyOS, Fedora, and
@@ -22,7 +26,12 @@ Debian and Ubuntu releases with SDL3 development packages. A native session
 uses DRM/KMS and needs working graphics drivers plus a seat managed by
 logind or seatd. Steam is installed separately for the Games page.
 
-On other distributions, install a C toolchain, pkg-config, and development
+On other distributions, the installer checks for existing tools and pkg-config
+modules and lists missing dependencies. It leaves package selection to you.
+This check covers the build environment. Graphics drivers, seat access, and
+runtime applications still need to work on the target system.
+
+Install a C toolchain, pkg-config, and development
 packages for Wayland, libxkbcommon, libudev, DRM, libdisplay-info, GBM, EGL/GLES,
 libinput, libseat, libevdev, Pixman, SDL3, libsndfile, Cairo, Pango, GLib/GIO,
 GTK 3, GdkPixbuf, and librsvg. Install XWayland for X11 programs, Python 3.9+

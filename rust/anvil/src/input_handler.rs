@@ -1577,9 +1577,11 @@ impl AnvilState<UdevData> {
             }
         }
 
+        // Absolute focus follows the accepted destination, including the last
+        // motion before a click. Locked pointers returned above.
         pointer.motion(
             self,
-            under,
+            new_under.clone(),
             &MotionEvent {
                 location: pointer_location,
                 serial,
