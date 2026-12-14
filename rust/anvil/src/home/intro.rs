@@ -8,10 +8,14 @@ const INFO_DELAY: f64 = 0.5;
 const INFO_DURATION: f64 = 1.5;
 const ENTRANCE_START: f64 = WELCOME_DURATION + REVEAL_PAUSE;
 const GREETER_ENTRANCE_START: f64 = 0.07;
-const GREETER_CAROUSEL_END: f64 = GREETER_ENTRANCE_START + ENTRANCE_DURATION;
-const GREETER_NOTICES_START: f64 = GREETER_CAROUSEL_END + HEADER_DURATION;
-const GREETER_INFO_START: f64 = GREETER_NOTICES_START + INFO_DELAY;
-const GREETER_END: f64 = GREETER_INFO_START + 0.64;
+// Overlap the reveals only after SDDM. Keep normal carousel navigation
+// and the standalone Welcome timeline unchanged.
+const GREETER_SLIDE: f64 = 1.0;
+const GREETER_CAROUSEL_END: f64 = GREETER_ENTRANCE_START + GREETER_SLIDE;
+const GREETER_HEADER_START: f64 = 0.38;
+const GREETER_NOTICES_START: f64 = GREETER_HEADER_START + 0.42;
+const GREETER_INFO_START: f64 = GREETER_NOTICES_START + 0.08;
+const GREETER_END: f64 = GREETER_INFO_START + 0.48;
 const HEADER_START: f64 = ENTRANCE_START + ENTRANCE_DURATION;
 const NOTICES_START: f64 = HEADER_START + HEADER_DURATION;
 const END: f64 = NOTICES_START + INFO_DELAY + INFO_DURATION;
@@ -20,7 +24,6 @@ const END: f64 = NOTICES_START + INFO_DELAY + INFO_DURATION;
 pub(super) struct Intro {
     pub(super) started: Option<Instant>,
     pub(super) greeter_entrance: bool,
-    pub(super) greeter_waiting_for_audio: bool,
     pub(super) home_cue: bool,
     pub(super) notices: bool,
     pub(super) done: bool,
@@ -109,15 +112,15 @@ impl Intro {
         if self.done {
             return None;
         }
-        let elapsed = if self.greeter_waiting_for_audio { 0.0 } else { self.elapsed(now)? };
+        let elapsed = self.elapsed(now)?;
         let fade =
             |start: f64, duration: f64| carousel_easing(((elapsed - start) / duration).clamp(0.0_f64, 1.0));
         if self.greeter_entrance {
             return Some(Phase {
                 welcome: None,
                 entrance: (elapsed < GREETER_CAROUSEL_END)
-                    .then_some((elapsed - GREETER_ENTRANCE_START).max(0.0)),
-                header: fade(GREETER_CAROUSEL_END, HEADER_DURATION),
+                    .then_some((elapsed - GREETER_ENTRANCE_START).max(0.0) * ENTRANCE_DURATION / GREETER_SLIDE),
+                header: fade(GREETER_HEADER_START, GREETER_NOTICES_START - GREETER_HEADER_START),
                 info: fade(GREETER_INFO_START, GREETER_END - GREETER_INFO_START),
             });
         }

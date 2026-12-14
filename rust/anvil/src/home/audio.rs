@@ -4,11 +4,7 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     ptr::{self, NonNull},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError, Sender},
-        Arc,
-    },
+    sync::mpsc::{self, RecvTimeoutError, Sender},
     thread,
     time::{Duration, Instant},
 };
@@ -81,7 +77,6 @@ impl Cue {
 #[derive(Debug)]
 pub(super) struct Audio {
     sender: Sender<Message>,
-    ready: Arc<AtomicBool>,
 }
 
 enum Message {
@@ -94,10 +89,8 @@ impl Audio {
     pub(super) fn start(root: &Path, native: bool) -> Self {
         let (send, receive) = mpsc::channel();
         let sfx = root.join("assets/sfx");
-        let ready = Arc::new(AtomicBool::new(false));
-        let worker_ready = ready.clone();
-        thread::spawn(move || run(sfx, receive, worker_ready, native));
-        Self { sender: send, ready }
+        thread::spawn(move || run(sfx, receive, native));
+        Self { sender: send }
     }
 
     pub(super) fn output_ready(&self) {
@@ -110,10 +103,6 @@ impl Audio {
 
     pub(super) fn mix(&self, music: f32, effects: f32) {
         let _ = self.sender.send(Message::Mix(music, effects));
-    }
-
-    pub(super) fn is_ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire)
     }
 }
 
@@ -328,7 +317,7 @@ fn stalled(full_since: &mut Option<Instant>, now: Instant, full: bool) -> bool {
     now.duration_since(*full_since.get_or_insert(now)) >= Duration::from_secs(2)
 }
 
-fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>, native: bool) {
+fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let mut theme = Track::open(&root.join("PS5_Home_Menu.mp3"));
     let effects: HashMap<_, _> = Cue::ALL
         .into_iter()
@@ -394,7 +383,6 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>,
     loop {
         if reconnect {
             tracing::warn!("PS5-WC audio output stopped responding, reconnecting");
-            ready.store(false, Ordering::Release);
             streams.clear();
             music = None;
             device = None;
@@ -468,7 +456,6 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, ready: Arc<AtomicBool>,
                         streams.insert(cue, stream);
                     }
                 }
-                ready.store(true, Ordering::Release);
                 tracing::debug!("Console DE audio mixer ready");
             }
         }

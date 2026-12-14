@@ -20,6 +20,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <array>
 #include <vector>
 
@@ -142,11 +145,9 @@ public:
         startupPlaying = enabled;
         if (startupPlaying) {
             bootClock.start();
-        } else if (boot && bootFrame < fadeStart) {
-            // An early skip still gets a short fade from the current sample.
-            fadeStart = bootFrame;
-            bootEnd = std::min(bootEnd, bootFrame + sampleRate / 4);
         }
+        // Only the playback worker touches decoder state during playback.
+        skipIntro.store(!enabled);
         emit startupPlayingChanged();
     }
 
@@ -421,6 +422,11 @@ private:
             return;
         }
 
+        if (skipIntro.load() && bootFrame < fadeStart) {
+            fadeStart = bootFrame;
+            bootEnd = std::min(bootEnd, bootFrame + sampleRate / 4);
+        }
+
         // Keep a single SDL stream. The menu song begins under the last
         // part of the boot cue and continues on the same sample clock.
         const auto intro = sf_readf_float(boot, bootBuffer.data(), std::min(frames, bootEnd - bootFrame));
@@ -475,15 +481,29 @@ private:
                 timer.stop();
                 return;
             }
-            timer.start(24);
-        }
-        const int chunkBytes = buffer.size() * sizeof(float);
-        int queued = SDL_GetAudioStreamQueued(music);
-        while (queued >= 0 && queued < chunkBytes) {
-            mixChunk();
-            if (!SDL_PutAudioStreamData(music, buffer.data(), chunkBytes))
-                break;
-            queued += chunkBytes;
+            // QML can spend several frames decoding particles and laying out
+            // profiles. Keep the music queue independent of the GUI clock.
+            timer.stop();
+            stopping.store(false);
+            playback = std::thread([this] {
+                const int chunkBytes = int(buffer.size() * sizeof(float));
+                while (!stopping.load()) {
+                    int queued = SDL_GetAudioStreamQueued(music);
+                    if (queued < 0) {
+                        qWarning("PS5-WC login audio queue: %s", SDL_GetError());
+                        return;
+                    }
+                    while (queued < 3 * chunkBytes && !stopping.load()) {
+                        mixChunk();
+                        if (!SDL_PutAudioStreamData(music, buffer.data(), chunkBytes)) {
+                            qWarning("PS5-WC login audio write: %s", SDL_GetError());
+                            return;
+                        }
+                        queued += chunkBytes;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(12));
+                }
+            });
         }
         if (!effectsReady) {
             effectsReady = true;
@@ -492,6 +512,9 @@ private:
     }
 
     void closeTrack() {
+        stopping.store(true);
+        if (playback.joinable())
+            playback.join();
         if (music) {
             SDL_DestroyAudioStream(music);
             music = nullptr;
@@ -539,6 +562,9 @@ private:
     sf_count_t bootFrame = 0;
     sf_count_t bootEnd = 0;
     sf_count_t fadeStart = 0;
+    std::thread playback;
+    std::atomic_bool stopping{false};
+    std::atomic_bool skipIntro{false};
     std::array<float, 4096> buffer{};
     std::array<float, 4096> bootBuffer{};
     // Each cue leaves enough peak headroom to play over the music bed.

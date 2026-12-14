@@ -370,10 +370,25 @@ impl Home {
     }
 
     pub(crate) fn load_catalog(&mut self) {
-        self.games = steam_games(&self.root);
+        self.install_catalog(steam_games(&self.root), apps());
+    }
+
+    pub(crate) fn preload_catalog(&mut self) -> impl FnOnce(&mut Home) + 'static {
+        self.audio = Some(Audio::start(&self.root, true));
+        let root = self.root.clone();
+        let catalog = std::thread::Builder::new().name("home-catalog".into())
+            .spawn(move || (steam_games(&root), apps()));
+        move |home| match catalog.ok().and_then(|job| job.join().ok()) {
+            Some((games, applications)) => home.install_catalog(games, applications),
+            None => home.load_catalog(),
+        }
+    }
+
+    fn install_catalog(&mut self, games: Vec<Entry>, applications: Vec<Entry>) {
+        self.games = games;
         self.library.games = self.games.clone();
         sort_catalog(&mut self.library.games);
-        self.library.apps = apps();
+        self.library.apps = applications;
         self.apps = ordered(&self.root, "app_order", self.library.apps.clone());
         self.favorites.prioritize(Page::Games, &mut self.games);
         self.favorites.prioritize(Page::Apps, &mut self.apps);
@@ -389,8 +404,6 @@ impl Home {
         // before initialization finished. Use the current clock as the origin
         // so catching up to the next vblank cannot consume the entrance.
         self.intro.started = Some(ready_at);
-        self.intro.greeter_waiting_for_audio =
-            !self.intro.done && self.audio_active && self.audio.as_ref().is_some_and(|audio| !audio.is_ready());
     }
 
     pub fn changed(&mut self) {
@@ -970,15 +983,6 @@ impl Home {
     }
 
     fn advance_intro(&mut self, now: Instant) {
-        if self.intro.greeter_waiting_for_audio {
-            let ready_at = self.intro.started.unwrap_or(now);
-            let waiting = self.audio_active && self.audio.as_ref().is_some_and(|audio| !audio.is_ready());
-            if waiting && now.saturating_duration_since(ready_at) < Duration::from_millis(300) {
-                return;
-            }
-            self.intro.greeter_waiting_for_audio = false;
-            self.intro.started = Some(ready_at.max(now));
-        }
         self.intro.started.get_or_insert(now);
         if self.intro.done {
             if !self.intro.notices {
@@ -1857,7 +1861,9 @@ impl Home {
 
 // Load artwork and sound before the dashboard entrance without blocking scanout.
 pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, active: bool, reset_volume: bool) {
-    state.home.audio = Some(Audio::start(&state.home.root, reset_volume));
+    if state.home.audio.is_none() {
+        state.home.audio = Some(Audio::start(&state.home.root, reset_volume));
+    }
     state.home.set_audio_active(active);
     status::monitor(state);
     updates::install(state);
