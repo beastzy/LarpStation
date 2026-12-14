@@ -4,7 +4,10 @@ FocusScope {
     id: intro
     required property bool enabledAtLaunch
     property bool completed: false
-    property real elapsed: 0
+    // Skip only the silent logo hold. The matching boot.flac starts at
+    // this same offset, keeping all subsequent visual cues on their timeline.
+    readonly property real startOffset: 3.22
+    property real elapsed: startOffset
     readonly property real duration: 14.9
     readonly property real backdropEnd: 18.18
     readonly property bool playingBackdrop: enabledAtLaunch && elapsed < backdropEnd
@@ -82,8 +85,8 @@ FocusScope {
         id: animation
         target: intro
         property: "elapsed"
-        from: 0
+        from: intro.startOffset
         to: intro.backdropEnd
-        duration: Math.round(intro.backdropEnd * 1000)
+        duration: Math.round((intro.backdropEnd - intro.startOffset) * 1000)
     }
 }
