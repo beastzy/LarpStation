@@ -41,6 +41,22 @@ pub(super) const CONTROL: [Control; 11] = [
 ];
 
 impl Control {
+    fn caption(self) -> &'static str {
+        match self {
+            Self::Home => "Home",
+            Self::Switcher => "Switcher",
+            Self::Notifications => "Notifications",
+            Self::Create => "Create",
+            Self::Music => "Music",
+            Self::Downloads => "Downloads",
+            Self::Sound => "Sound",
+            Self::Microphone => "Microphone",
+            Self::Controller => "Controller",
+            Self::Profile => "Profile",
+            Self::Power => "Power",
+        }
+    }
+
     pub(super) fn icon(self) -> &'static str {
         match self {
             Self::Home => "icons/control_center/cc-home.svg",
@@ -81,6 +97,14 @@ pub(super) enum Panel {
     Downloads,
     Create,
     Gallery,
+}
+
+// Screen order, independent of the existing action IDs.
+const CREATE_ORDER: [usize; 5] = [4, 3, 0, 1, 2];
+
+fn create_rect(layout: Layout, slot: usize) -> Rect {
+    let (x, w) = [(526., 386.), (965., 310.), (1305., 270.), (1605., 310.), (1968., 338.)][slot];
+    Rect(x, layout.y(1272.), w, layout.y(216.))
 }
 
 const VISIBLE_ROWS: usize = 5;
@@ -212,7 +236,7 @@ impl Layout {
         if power_open {
             self.power_item(0).1 - 2.0
         } else {
-            self.y(CONTROL_CENTER_Y - CONTROL_FOCUS_RADIUS - 4.0)
+            self.y(CONTROL_CENTER_Y - CONTROL_FOCUS_RADIUS - 51.)
         }
     }
 
@@ -403,6 +427,10 @@ impl Home {
             let selected = index == self.control && !self.music_card_focused();
             if selected {
                 if self.control_power.is_none() {
+                    if self.control_panel.is_none() && self.editing_dock.is_none() {
+                        label(cr, item.caption(), (x, y - radius - layout.y(14.)), layout.y(30.),
+                            400, ON_PANEL, Align::Center);
+                    }
                     super::focus_sheen::mark(cr, Rect(x - radius, y - radius, 2. * radius, 2. * radius), radius);
                 }
                 cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
@@ -521,6 +549,9 @@ impl Home {
 
     pub(crate) fn open_create(&mut self) {
         self.open_panel(Panel::Create);
+        if let Some(index) = self.dock.iter().position(|&item| item == Control::Create) {
+            self.control = index;
+        }
     }
 
     pub(crate) fn set_switcher(&mut self, windows: Vec<(String, &'static str)>) {
@@ -621,6 +652,16 @@ impl Home {
 
     fn click_panel(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
+        if panel == Panel::Create {
+            for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
+                if create_rect(layout, slot).contains(x, y) {
+                    self.control_row = action;
+                    self.changed();
+                    return self.press_panel(Keysym::Return);
+                }
+            }
+            return self.press_panel(Keysym::Escape);
+        }
         if panel == Panel::Gallery {
             let Rect(left, _, width, _) = Self::gallery_rect(layout);
             if !Self::gallery_rect(layout).contains(x, y) {
@@ -678,7 +719,12 @@ impl Home {
         match sym {
             Keysym::Escape => {
                 self.control_panel = self.control_parent.take();
-                self.control_row = usize::from(self.control_panel == Some(Panel::Create));
+                self.control_row = if self.control_panel == Some(Panel::Create) { 4 } else { 0 };
+            }
+            Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down if panel == Panel::Create => {
+                let slot = CREATE_ORDER.iter().position(|&action| action == index).unwrap_or(2);
+                let delta = if matches!(sym, Keysym::Left | Keysym::Up) { -1 } else { 1 };
+                self.control_row = CREATE_ORDER[bounded(slot, delta, CREATE_ORDER.len())];
             }
             Keysym::Left | Keysym::Right if panel == Panel::Gallery => {
                 self.control_row = bounded(index, if sym == Keysym::Left { -1 } else { 1 }, count);
@@ -807,13 +853,115 @@ impl Home {
     }
 
     pub(super) fn panel_top(&self, layout: Layout) -> f64 {
-        if self.control_panel == Some(Panel::Gallery) {
+        if self.control_panel == Some(Panel::Create) {
+            layout.y(1160.)
+        } else if self.control_panel == Some(Panel::Gallery) {
             Self::gallery_rect(layout).1 - 2.0
         } else if let Some(panel) = self.control_panel {
             Card::new(layout, self.panel_rows(panel)).y - 2.0
         } else {
             Self::music_card(layout).1 - 2.0
         }
+    }
+
+    fn paint_create(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+        let labels = [
+            "Take Screenshot",
+            if self.recording_manual { "Stop Recording" } else { "Start Recording" },
+            if self.recording_replay { "Disable Replay Buffer" } else { "Enable Replay Buffer" },
+            "Save Recent Gameplay",
+            "Media Gallery",
+        ];
+        if let Some(message) = self.control_message.as_deref() {
+            let rect = Rect(780., layout.y(1166.), 1320., layout.y(78.));
+            super::visual::paint_hub_panel(cr, rect, 36.)?;
+            cr.save()?;
+            cr.rectangle(rect.0 + 26., rect.1, rect.2 - 52., rect.3);
+            cr.clip();
+            label(cr, message, (1440., layout.y(1219.)), layout.y(37.), 450, ON_PANEL, Align::Center);
+            cr.restore()?;
+        }
+        for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
+            let rect @ Rect(x, y, w, h) = create_rect(layout, slot);
+            let focused = action == self.control_row;
+            self.paint_card(cr, x, y, w, h)?;
+            cr.save()?;
+            super::rounded(cr, x, y, w, h, 30.);
+            cr.clip();
+            if action == 4 {
+                if let Some(art) = self.hubs.media.first().and_then(|m| m.preview()).and_then(|path| self.art(&path)) {
+                    super::image(cr, &art, (x, y, w, h), true)?;
+                    cr.set_source_rgba(0., 0., 0., 0.65);
+                    cr.rectangle(x, y + h * 0.71, w, h * 0.29);
+                    cr.fill()?;
+                }
+            } else {
+                if focused {
+                    cr.set_source_rgb(0.94, 0.95, 0.98);
+                    cr.paint()?;
+                }
+                let (r, g, b) = if focused { ON_WHITE } else { ON_PANEL };
+                cr.set_source_rgb(r, g, b);
+                cr.save()?;
+                cr.translate(x + w / 2., y + h * 0.40);
+                cr.scale(h / 216., h / 216.);
+                cr.set_line_width(6.);
+                cr.set_line_cap(cairo::LineCap::Round);
+                use std::f64::consts::{PI, TAU};
+                match action {
+                    0 => {
+                        super::rounded(cr, -49., -32., 98., 68., 11.);
+                        cr.stroke()?;
+                        cr.arc(0., 2., 19., 0., TAU);
+                        cr.stroke()?;
+                        cr.move_to(-17., -41.);
+                        cr.line_to(17., -41.);
+                        cr.stroke()?;
+                    }
+                    1 => {
+                        cr.arc(0., 0., 39., 0., TAU);
+                        cr.stroke()?;
+                        cr.set_source_rgb(0.96, 0.18, 0.2);
+                        if self.recording_manual {
+                            super::rounded(cr, -18., -18., 36., 36., 5.);
+                        } else {
+                            cr.arc(0., 0., 25., 0., TAU);
+                        }
+                        cr.fill()?;
+                    }
+                    2 => {
+                        for (dy, knob) in [(-24., -15.), (0., 17.), (24., -5.)] {
+                            cr.move_to(-38., dy);
+                            cr.line_to(38., dy);
+                            cr.stroke()?;
+                            cr.arc(knob, dy, 9., 0., TAU);
+                            cr.fill()?;
+                        }
+                    }
+                    _ => {
+                        cr.arc(0., 0., 38., -PI * 0.8, PI * 1.04);
+                        cr.stroke()?;
+                        cr.move_to(-39., -39.);
+                        cr.line_to(-39., -20.);
+                        cr.line_to(-20., -20.);
+                        cr.stroke()?;
+                        cr.move_to(-9., -15.);
+                        cr.line_to(15., 0.);
+                        cr.line_to(-9., 15.);
+                        cr.fill()?;
+                    }
+                }
+                cr.restore()?;
+            }
+            label(cr, labels[action], (x + w / 2., y + h * 0.894), 24., 500,
+                if focused && action != 4 { ON_WHITE } else { ON_PANEL }, Align::Center);
+            cr.restore()?;
+            if focused {
+                super::focus_sheen::mark(cr, rect, 30.);
+                self.focus_ring(cr, Rect(x - 8., y - 8., w + 16., h + 16.), 38., 3., 1.)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn paint_control_panel(
@@ -868,12 +1016,15 @@ impl Home {
             }
             return Ok(());
         };
+        if panel == Panel::Create {
+            return self.paint_create(cr, layout);
+        }
         if panel == Panel::Gallery {
             let Rect(x, y, w, h) = Self::gallery_rect(layout);
             self.paint_card(cr, x, y, w, h)?;
             label(
                 cr,
-                "Media Gallery   ·   ← / → Browse    Select Play",
+                if self.hubs.media.is_empty() { "Media Gallery" } else { "Media Gallery   ·   ← / → Browse    Select Play" },
                 (x + 40.0, y + layout.y(70.0)),
                 layout.y(48.0),
                 700,
@@ -908,6 +1059,8 @@ impl Home {
                         )?;
                     }
                 }
+            } else {
+                label(cr, "No captures yet", (x + w / 2., y + h / 2.), layout.y(44.), 400, ON_PANEL, Align::Center);
             }
             return Ok(());
         }
@@ -923,8 +1076,7 @@ impl Home {
             Panel::Profile => "Profile",
             Panel::Controller => "Controller",
             Panel::Notifications => "Notifications",
-            Panel::Create => "Create",
-            Panel::Gallery => unreachable!(),
+            Panel::Create | Panel::Gallery => unreachable!(),
         };
         label(
             cr,
@@ -1033,20 +1185,7 @@ impl Home {
                         String::new(),
                     )
                 }
-                Panel::Create => (
-                    match index {
-                        0 => "Take Screenshot",
-                        1 if self.recording_manual => "Stop Recording",
-                        1 => "Start Recording",
-                        2 if self.recording_replay => "Disable Replay Buffer",
-                        2 => "Enable Replay Buffer",
-                        3 => "Save Recent Gameplay",
-                        _ => "Media Gallery",
-                    }
-                    .into(),
-                    String::new(),
-                ),
-                Panel::Gallery => unreachable!(),
+                Panel::Create | Panel::Gallery => unreachable!(),
                 Panel::Notifications => {
                     if index == 0 {
                         (
@@ -1149,6 +1288,25 @@ fn card_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn create_follows_screen_order_and_returns_to_gallery_button() {
+        let mut home = Home::new_before_catalog();
+        home.toggle_control();
+        home.open_create();
+        assert_eq!(home.dock[home.control], Control::Create);
+        home.press_control(Keysym::Left);
+        assert_eq!(home.control_row, 3);
+        home.press_control(Keysym::Left);
+        home.press_control(Keysym::Return);
+        assert!(home.control_panel == Some(Panel::Gallery));
+        home.press_control(Keysym::Escape);
+        assert!(home.control_panel == Some(Panel::Create));
+        assert_eq!(home.control_row, 4);
+        home.press_control(Keysym::Right);
+        home.press_control(Keysym::Right);
+        assert!(matches!(home.press_control(Keysym::Return), HomeAction::Capture));
+    }
 
     #[test]
     fn dock_rejects_duplicate_missing_or_moved_anchors() {

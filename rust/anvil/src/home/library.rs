@@ -58,19 +58,12 @@ impl Grid {
     pub(super) fn new(layout: Layout, page: Page) -> Self {
         let games = page == Page::Games;
         let font_scale = (layout.height / super::visual::DESIGN_HEIGHT).min(1.0);
-        let top = layout.y(144.0);
-        let gap = layout.y(43.0);
-        let heading = if games {
-            layout.y(36.0) + 59.0 * font_scale + gap
-        } else {
-            0.0
-        };
         Self {
-            top,
+            top: layout.y(214.),
             bottom: layout.height,
-            first: top + layout.y(72.0) + heading,
-            size: DESIGN_WIDTH * (0.88 - 0.02 * (COLUMNS - 1) as f64) / COLUMNS as f64,
-            gap,
+            first: layout.y(473.),
+            size: 456.,
+            gap: 33.,
             font_scale,
             games,
         }
@@ -81,7 +74,7 @@ impl Grid {
     }
 
     pub(super) fn cell(self, index: usize, offset: f64) -> Rect {
-        let x = DESIGN_WIDTH * 0.06 + (index % COLUMNS) as f64 * (self.size + DESIGN_WIDTH * 0.02);
+        let x = 261. + (index % COLUMNS) as f64 * (self.size + self.gap);
         let y = self.first + (index / COLUMNS) as f64 * (self.size + self.gap) - offset;
         Rect(x, y, self.size, self.size)
     }
@@ -365,19 +358,23 @@ impl Home {
                 grid.top + grid.bottom * 0.17,
             ),
             (Page::Games, _) => (
-                format!("All Games ({count})"),
+                format!("Game Library   ·   {count} installed"),
                 grid.first - grid.gap - 13.0 * grid.font_scale,
+            ),
+            (Page::Apps, _) => (
+                format!("App Library   ·   {count} installed"),
+                grid.first - grid.gap - 13. * grid.font_scale,
             ),
             _ => return,
         };
         label(
             cr,
             &heading,
-            (DESIGN_WIDTH / 2.0, baseline - self.library.offset),
+            (grid.cell(0, 0.).0, baseline - self.library.offset),
             48.0 * grid.font_scale,
             400,
             (1.0, 1.0, 1.0),
-            Align::Center,
+            Align::Left,
         );
     }
 

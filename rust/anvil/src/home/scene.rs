@@ -689,7 +689,10 @@ impl Scene {
         self.welcome_word = None;
         self.welcome_particles.clear();
         let header = intro.map_or(1.0, |phase| phase.header);
-        let info = intro.map_or(1.0, |phase| phase.info);
+        let mut info = intro.map_or(1.0, |phase| phase.info);
+        if control_open && home.control_panel == Some(super::control::Panel::Create) {
+            info *= 1.0 - home.panel_progress(now);
+        }
         let entrance = intro.and_then(|phase| phase.entrance);
         let moving = entrance.is_some()
             || home
@@ -700,7 +703,7 @@ impl Scene {
             &mut elements,
             renderer,
             &mut self.header,
-            output.band(0.0, layout.y(181.0)),
+            output.band(0.0, layout.y(213.0)),
             1,
             false,
             Revision::fixed(home.header_revision(), minute),
@@ -711,7 +714,7 @@ impl Scene {
         let index = home.selected();
         let selection = (home.page, index);
         let progress = home.carousel_motion.as_ref().map_or(1.0, |motion| {
-            if home.page == Page::Games { motion.backdrop_progress(now) } else { motion.detail_progress(now) }
+            motion.backdrop_progress(now)
         });
         if self.current_tile.as_ref().is_some_and(|tile| tile.selection != selection) {
             let last = self.current_tile.take();
@@ -1065,8 +1068,8 @@ impl Scene {
             Revision::fixed(home.header_revision(), minute), 1.0, 0.0,
             |cr| home.paint_header(cr, layout, time),
         );
-        let heading_height = layout.y(if count == 0 { 340.0 } else { 200.0 });
-        if (games || count == 0) && offset < heading_height {
+        let heading_height = layout.y(if count == 0 { 340.0 } else { 256.0 });
+        if offset < heading_height {
             output.add(
                 elements, renderer, &mut self.library_heading,
                 output.band(grid.top, grid.top + heading_height), 1, false,
@@ -1177,7 +1180,7 @@ impl Scene {
         // cached layer so the moving focus border does not redraw the text.
         let layer_start = elements.len();
         let mut focus_tiles = Vec::new();
-        for (index, rect @ Rect(x, y, size, _), grow) in layout.tiles(pose, home.page == Page::Games, count, entrance) {
+        for (index, rect @ Rect(x, y, size, _), grow) in layout.tiles(pose, count, entrance) {
             if ring_visible && index == home.selected() {
                 output.mark_focus(PlacedFocus {
                     area: focus_sheen::Area {
@@ -1190,14 +1193,14 @@ impl Scene {
                 });
             }
             let entry = home.carousel_entry(index);
-            if home.page == Page::Games && index == home.selected() {
+            if index == home.selected() {
                 if let Some(game) = entry.filter(|entry| !entry.id.is_empty()) {
                     let (x, y, alpha) = visual::carousel_title_position(rect, grow);
                     if alpha > 0.0 {
                         let width = (visual::CAROUSEL_TITLE_WIDTH * factor).ceil() as i32;
                         let height = (visual::CAROUSEL_TITLE_HEIGHT * factor).ceil() as i32;
                         let layer = self.carousel_title.get_or_insert_with(|| Layer::new((width, height), false));
-                        match layer.upload(Revision::fixed(index as u64, 0), |cr| {
+                        match layer.upload(Revision::fixed(index as u64, page as u64), |cr| {
                             cr.scale(factor, factor);
                             visual::paint_carousel_title(cr, &game.label, (0.0, 0.0), 1.0);
                             Ok(())
@@ -1274,9 +1277,7 @@ impl Scene {
                 (left.min(*x), top.min(*y), right.max(x + size), bottom.max(y + size))
             },
         );
-        // Only the Apps carousel draws a caption underneath the focus ring.
-        let (margin, below) = if home.page == Page::Apps { (80.0, 68.0) } else { (16.0, 16.0) };
-        let mut region = output.region(left - margin, top - 16.0, right + margin, bottom + below);
+        let mut region = output.region(left - 16., top - 16., right + 16., bottom + 16.);
         let aligned_width = ((region.width + 127) / 128 * 128).min(output.width);
         region.x = region.x.min(output.width - aligned_width);
         region.width = aligned_width;
@@ -1303,7 +1304,7 @@ impl Scene {
                     if home.carousel_entry(index).is_none() {
                         home.paint_tile_body(cr, rect, None, ring)?;
                     }
-                    home.paint_tile_focus(cr, rect, home.carousel_entry(index), ring, phase)?;
+                    home.paint_tile_focus(cr, rect, ring, phase)?;
                 }
                 Ok(())
             },
@@ -1413,9 +1414,9 @@ mod tests {
         assert!(home.intro.home_cue);
         let header = at(&mut home, ready + Duration::from_millis(2250));
         assert!(!home.intro.notices, "the peripheral cue must wait for the header fade");
-        at(&mut home, ready + Duration::from_millis(2430));
+        at(&mut home, ready + Duration::from_millis(2740));
         assert!(home.intro.notices);
-        let notices = at(&mut home, ready + Duration::from_millis(2600));
+        let notices = at(&mut home, ready + Duration::from_millis(2900));
         assert!(notices.len() > header.len());
         let with_cards = at(&mut home, ready + Duration::from_millis(3400));
         assert!(with_cards.len() > notices.len());

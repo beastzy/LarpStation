@@ -92,6 +92,33 @@ impl IconTheme {
     }
 }
 
+fn trim_logo(art: image::RgbaImage) -> image::RgbaImage {
+    let (width, height) = art.dimensions();
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (x, y, pixel) in art.enumerate_pixels() {
+        if pixel[3] > 8 {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    if left >= right || top >= bottom || (right - left, bottom - top) == (width, height) {
+        return art;
+    }
+    image::imageops::crop_imm(&art, left, top, right - left, bottom - top).to_image()
+}
+
+#[test]
+fn trim_only_transparent_steam_logo_margins() {
+    let mut pixels = image::RgbaImage::new(30, 20);
+    assert_eq!(trim_logo(pixels.clone()).dimensions(), (30, 20));
+    pixels.put_pixel(1, 1, image::Rgba([255, 255, 255, 1]));
+    pixels.put_pixel(10, 7, image::Rgba([255; 4]));
+    pixels.put_pixel(24, 15, image::Rgba([255; 4]));
+    assert_eq!(trim_logo(pixels).dimensions(), (15, 9));
+}
+
 pub(super) fn load_art(path: &Path) -> Option<ImageSurface> {
     if path
         .extension()
@@ -106,6 +133,13 @@ pub(super) fn load_art(path: &Path) -> Option<ImageSurface> {
         .decode()
         .ok()?
         .into_rgba8();
+    // Trim transparent Steam logo margins once on the artwork worker.
+    let decoded = if path.file_name().is_some_and(|name| name == "logo.png"
+        || name.as_encoded_bytes().ends_with(b"_logo.png")) {
+        trim_logo(decoded)
+    } else {
+        decoded
+    };
     let (width, height) = decoded.dimensions();
     let stride = Format::ARgb32.stride_for_width(width).ok()?;
     let mut pixels = decoded.into_raw();
@@ -171,6 +205,7 @@ extern "C" {
 extern "C" {
     fn pango_layout_set_text(layout: *mut GObject, text: *const std::ffi::c_char, length: i32);
     fn pango_layout_get_size(layout: *mut GObject, width: *mut i32, height: *mut i32);
+    fn pango_layout_set_height(layout: *mut GObject, height: i32);
     fn pango_layout_set_width(layout: *mut GObject, width: i32);
     fn pango_layout_set_ellipsize(layout: *mut GObject, ellipsize: i32);
     fn pango_layout_set_wrap(layout: *mut GObject, wrap: i32);
@@ -253,6 +288,20 @@ pub(super) fn label(
         let top = baseline - f64::from(pango_layout_get_baseline(layout.as_ptr())) / PANGO_SCALE;
         cr.set_source_rgb(color.0, color.1, color.2);
         cr.move_to(left, top);
+        pango_cairo_show_layout(cr.to_raw_none(), layout.as_ptr());
+    }
+}
+
+pub(super) fn game_summary(
+    cr: &Context, value: &str, (x, y): (f64, f64), width: f64, size: f64,
+) {
+    let layout = text_layout(cr, value, size, 320);
+    unsafe {
+        pango_layout_set_width(layout.as_ptr(), (width * PANGO_SCALE) as i32);
+        pango_layout_set_wrap(layout.as_ptr(), 2);
+        pango_layout_set_ellipsize(layout.as_ptr(), 3);
+        pango_layout_set_height(layout.as_ptr(), -2); // At most two lines
+        cr.move_to(x, y);
         pango_cairo_show_layout(cr.to_raw_none(), layout.as_ptr());
     }
 }

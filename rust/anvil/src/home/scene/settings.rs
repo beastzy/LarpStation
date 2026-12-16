@@ -99,7 +99,7 @@ impl Scene {
                 |cr| home.paint_scale_menu(cr, layout),
             );
         }
-        let group_bounds = output.region(138., layout.y(190.), 869., layout.height);
+        let group_bounds = output.region(246., layout.y(300.), 925., layout.height);
         output.add(
             elements,
             renderer,
@@ -114,7 +114,7 @@ impl Scene {
         );
 
         let Rect(_, y, _, row) = layout.setting(layers.values.len().saturating_sub(1));
-        let option_bounds = output.region(942., layout.y(198.), 2622., y + row + 4.);
+        let option_bounds = output.region(974., layout.y(306.), 2695., y + row + 4.);
         output.add(
             elements,
             renderer,
@@ -146,7 +146,7 @@ impl Scene {
             elements,
             renderer,
             &mut self.header,
-            output.band(0., layout.y(181.)),
+            output.band(0., layout.y(213.)),
             1,
             false,
             Revision::fixed(home.header_revision(), minute),

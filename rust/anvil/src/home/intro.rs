@@ -3,18 +3,14 @@ use std::time::{Duration, Instant};
 use super::visual::{carousel_easing, ENTRANCE_DURATION, WELCOME_DURATION};
 
 const REVEAL_PAUSE: f64 = 0.1;
-const HEADER_DURATION: f64 = 0.65;
-const INFO_DELAY: f64 = 0.5;
-const INFO_DURATION: f64 = 1.5;
 const ENTRANCE_START: f64 = WELCOME_DURATION + REVEAL_PAUSE;
 const GREETER_ENTRANCE_START: f64 = 0.07;
-const GREETER_CAROUSEL_END: f64 = GREETER_ENTRANCE_START + ENTRANCE_DURATION;
-const GREETER_NOTICES_START: f64 = GREETER_CAROUSEL_END + HEADER_DURATION;
-const GREETER_INFO_START: f64 = GREETER_NOTICES_START + INFO_DELAY;
-const GREETER_END: f64 = GREETER_INFO_START + 0.64;
-const HEADER_START: f64 = ENTRANCE_START + ENTRANCE_DURATION;
-const NOTICES_START: f64 = HEADER_START + HEADER_DURATION;
-const END: f64 = NOTICES_START + INFO_DELAY + INFO_DURATION;
+// One presentation clock, relative to the first visible row. The far end
+// of the row is still travelling when the header starts to appear.
+const HEADER_START: f64 = 1.52;
+const NOTICES_START: f64 = 2.66;
+const INFO_START: f64 = 2.91;
+const END: f64 = 3.49;
 
 #[derive(Debug, Default)]
 pub(super) struct Intro {
@@ -47,11 +43,11 @@ impl Intro {
     }
 
     pub(super) fn notices_start(&self) -> f64 {
-        if self.greeter_entrance { GREETER_NOTICES_START } else { NOTICES_START }
+        self.entrance_start() + NOTICES_START
     }
 
     pub(super) fn end(&self) -> f64 {
-        if self.greeter_entrance { GREETER_END } else { END }
+        self.entrance_start() + END
     }
 
     pub(super) fn observe_welcome_render(&mut self, now: Instant, work: Duration, period: Duration) {
@@ -109,22 +105,13 @@ impl Intro {
             return None;
         }
         let elapsed = self.elapsed(now)?;
-        let fade =
-            |start: f64, duration: f64| carousel_easing(((elapsed - start) / duration).clamp(0.0_f64, 1.0));
-        if self.greeter_entrance {
-            return Some(Phase {
-                welcome: None,
-                entrance: (elapsed < GREETER_CAROUSEL_END)
-                    .then_some((elapsed - GREETER_ENTRANCE_START).max(0.0)),
-                header: fade(GREETER_CAROUSEL_END, HEADER_DURATION),
-                info: fade(GREETER_INFO_START, GREETER_END - GREETER_INFO_START),
-            });
-        }
+        let row_time = (elapsed - self.entrance_start()).max(0.);
+        let fade = |start: f64, end: f64| carousel_easing((row_time - start) / (end - start));
         Some(Phase {
-            welcome: (elapsed < WELCOME_DURATION).then_some(elapsed),
-            entrance: (elapsed < HEADER_START).then_some((elapsed - ENTRANCE_START).max(0.0)),
-            header: fade(HEADER_START, HEADER_DURATION),
-            info: fade(NOTICES_START + INFO_DELAY, INFO_DURATION),
+            welcome: (!self.greeter_entrance && elapsed < WELCOME_DURATION).then_some(elapsed),
+            entrance: (row_time < ENTRANCE_DURATION).then_some(row_time),
+            header: fade(HEADER_START, NOTICES_START),
+            info: fade(INFO_START, END),
         })
     }
 }

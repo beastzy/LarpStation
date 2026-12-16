@@ -159,6 +159,7 @@ dependencies = [
  "puffin_http",
  "rand 0.8.8",
  "renderdoc",
+ "serde_json",
  "smithay",
  "smithay-drm-extras",
  "thiserror 1.0.69",

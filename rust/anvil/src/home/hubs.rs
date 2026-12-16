@@ -424,7 +424,7 @@ fn section<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         }
     })
 }
-fn steam_account(steam: &std::path::Path) -> Option<u32> {
+pub(super) fn steam_account(steam: &std::path::Path) -> Option<u32> {
     let users = fs::read_to_string(steam.join("config/loginusers.vdf")).ok()?;
     children(section(&users, "users")?)
         .filter_map(|(id, body)| {
@@ -678,18 +678,6 @@ impl Home {
 
     fn visible_rows(&self, view: &View, first: usize) -> Vec<(String, String)> {
         match view {
-            View::Gallery(group) => self
-                .hubs
-                .media(group.as_deref())
-                .skip(first)
-                .take(7)
-                .map(|item| {
-                    (
-                        self.media_label(item),
-                        if item.video { "Video" } else { "Screenshot" }.into(),
-                    )
-                })
-                .collect(),
             View::Collection(name) => self
                 .collection_entries(name)
                 .skip(first)
@@ -1010,6 +998,22 @@ impl Home {
             return HomeAction::None;
         }
         let count = self.row_count(&view);
+        if matches!(view, View::Gallery(_)) {
+            let delta = match sym {
+                Keysym::Up => Some(-3),
+                Keysym::Down => Some(3),
+                Keysym::Left => Some(-1),
+                Keysym::Right => Some(1),
+                _ => None,
+            };
+            if let Some(delta) = delta {
+                if (delta != -3 || self.hubs.row >= 3) && (delta != 3 || (self.hubs.row / 3 + 1) * 3 < count) {
+                    self.hubs.row = bounded(self.hubs.row, delta, count);
+                    self.changed();
+                }
+                return HomeAction::None;
+            }
+        }
         match sym {
             Keysym::Escape | Keysym::Left if matches!(view, View::Confirm(_)) => {
                 return HomeAction::FinishDisplay(false)
@@ -1145,6 +1149,14 @@ impl Home {
             return self.press_hubs(Keysym::Escape);
         }
         let count = self.row_count(&view);
+        if matches!(view, View::Gallery(_)) {
+            let first = self.hubs.row / 6 * 6;
+            if let Some(i) = (0..6).find(|&i| first + i < count && gallery_cell(i).contains(x, y)) {
+                self.hubs.row = first + i;
+                return self.activate_hub(view, self.hubs.row);
+            }
+            return HomeAction::None;
+        }
         let first = self.hubs.row.min(count.saturating_sub(1)).saturating_sub(6);
         for (offset, index) in (first..count).take(7).enumerate() {
             if row_rect(offset).contains(x, y) {
@@ -1217,6 +1229,23 @@ impl Home {
         label(cr, "‹ Back", (72.0, 76.0), 22.0, 500, GREY, Align::Left);
         clip_label(cr, &title, Rect(72.0, 108.0, 1136.0, 65.0), 43.0, WHITE)?;
         label(cr, &subtitle, (72.0, 198.0), 21.0, 400, GREY, Align::Left);
+        if let View::Gallery(group) = &view {
+            let count = self.row_count(&view);
+            let active = self.hubs.row.min(count.saturating_sub(1));
+            let first = active / 6 * 6;
+            let items: Vec<_> = self.hubs.media(group.as_deref()).skip(first).take(6).cloned().collect();
+            if count == 0 {
+                label(cr, "No captures yet", (72., 278.), 23., 400, GREY, Align::Left);
+            } else {
+                label(cr, &format!("{} / {count}", active + 1), (1208., 198.), 20., 400, GREY, Align::Right);
+            }
+            for (i, item) in items.iter().enumerate() {
+                let title = self.media_label(item);
+                let title = if item.video { format!("▶  {title}") } else { title };
+                self.paint_thumbnail(cr, gallery_cell(i), item.preview().as_deref(), &title, false, active == first + i)?;
+            }
+            return cr.restore();
+        }
         if let View::Image(item) = &view {
             if let Some(art) = self.art(&item.path) {
                 image(cr, &art, (72.0, 218.0, 1136.0, 460.0), false)?;
@@ -1263,18 +1292,7 @@ impl Home {
                     Align::Left,
                 );
             }
-            if let View::Gallery(group) = view {
-                let preview = self
-                    .hubs
-                    .media(group.as_deref())
-                    .nth(active)
-                    .and_then(Media::preview);
-                if let Some(path) = preview {
-                    if let Some(art) = self.art(&path) {
-                        image(cr, &art, (710.0, 230.0, 490.0, 345.0), false)?;
-                    }
-                }
-            }
+
         }
         if let Some(notice) = &self.notice {
             pill(cr, Rect(72.0, 655.0, 1136.0, 48.0), notice, "", false)?;
@@ -1282,6 +1300,10 @@ impl Home {
         cr.restore()
     }
 }
+fn gallery_cell(index: usize) -> Rect {
+    Rect(72. + (index % 3) as f64 * 386., 230. + (index / 3) as f64 * 233., 364., 186.)
+}
+
 fn row_rect(index: usize) -> Rect {
     Rect(72.0, 230.0 + index as f64 * 60.0, 585.0, 52.0)
 }
