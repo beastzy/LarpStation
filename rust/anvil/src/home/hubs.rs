@@ -2130,32 +2130,80 @@ impl Home {
         self.focus_ring(cr, Rect(x - 5., y - 5., w + 10., h + 10.), 30., 4., 1.)
     }
 
-    pub(super) fn paint_welcome_cards(
-        &mut self,
-        cr: &Context,
-        layout: Layout,
-    ) -> Result<(), cairo::Error> {
-        let cards: Vec<_> = self.welcome_cards().take(LIBRARY_CARD).collect();
-        let count = cards.len();
-        for (index, card) in cards.into_iter().enumerate() {
-            self.paint_widget(cr, layout, card, welcome_rect(layout, index, count))?;
+    // Only immutable data crosses the login worker boundary. Cairo surfaces
+    // stay on the thread that decoded them.
+    pub(super) fn welcome_content(&self) -> WelcomeContent {
+        let game = self.welcome_achievement_game();
+        WelcomeContent {
+            cards: self.welcome_cards().collect(),
+            recent: self.hubs.recent.first().map(|(id, minutes)| {
+                let entry = self.library.games.iter().find(|entry| &entry.id == id);
+                (entry.map_or_else(|| format!("Steam app {id}"), |entry| entry.label.clone()), *minutes)
+            }),
+            covers: self.recent_covers().map(PathBuf::from).collect(),
+            downloads: self.hubs.downloads.clone(),
+            controller: self.status.controller,
+            battery: self.status.battery,
+            title: game.map_or_else(|| "No Steam games".into(), |entry| entry.label.clone()),
+            logo: game.and_then(|entry| entry.logo.clone()),
+            stats: game.map_or_else(GameProgress::default, |entry| self.achievement_progress(entry)),
+            capture: self.last_capture.clone(),
+            media_count: self.hubs.media.len(),
+            wallpaper: self.welcome_wallpaper_path(),
+            library: self.library_artwork().map(PathBuf::from),
+            game_count: self.library.games.len(),
+        }
+    }
+
+    pub(super) fn paint_welcome_cards(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+        self.welcome_content().paint_cards(cr, layout, |path| self.art(path))
+    }
+
+    pub(super) fn paint_welcome_library(&mut self, cr: &Context, layout: Layout, rect: Rect) -> Result<(), cairo::Error> {
+        self.welcome_content().paint_library(cr, layout, rect, |path| self.art(path))
+    }
+}
+
+pub(super) struct WelcomeContent {
+    cards: Vec<WelcomeCard>,
+    recent: Option<(String, u64)>,
+    covers: Vec<PathBuf>,
+    downloads: Option<SteamDownloads>,
+    controller: bool,
+    battery: Option<u8>,
+    title: String,
+    logo: Option<PathBuf>,
+    stats: GameProgress,
+    capture: Option<PathBuf>,
+    media_count: usize,
+    wallpaper: Option<PathBuf>,
+    library: Option<PathBuf>,
+    game_count: usize,
+}
+
+impl WelcomeContent {
+    pub(super) fn paint_cards(&self, cr: &Context, layout: Layout,
+        mut load: impl FnMut(&std::path::Path) -> Option<cairo::ImageSurface>) -> Result<(), cairo::Error> {
+        let count = self.cards.len().min(LIBRARY_CARD);
+        for (index, &card) in self.cards.iter().take(count).enumerate() {
+            self.paint_widget(cr, layout, card, welcome_rect(layout, index, count), &mut load)?;
         }
         Ok(())
     }
 
-    pub(super) fn paint_welcome_library(&mut self, cr: &Context, layout: Layout, rect: Rect) -> Result<(), cairo::Error> {
-        self.paint_widget(cr, layout, WelcomeCard::Library, rect)
+    pub(super) fn paint_library(&self, cr: &Context, layout: Layout, rect: Rect,
+        load: impl FnMut(&std::path::Path) -> Option<cairo::ImageSurface>) -> Result<(), cairo::Error> {
+        self.paint_widget(cr, layout, WelcomeCard::Library, rect, load)
     }
 
-    fn paint_widget(&mut self, cr: &Context, layout: Layout, card: WelcomeCard,
-                    rect @ Rect(x, y, w, h): Rect) -> Result<(), cairo::Error> {
+    fn paint_widget(&self, cr: &Context, layout: Layout, card: WelcomeCard, rect @ Rect(x, y, w, h): Rect,
+                    mut load: impl FnMut(&std::path::Path) -> Option<cairo::ImageSurface>) -> Result<(), cairo::Error> {
         let art = match card {
-            WelcomeCard::Captures => self.last_capture.clone(),
-            WelcomeCard::Customize => self.welcome_wallpaper_path(),
-            WelcomeCard::Library => self.library_artwork().map(PathBuf::from),
+            WelcomeCard::Captures => self.capture.as_deref(),
+            WelcomeCard::Customize => self.wallpaper.as_deref(),
+            WelcomeCard::Library => self.library.as_deref(),
             _ => None,
-        };
-        let art = art.as_deref().and_then(|path| self.art(path));
+        }.and_then(&mut load);
         cr.save()?;
         super::rounded(cr, x, y, w, h, 24.);
         cr.clip();
@@ -2194,7 +2242,7 @@ impl Home {
         };
         match card {
             WelcomeCard::Recent => {
-                let covers: Vec<_> = self.recent_covers().map(PathBuf::from).collect();
+                let covers = &self.covers;
                 let diameter = 94. * unit;
                 let pitch = 118. * unit;
                 let start = x + (w - (covers.len() as f64 - 1.) * pitch) / 2.;
@@ -2204,7 +2252,7 @@ impl Home {
                     cr.save()?;
                     cr.arc(cx, center_y, diameter / 2., 0., std::f64::consts::TAU);
                     cr.clip();
-                    if let Some(art) = self.art(path) {
+                    if let Some(art) = load(path) {
                         image(cr, &art, (cx - diameter / 2., center_y - diameter / 2., diameter, diameter), true)?;
                     }
                     cr.restore()?;
@@ -2220,10 +2268,8 @@ impl Home {
                     label(cr, &covers.len().to_string(), (x + w - 24. * unit, title_y),
                         22. * unit, 650, WHITE, Align::Right);
                 }
-                if let Some((id, minutes)) = self.hubs.recent.first() {
-                    let entry = self.library.games.iter().find(|entry| &entry.id == id);
-                    let name = entry.map_or_else(|| format!("Steam app {id}"), |entry| entry.label.clone());
-                    line(&name, bottom - 31. * unit, 21., w - 44. * unit);
+                if let Some((name, minutes)) = &self.recent {
+                    line(name, bottom - 31. * unit, 21., w - 44. * unit);
                     label(cr, &format!("{} h {} min on Steam", minutes / 60, minutes % 60),
                         (left, bottom), 20. * unit, 350, secondary, Align::Left);
                 } else {
@@ -2231,7 +2277,7 @@ impl Home {
                 }
             }
             WelcomeCard::Downloads => {
-                let (note, fraction) = match &self.hubs.downloads {
+                let (note, fraction) = match &self.downloads {
                     Some(stats) if stats.count > 0 => {
                         label(cr, &format!("{} pending", stats.count),
                             (x + w - 22. * unit, title_y), 19. * unit, 400, secondary, Align::Right);
@@ -2249,9 +2295,9 @@ impl Home {
             WelcomeCard::Customize => {
                 line("Widgets and themes", bottom, 21., w - 44. * unit);
             }
-            WelcomeCard::Achievements => self.paint_achievement_card(cr, layout, rect)?,
+            WelcomeCard::Achievements => self.paint_achievement_card(cr, layout, rect, load)?,
             WelcomeCard::Captures => {
-                let count = self.hubs.media.len();
+                let count = self.media_count;
                 let text = match count {
                     0 => "No captures yet".into(),
                     1 => "1 capture".into(),
@@ -2265,7 +2311,7 @@ impl Home {
                 line(&text, bottom, 21., w - 44. * unit);
             }
             WelcomeCard::Library => {
-                let count = self.library.games.len();
+                let count = self.game_count;
                 let noun = if count == 1 { "game" } else { "games" };
                 line(&format!("{count} {noun}"), bottom, 21., w - 44. * unit);
             }
@@ -2276,7 +2322,7 @@ impl Home {
 
     fn paint_accessory(&self, cr: &Context, Rect(x, y, w, h): Rect, unit: f64) -> Result<(), cairo::Error> {
         use std::f64::consts::{FRAC_PI_2, TAU};
-        let level = self.status.battery.filter(|_| self.status.controller);
+        let level = self.battery.filter(|_| self.controller);
         let cx = x + 100. * unit;
         let cy = y + h * 0.5;
         let r = 54. * unit;
@@ -2323,7 +2369,7 @@ impl Home {
         cr.restore()?;
         let left = x + 178. * unit;
         let status = level.map_or_else(
-            || if self.status.controller { "Connected" } else { "Disconnected" }.to_owned(),
+            || if self.controller { "Connected" } else { "Disconnected" }.to_owned(),
             |n| format!("{n}%"),
         );
         label(cr, "Controller", (left, cy - 5. * unit), 21. * unit, 650, WHITE, Align::Left);
@@ -2332,18 +2378,14 @@ impl Home {
     }
 
     fn paint_achievement_card(
-        &mut self,
+        &self,
         cr: &Context,
         layout: Layout,
         rect: Rect,
+        load: impl FnOnce(&std::path::Path) -> Option<cairo::ImageSurface>,
     ) -> Result<(), cairo::Error> {
         let Rect(x, y, w, h) = rect;
-        let game = self.welcome_achievement_game();
-        let title = game.map_or_else(|| "No Steam games".into(), |entry| entry.label.clone());
-        let logo = game.and_then(|entry| entry.logo.clone());
-        let stats = game.map_or_else(GameProgress::default, |entry| {
-            self.achievement_progress(entry)
-        });
+        let stats = self.stats;
         let green = (0.39, 0.88, 0.58);
         let content_top = y + layout.y(105.0);
         let content_bottom = y + h - layout.y(45.0);
@@ -2358,7 +2400,7 @@ impl Home {
         let logo_top = content_top;
         let logo_bottom = split - layout.y(8.0);
         let logo_center = (logo_top + logo_bottom) / 2.0;
-        if let Some(logo) = logo.as_deref().and_then(|path| self.art(path)) {
+        if let Some(logo) = self.logo.as_deref().and_then(load) {
             let (iw, ih) = (f64::from(logo.width()), f64::from(logo.height()));
             let scale = ((w - 104.0) / iw).min((logo_bottom - logo_top) / ih);
             let (width, height) = (iw * scale, ih * scale);
@@ -2380,7 +2422,7 @@ impl Home {
             cr.clip();
             label(
                 cr,
-                &title,
+                &self.title,
                 (x + w / 2.0, logo_center + title_size * 0.33),
                 title_size,
                 600,

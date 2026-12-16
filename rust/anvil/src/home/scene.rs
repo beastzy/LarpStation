@@ -1,4 +1,5 @@
 //! Persistent renderer textures for the regions of Home that change independently.
+mod login;
 mod settings;
 
 use std::{cell::Cell, collections::{HashMap, VecDeque}, time::Instant};
@@ -72,6 +73,8 @@ pub(super) struct Scene {
     panels: Option<Layer>,
     hub_background: Option<Layer>,
     settings: settings::SettingsLayers,
+    login: Option<login::Pending>,
+    login_failed: bool,
     welcome_cards: Option<Layer>,
     welcome_library: Option<Layer>,
     welcome_focus: Option<Layer>,
@@ -221,6 +224,18 @@ impl Output<'_> {
         })
     }
 
+    // The Library card extends beyond the right edge before the user pans.
+    fn strip(self, Rect(x, y, w, h): Rect, shift: i32) -> Region {
+        let factor = f64::from(self.width) / DESIGN_WIDTH;
+        let left = (x * factor).floor() as i32;
+        let top = (y * factor).floor() as i32;
+        Region {
+            x: left - shift, y: top,
+            width: ((x + w) * factor).ceil() as i32 - left,
+            height: ((y + h) * factor).ceil() as i32 - top,
+        }
+    }
+
     fn band(self, y: f64, bottom: f64) -> Region {
         self.region(0.0, y, DESIGN_WIDTH, bottom)
     }
@@ -360,6 +375,9 @@ fn lru<K: PartialEq>(
 
 impl Scene {
     pub(super) fn invalidate_welcome_cards(&mut self) {
+        if let Some(pending) = &mut self.login {
+            pending.stale_cards = true;
+        }
         self.welcome_cards = None;
         self.welcome_library = None;
     }
@@ -479,6 +497,9 @@ impl Scene {
             return elements;
         }
         let intro = home.intro_at(now);
+        if intro.is_none() {
+            self.login = None;
+        }
         let version = home.version;
 
         if let Some((serial, alpha)) = home.launch_cover_alpha(now) {
@@ -694,6 +715,9 @@ impl Scene {
             info *= 1.0 - home.panel_progress(now);
         }
         let entrance = intro.and_then(|phase| phase.entrance);
+        if let Some(elapsed) = entrance.filter(|_| home.welcome_selected() && !control_open) {
+            self.prepare_login(home, renderer, output, layout, time, minute, elapsed);
+        }
         let moving = entrance.is_some()
             || home
                 .carousel_motion
@@ -771,17 +795,8 @@ impl Scene {
                 };
                 let factor = f64::from(output.width) / DESIGN_WIDTH;
                 let shift = (home.welcome_offset(now) * factor).round() as i32;
-                let strip_region = |x: f64, y: f64, w: f64, h: f64| {
-                    let left = (x * factor).floor() as i32;
-                    let top = (y * factor).floor() as i32;
-                    Region {
-                        x: left - shift, y: top,
-                        width: ((x + w) * factor).ceil() as i32 - left,
-                        height: ((y + h) * factor).ceil() as i32 - top,
-                    }
-                };
                 if let Some((index, rect @ Rect(x, y, w, h))) = home.welcome_focus_rect(layout) {
-                    let bounds = strip_region(x - 12., y - 12., w + 24., h + 24.);
+                    let bounds = output.strip(Rect(x - 12., y - 12., w + 24., h + 24.), shift);
                     output.add(
                         &mut elements, renderer, &mut self.welcome_focus, bounds, 1, false,
                         Revision::fixed(index as u64, u64::from(home.high_contrast)),
@@ -794,8 +809,8 @@ impl Scene {
                 }
                 // Keep each buffer narrower than the output even on 4K panels.
                 // The ordinary game information slot is unused on Welcome.
-                if let Some(rect @ Rect(x, y, w, h)) = home.welcome_library_rect(layout) {
-                    let bounds = strip_region(x, y, w, h);
+                if let Some(rect) = home.welcome_library_rect(layout) {
+                    let bounds = output.strip(rect, shift);
                     output.add(
                         &mut elements, renderer, &mut self.welcome_library, bounds, 1, false,
                         Revision::fixed(0, 0), opacity, offset, |cr| {
@@ -805,8 +820,7 @@ impl Scene {
                     );
                     details[0] = self.welcome_library.clone().map(|layer| (layer, bounds));
                 }
-                let Rect(x, y, w, h) = home.welcome_bounds(layout);
-                let bounds = strip_region(x, y, w, h);
+                let bounds = output.strip(home.welcome_bounds(layout), shift);
                 output.add(
                     &mut elements, renderer, &mut self.welcome_cards, bounds, 1, false,
                     Revision::fixed(0, 0), opacity, offset,
@@ -1174,6 +1188,9 @@ impl Scene {
         let page = usize::from(home.page == Page::Apps);
         let cache = &mut self.carousel_tiles[page];
         cache.resize_with(count + 1, Default::default);
+        // Small incoming tiles need extra transparent texels for fractional
+        // source correction. Two texels clipped their edges at 165% scale.
+        const PAD: i32 = 20;
         let base = SELECTED;
         let side = ((base * factor).round() as i32).max(1);
         // Reuse the tile artwork as it scales. Keep game titles in their own
@@ -1222,7 +1239,7 @@ impl Scene {
                     continue;
                 }
             }
-            let layer = cache[index].get_or_insert_with(|| Layer::new((side + 4, side + 4), false));
+            let layer = cache[index].get_or_insert_with(|| Layer::new((side + 2 * PAD, side + 2 * PAD), false));
             let art_ready = layer.revision == Some(Revision::fixed(1, 0)) || match entry {
                 Some(entry) if entry.image.is_none() => true,
                 entry => {
@@ -1232,7 +1249,7 @@ impl Scene {
                 }
             };
             if let Err(error) = layer.upload(Revision::fixed(u64::from(art_ready), 0), |cr| {
-                cr.translate(2.0, 2.0);
+                cr.translate(f64::from(PAD), f64::from(PAD));
                 cr.scale(f64::from(side) / base, f64::from(side) / base);
                 let entry = home.carousel_entry(index).cloned();
                 home.paint_tile_body(cr, Rect(0.0, 0.0, base, base), entry.as_ref(), 0.0)
@@ -1248,11 +1265,12 @@ impl Scene {
             let logical_side = (extent / output.scale).round().max(1.0);
             let physical_side = (logical_side * output.scale).round();
             let texels_per_pixel = f64::from(side) / extent;
-            let sample_edge = |delta: f64| (delta * texels_per_pixel).clamp(-1.5, 1.5);
-            let source_left = 2.0 + sample_edge(left - x);
-            let source_top = 2.0 + sample_edge(top - y);
-            let source_right = 2.0 + f64::from(side) + sample_edge(left + physical_side - x - extent);
-            let source_bottom = 2.0 + f64::from(side) + sample_edge(top + physical_side - y - extent);
+            let pad = f64::from(PAD);
+            let sample_edge = |delta: f64| (delta * texels_per_pixel).clamp(0.5 - pad, pad - 0.5);
+            let source_left = pad + sample_edge(left - x);
+            let source_top = pad + sample_edge(top - y);
+            let source_right = pad + f64::from(side) + sample_edge(left + physical_side - x - extent);
+            let source_bottom = pad + f64::from(side) + sample_edge(top + physical_side - y - extent);
             let source = Rectangle::new(
                 (source_left, source_top).into(),
                 (source_right - source_left, source_bottom - source_top).into(),
@@ -1319,6 +1337,54 @@ mod tests {
     use super::*;
     use smithay::{backend::renderer::{element::Element, pixman::PixmanRenderer}, input::keyboard::Keysym};
     use std::time::Duration;
+
+    #[test]
+    #[ignore = "measure login texture preparation with surfaceless EGL and the local catalog"]
+    fn login_frame_cost() {
+        use smithay::backend::{egl::{native::EGLSurfacelessDisplay, EGLContext, EGLDisplay}, renderer::gles::GlesRenderer};
+        let display = unsafe { EGLDisplay::new(EGLSurfacelessDisplay) }.unwrap();
+        let context = EGLContext::new(&display).unwrap();
+        let mut renderer = unsafe { GlesRenderer::new(context) }.unwrap();
+        let mut home = Home::new();
+        home.load_welcome_preview();
+        if let Some(install) = home.preload_wallpaper() {
+            install(&mut home);
+        }
+        // The runtime has a worker for file reads. Keep them out of the frame measurement.
+        let mut paths: Vec<_> = home.games.iter().take(super::super::HOME_LIMIT)
+            .flat_map(|game| [game.image.clone(), game.logo.clone()]).flatten().collect();
+        paths.extend(home.last_capture.clone());
+        paths.push(home.profile.clone());
+        paths.extend(["icons/search.png", "icons/settings.png", "icons/game-library.png",
+            "ui/status_notice_microphone_icon.png"].map(|path| home.asset(path)));
+        for path in paths { let _ = home.art(&path); }
+        home.intro.done = false;
+        home.intro.greeter_entrance = true;
+        home.reduced_motion = false;
+        let mut scene = Scene::default();
+        let start = Instant::now();
+        home.begin_greeter_entrance(start);
+        let mut costs = vec![];
+        for frame in 0..=432 {
+            let now = start + Duration::from_secs_f64(frame as f64 / 120.);
+            let t = Instant::now();
+            home.advance_intro(now);
+            let layers = scene.render(&mut home, &mut renderer, (2880, 1800), 1.65, now, "12:30", 0);
+            let cost = t.elapsed();
+            if frame > 0 { costs.push((cost, frame)); }
+            if frame == 190 { assert!(scene.header.is_some()); }
+            if frame == 357 { assert!(scene.welcome_cards.is_some()); }
+            // Pace the worker against real elapsed time. Only the scene
+            // preparation above is measured, never waiting or display scanout.
+            let next = now + Duration::from_secs_f64(1. / 120.);
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            if frame == 0 || cost > Duration::from_millis(3) {
+                eprintln!("frame {frame} layers {} {cost:?}", layers.len());
+            }
+        }
+        costs.sort_unstable();
+        eprintln!("median {:?}, p99 {:?}, worst {:?}", costs[216], costs[427], costs[431]);
+    }
 
     #[test]
     fn welcome_focus_reuses_card_pixels_until_the_data_changes() {

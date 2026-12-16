@@ -244,6 +244,7 @@ pub struct Home {
     queued_art: HashSet<PathBuf>,
     art_requests: Option<Sender<PathBuf>>,
     art_revision: u64,
+    header_art_revision: u64,
     scene: Scene,
     notice: Option<String>,
 }
@@ -380,6 +381,7 @@ impl Home {
             queued_art: HashSet::new(),
             art_requests: None,
             art_revision: 0,
+            header_art_revision: 0,
             scene: Scene::default(),
             notice: None,
         }
@@ -387,6 +389,20 @@ impl Home {
 
     pub(crate) fn load_catalog(&mut self) {
         self.install_catalog(steam_games(&self.root), apps());
+    }
+
+    // SDDM leaves the same wallpaper on screen. Decode it alongside device
+    // discovery, before the first scanout, without moving a live Cairo context.
+    pub(crate) fn preload_wallpaper(&self) -> Option<impl FnOnce(&mut Home)> {
+        let path = self.welcome_wallpaper_path()?;
+        let source = path.clone();
+        let decode = std::thread::Builder::new().name("login-wallpaper".into())
+            .spawn(move || load_art(&source)?.take_data().ok()).ok()?;
+        Some(move |home: &mut Home| {
+            if let Ok(Some(data)) = decode.join() {
+                home.art.insert(path, Some(data.into_inner()));
+            }
+        })
     }
 
     pub(crate) fn preload_catalog(&mut self) -> impl FnOnce(&mut Home) + 'static {
@@ -1931,6 +1947,9 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
             if surface.is_some() && state.home.welcome_uses_art(&path) {
                 state.home.scene.invalidate_welcome_cards();
             }
+            if path == state.home.profile || path.ends_with("icons/search.png") || path.ends_with("icons/settings.png") {
+                state.home.header_art_revision = state.home.header_art_revision.wrapping_add(1);
+            }
             state.home.track_media_art(&path);
             state.home.art.insert(path, surface);
             state.home.art_revision = state.home.art_revision.wrapping_add(1);
@@ -1942,8 +1961,10 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     }
 
     let home = &mut state.home;
-    let mut files = [
-        "icons/ps-background.png",
+    // Queue the visible row first, before decoding any full-screen backgrounds.
+    let mut files: Vec<_> = home.games.iter().take(HOME_LIMIT)
+        .filter_map(|game| game.image.clone()).collect();
+    files.extend([
         "icons/search.png",
         "icons/settings.png",
         "icons/game-library.png",
@@ -1952,8 +1973,9 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
         "ui/status_notice_battery_outline.png",
     ]
     .into_iter()
-    .map(|path| home.asset(path))
-    .collect::<Vec<_>>();
+    .map(|path| home.asset(path)));
+    files.push(home.profile.clone());
+    files.push(home.asset("icons/ps-background.png"));
     let warm = home.asset(visual::WARM_GRADIENT);
     if home.intro.greeter_entrance {
         files.push(warm);
@@ -1961,7 +1983,6 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
         // The compositor's Welcome screen needs this texture on its first frame.
         let _ = home.art(&warm);
     }
-    files.push(home.profile.clone());
     if let Some(wallpaper) = home.welcome_wallpaper_path() {
         if home.intro.greeter_entrance {
             // The first frame after sign-in already needs this texture.

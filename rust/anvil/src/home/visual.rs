@@ -72,8 +72,11 @@ impl CarouselPose {
             self.grow[i] *= growth;
             let lag = i as f64 * 0.075;
             let time = ((elapsed - lag) / (TRAVEL_END - lag)).clamp(0., 1.);
-            self.travel[i] = (DESIGN_WIDTH - FIRST) * (1. - time).powi(7);
-            self.depth[i] = 1. - 0.84 * (1. - time).powi(6);
+            // Limit the initial velocity without extending the entrance. The
+            // same curve drives scale and position all the way to rest.
+            let remaining = ((1. - time).powi(4) * (1. + 3. * time)).min(1.);
+            self.travel[i] = (DESIGN_WIDTH - FIRST) * remaining;
+            self.depth[i] = 1. - 0.84 * remaining;
         }
         self
     }
@@ -400,7 +403,7 @@ impl Home {
             ^ (self.header_focus.map_or(0, |item| item as u64 + 1)) << 5
             ^ (u64::from(self.library.open) << 3)
             ^ (u64::from(self.high_contrast) << 4)
-            ^ self.art_revision.rotate_left(23)
+            ^ self.header_art_revision.rotate_left(23)
     }
 
     pub(super) fn paint_info(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
@@ -541,11 +544,43 @@ impl Home {
         Ok(())
     }
 
-    pub(super) fn paint_header(
-        &mut self,
-        cr: &Context,
-        layout: Layout,
-        time: &str,
+    pub(super) fn header_content(&self) -> HeaderContent {
+        HeaderContent {
+            page: self.page,
+            header_page: self.header_page(),
+            library_open: self.library.open,
+            high_contrast: self.high_contrast,
+            header_focus: self.header_focus,
+            menu_size: self.menu_size,
+            menu_weight: self.menu_weight,
+            search: self.asset("icons/search.png"),
+            settings: self.asset("icons/settings.png"),
+            profile: self.profile.clone(),
+        }
+    }
+
+    pub(super) fn paint_header(&mut self, cr: &Context, layout: Layout, time: &str) -> Result<(), cairo::Error> {
+        self.header_content().paint(cr, layout, time, |path| self.art(path))
+    }
+}
+
+pub(super) struct HeaderContent {
+    page: Page,
+    header_page: Page,
+    library_open: bool,
+    high_contrast: bool,
+    header_focus: Option<HeaderItem>,
+    menu_size: f64,
+    menu_weight: i32,
+    search: PathBuf,
+    settings: PathBuf,
+    profile: PathBuf,
+}
+
+impl HeaderContent {
+    pub(super) fn paint(
+        &self, cr: &Context, layout: Layout, time: &str,
+        mut load: impl FnMut(&std::path::Path) -> Option<cairo::ImageSurface>,
     ) -> Result<(), cairo::Error> {
         if self.page == Page::Settings && self.header_focus.is_none() {
             label(cr, "Settings", (145., layout.y(167.)), layout.font(66.), 400, WHITE, Align::Left);
@@ -558,17 +593,17 @@ impl Home {
                 Page::Apps,
                 HeaderItem::Apps,
                 "Apps",
-                if self.page == Page::Games && !self.library.open { 438.0 } else { 398.0 },
+                if self.page == Page::Games && !self.library_open { 438.0 } else { 398.0 },
             ),
         ] {
-            let active = self.page == page && !self.library.open;
+            let active = self.page == page && !self.library_open;
             let size = if active { 58.0 } else { 50.0 };
             let baseline = if active { 131.0 } else { 128.0 };
             if self.header_focus == Some(header) {
-                let Rect(left, y, width, height) = layout.header_hit(header, self.header_page());
+                let Rect(left, y, width, height) = layout.header_hit(header, self.header_page);
                 let bounds = Rect(left + 13.0, y + 9.0, width - 26.0, height - 18.0);
                 super::focus_sheen::mark(cr, bounds, 24.);
-                self.focus_ring(cr, bounds, 24.0, 3.0, 1.0)?;
+                draw_focus_ring(self.high_contrast, cr, bounds, 24.0, 3.0, 1.0)?;
             }
             label(
                 cr,
@@ -587,15 +622,21 @@ impl Home {
         // Keep the header stationary when crossing the Welcome tile.
         let dx = 10.5;
         let cy = layout.y(106.);
+        let mut draw_icon = |cr: &Context, path: &PathBuf, Rect(x, y, w, h)| {
+            if let Some(art) = load(path) {
+                image(cr, &art, (x, y, w, h), false)?;
+            }
+            Ok::<_, cairo::Error>(())
+        };
         for (item, path, icon) in [
             (
                 HeaderItem::Search,
-                "icons/search.png",
+                &self.search,
                 Rect(1997. + dx, cy - 40., 80., 80.),
             ),
             (
                 HeaderItem::Settings,
-                "icons/settings.png",
+                &self.settings,
                 Rect(2157. + dx, cy - 36., 72., 72.),
             ),
         ] {
@@ -611,20 +652,19 @@ impl Home {
                 focus.fill(cr, diameter / 2.0, (0.91, 0.93, 0.97, 0.98))?;
                 orbit(cr, focus, diameter / 2.0, 3.0)?;
                 cr.push_group();
-                let result = self.icon(cr, path, (icon.0, icon.1, icon.2, icon.3));
+                let result = draw_icon(cr, path, icon);
                 let mask = cr.pop_group()?;
                 result?;
                 cr.set_source_rgb(0.02, 0.03, 0.05);
                 cr.mask(mask)?;
             } else {
-                self.icon(cr, path, (icon.0, icon.1, icon.2, icon.3))?;
+                draw_icon(cr, path, icon)?;
             }
         }
         let cx = 2349. + dx;
         let side = 62.;
         let radius = side / 2.;
-        let face = self.profile.clone();
-        if let Some(art) = self.art(&face) {
+        if let Some(art) = load(&self.profile) {
             let x = cx - side / 2.;
             let y = cy - side / 2.;
             cr.save()?;
@@ -637,7 +677,7 @@ impl Home {
             let bounds = Rect(cx - 45., cy - 45., 90., 90.);
             let r = 45.;
             super::focus_sheen::mark(cr, bounds, r);
-            self.focus_ring(cr, bounds, r, 3., 1.)?;
+            draw_focus_ring(self.high_contrast, cr, bounds, r, 3., 1.)?;
         }
         if let Some((name, x)) = match self.header_focus {
             Some(HeaderItem::Search) => Some(("Search", 2037. + dx)),
@@ -659,6 +699,9 @@ impl Home {
         Ok(())
     }
 
+}
+
+impl Home {
     pub(super) fn paint_carousel_tile(
         &mut self,
         cr: &Context,
@@ -716,14 +759,7 @@ impl Home {
     pub(super) fn focus_ring(
         &self, cr: &Context, rect: Rect, radius: f64, stroke: f64, opacity: f64,
     ) -> Result<(), cairo::Error> {
-        if self.high_contrast {
-            rounded(cr, rect.0, rect.1, rect.2, rect.3, radius);
-            cr.set_line_width(stroke.max(3.5) * 1.30);
-            cr.set_source_rgba(1.0, 1.0, 1.0, opacity);
-            cr.stroke()
-        } else {
-            orbit_with_opacity(cr, rect, radius, stroke, opacity)
-        }
+        draw_focus_ring(self.high_contrast, cr, rect, radius, stroke, opacity)
     }
 
     pub(super) fn paint_tile_focus(
@@ -859,6 +895,19 @@ pub(super) fn settings_highlight(cr: &Context, rect: Rect, contrast: bool) -> Re
         28.0,
         2.0,
     )
+}
+
+fn draw_focus_ring(
+    high_contrast: bool, cr: &Context, rect: Rect, radius: f64, stroke: f64, opacity: f64,
+) -> Result<(), cairo::Error> {
+    if high_contrast {
+        rounded(cr, rect.0, rect.1, rect.2, rect.3, radius);
+        cr.set_line_width(stroke.max(3.5) * 1.30);
+        cr.set_source_rgba(1.0, 1.0, 1.0, opacity);
+        cr.stroke()
+    } else {
+        orbit_with_opacity(cr, rect, radius, stroke, opacity)
+    }
 }
 
 pub(super) fn orbit(cr: &Context, rect: Rect, radius: f64, stroke: f64) -> Result<(), cairo::Error> {
@@ -1271,6 +1320,28 @@ mod carousel_motion_tests {
         let deadline = second_input + BACKDROP_SETTLE_DELAY;
         assert_eq!(reduced.backdrop_progress(deadline - sample), 0.0);
         assert_eq!(reduced.backdrop_progress(deadline), 1.0);
+    }
+
+    #[test]
+    fn login_travel_limits_frame_steps_and_arrives_at_the_same_time() {
+        let rest = CarouselPose::resting(0);
+        for hz in [60, 90, 120, 144, 165, 240] {
+            let mut previous = rest.entering(0.);
+            for frame in 1..=hz * 2 {
+                let now = frame as f64 / f64::from(hz);
+                let pose = rest.entering(now);
+                for i in 0..SLOTS {
+                    let step = previous.travel[i] - pose.travel[i];
+                    assert!((0.0..=DESIGN_WIDTH * 2.0 / f64::from(hz)).contains(&step));
+                    assert!(pose.depth[i] >= previous.depth[i]);
+                    if now >= TRAVEL_END {
+                        assert_eq!(pose.travel[i], 0.);
+                        assert_eq!(pose.depth[i], 1.);
+                    }
+                }
+                previous = pose;
+            }
+        }
     }
 
     #[test]
