@@ -1038,6 +1038,7 @@ impl Home {
                 && (!self.intro.done
                     || self.status.moving(now)
                     || self.update_sheen_progress().is_some()
+                    || self.welcome_panning(now)
                     || self.library_animating(now)
                     || self.carousel_orbit(now).is_some()
                     || self
@@ -1420,7 +1421,7 @@ impl Home {
             if let Some(action) = self.click_welcome(layout, x, y) { return action; }
             let selected = self.selected();
             if let Some((index, _, _)) = layout
-                .tiles(self.carousel_pose(now), self.carousel_count(), entrance)
+                .tiles(self.carousel_pose(now), self.page == Page::Games, self.carousel_count(), entrance)
                 .find(|(_, rect, _)| rect.contains(x, y))
             {
                 self.select_tile(index, now);
@@ -1593,17 +1594,22 @@ impl Home {
                 self.update_media(crate::capture::media_library(&self.root));
                 self.open_gallery();
             }
-            "welcome-hub" => { self.open_welcome_hub(); self.load_welcome_preview(); }
+            "welcome-hub" => {
+                self.open_welcome_hub();
+                self.load_welcome_preview();
+                self.update_media(crate::capture::media_library(&self.root));
+            }
             "collections" => self.open_collections(),
             "displays" => self.display_page(Vec::new()),
             _ => (),
         }
         let time = Local::now().format("%H:%M").to_string();
-        let surface = ImageSurface::create(Format::ARgb32, 2880, 1800)?;
+        let (width, height) = if view == "welcome-hub" { (1920, 1080) } else { (2880, 1800) };
+        let surface = ImageSurface::create(Format::ARgb32, width, height)?;
         let cr = Context::new(&surface)?;
-        let layout = Layout {
-            height: visual::DESIGN_HEIGHT,
-        };
+        let scale = f64::from(width) / DESIGN_WIDTH;
+        cr.scale(scale, scale);
+        let layout = Layout { height: f64::from(height) / scale };
         if view == "welcome" {
             self.paint_warm_gradient(&cr, layout)?;
             visual::paint_welcome(&cr, layout, 5.15, &self.particles)?;

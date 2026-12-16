@@ -48,6 +48,8 @@ pub(super) struct Hubs {
     collections: BTreeMap<String, BTreeSet<String>>,
     presets: BTreeMap<String, u8>,
     pub(super) welcome_focus: Option<usize>,
+    welcome_scroll: Option<(std::time::Instant, f64)>,
+    library_origin: usize,
     widgets: u8,
     theme: u8,
     wallpaper: PathBuf,
@@ -56,7 +58,7 @@ pub(super) struct Hubs {
     achievements: BTreeMap<u32, GameProgress>,
     welcome_achievement: Option<String>,
     downloads: Option<SteamDownloads>,
-    recent: Option<(String, u64)>,
+    recent: Vec<(String, u64)>,
     requests: Option<Sender<Request>>,
     welcome_pending: bool,
     displays: Vec<Display>,
@@ -224,11 +226,37 @@ struct SteamDownloads {
     received: u64,
 }
 
+impl SteamDownloads {
+    fn transfer_progress(&self) -> (String, Option<f64>) {
+        if self.bytes == 0 {
+            return ("Waiting to download".into(), None);
+        }
+        let (suffix, divisor) = match self.bytes {
+            0..=1023 => ("B", 1.),
+            1024..=1_048_575 => ("KiB", 1024.),
+            1_048_576..=1_073_741_823 => ("MiB", 1_048_576.),
+            _ => ("GiB", 1_073_741_824.),
+        };
+        let amount = |bytes: u64| {
+            let value = bytes as f64 / divisor;
+            if value.fract() == 0. {
+                format!("{value:.0}")
+            } else if value < 0.1 {
+                "<0.1".into()
+            } else {
+                format!("{value:.1}")
+            }
+        };
+        let note = format!("{} of {} {suffix}", amount(self.received), amount(self.bytes));
+        (note, Some(self.received as f64 / self.bytes as f64))
+    }
+}
+
 struct WelcomeSnapshot {
     account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
     downloads: Option<SteamDownloads>,
-    recent: Option<(String, u64)>,
+    recent: Vec<(String, u64)>,
 }
 
 impl WelcomeSnapshot {
@@ -246,21 +274,21 @@ impl WelcomeSnapshot {
 struct WelcomeCache {
     achievements: AchievementCache,
     manifests: BTreeMap<PathBuf, (FileStamp, (u64, u64))>,
-    recent: Option<(u32, FileStamp, Option<(String, u64)>)>,
+    recent: Option<(u32, FileStamp, Vec<(String, u64)>)>,
 }
 
 impl WelcomeCache {
-    fn recent(&mut self, steam: &std::path::Path, account: u32) -> Option<(String, u64)> {
+    fn recent(&mut self, steam: &std::path::Path, account: u32) -> Option<Vec<(String, u64)>> {
         let path = steam.join(format!("userdata/{account}/config/localconfig.vdf"));
         let stamp = FileStamp::from(fs::metadata(&path).ok()?);
         if let Some((user, old, recent)) = &self.recent {
             if *user == account && *old == stamp {
-                return recent.clone();
+                return Some(recent.clone());
             }
         }
-        let recent = recent_game(&fs::read_to_string(path).ok()?);
+        let recent = recent_games(&fs::read_to_string(path).ok()?);
         self.recent = Some((account, stamp, recent.clone()));
-        recent
+        Some(recent)
     }
 }
 
@@ -273,7 +301,7 @@ fn welcome_snapshot(steam: Option<&std::path::Path>, cache: &mut WelcomeCache) -
             .map(|(steam, account)| cache.achievements.read(steam, account))
             .unwrap_or_default(),
         downloads: steam.map(|path| downloads(path, cache)),
-        recent: steam.zip(account).and_then(|(path, account)| cache.recent(path, account)),
+        recent: steam.zip(account).and_then(|(path, account)| cache.recent(path, account)).unwrap_or_default(),
     }
 }
 
@@ -431,8 +459,9 @@ fn steam_minutes(steam: &std::path::Path, id: &str) -> Option<u64> {
         .ok()
 }
 
-fn recent_game(config: &str) -> Option<(String, u64)> {
-    children(section(config, "apps")?)
+fn recent_games(config: &str) -> Vec<(String, u64)> {
+    let Some(apps) = section(config, "apps") else { return Vec::new() };
+    let mut games: Vec<_> = children(apps)
         .filter_map(|(id, body)| {
             if !numeric(id) {
                 return None;
@@ -445,8 +474,10 @@ fn recent_game(config: &str) -> Option<(String, u64)> {
             Some((id, number("LastPlayed")?, number("Playtime").unwrap_or(0)))
         })
         .filter(|(_, last, _)| *last > 0)
-        .max_by_key(|(_, last, _)| *last)
-        .map(|(id, _, minutes)| (id.to_owned(), minutes))
+        .collect();
+    games.sort_unstable_by_key(|(_, last, _)| std::cmp::Reverse(*last));
+    // Keep only a small window. Some recently played games may no longer be installed.
+    games.into_iter().take(32).map(|(id, _, minutes)| (id.to_owned(), minutes)).collect()
 }
 
 impl Home {
@@ -502,12 +533,12 @@ impl Home {
             self.hubs.account,
             &self.hubs.achievements,
             self.hubs.downloads.as_ref(),
-            self.hubs.recent.as_ref(),
+            &self.hubs.recent,
         ) == (
             snapshot.account,
             &snapshot.achievements,
             snapshot.downloads.as_ref(),
-            snapshot.recent.as_ref(),
+            &snapshot.recent,
         ) {
             return false;
         }
@@ -1070,7 +1101,7 @@ impl Home {
                 }
                 if !self.save_hubs() {
                     (self.hubs.widgets, self.hubs.theme) = old;
-                } else if self.hubs.widgets != old.0 {
+                } else if (self.hubs.widgets, self.hubs.theme) != old {
                     self.scene.invalidate_welcome_cards();
                 }
             }
@@ -1406,6 +1437,69 @@ mod tests {
         root
     }
     #[test]
+    fn welcome_grid_matches_the_reference_and_reflows_hidden_widgets() {
+        let layout = Layout { height: 1620. };
+        for (index, (x, y, h)) in [
+            (180., 528., 328.), (716., 528., 152.), (1252., 528., 152.),
+            (180., 880., 152.), (716., 704., 328.), (1252., 704., 328.),
+            (1782., 528., 504.),
+        ].into_iter().enumerate() {
+            let Rect(left, top, width, height) = welcome_rect(layout, index, 7);
+            assert_eq!((left / 1.5, top / 1.5, width / 1.5, height / 1.5), (x, y, 504., h));
+        }
+        let mut home = Home::new_before_catalog();
+        for mask in 0_u8..32 {
+            home.hubs.widgets = mask;
+            let count = home.welcome_cards().count();
+            assert_eq!(count, 1 + mask.count_ones() as usize + usize::from(mask == 31));
+            for (i, card) in home.welcome_cards().enumerate() {
+                let Rect(x, y, w, h) = welcome_rect(layout, i, count);
+                assert!(y + h <= layout.height);
+                if matches!(card, WelcomeCard::Achievements | WelcomeCard::Captures | WelcomeCard::Recent) {
+                    assert!(h >= 328. * 1.5, "widget mask {mask} compressed slot {i}");
+                }
+                for j in 0..i {
+                    let Rect(a, b, c, d) = welcome_rect(layout, j, count);
+                    assert!(a + c <= x || x + w <= a || b + d <= y || y + h <= b);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn welcome_library_navigation_restores_the_correct_neighbor() {
+        let mut home = Home::new_before_catalog();
+        home.reduced_motion = true;
+        home.hubs.widgets = 31;
+        for i in [2, 5] {
+            home.focus_welcome(Some(i));
+            home.press_welcome(Keysym::Right);
+            assert_eq!(home.hubs.welcome_focus, Some(LIBRARY_CARD));
+            assert!(!home.carousel_focused());
+            assert_eq!(home.welcome_offset(std::time::Instant::now()), HUB_PAN);
+            home.press_welcome(Keysym::Right);
+            assert_eq!(home.hubs.welcome_focus, Some(LIBRARY_CARD));
+            home.press_welcome(Keysym::Left);
+            assert_eq!(home.hubs.welcome_focus, Some(i));
+            assert_eq!(home.welcome_offset(std::time::Instant::now()), 0.);
+        }
+        home.press_welcome(Keysym::Escape);
+        assert!(home.carousel_focused());
+    }
+
+    #[test]
+    fn welcome_pointer_picking_accounts_for_library_pan() {
+        let mut home = Home::new_before_catalog();
+        home.reduced_motion = true;
+        home.hubs.widgets = 31;
+        home.focus_welcome(Some(LIBRARY_CARD));
+        // Battery card shifted one column left.
+        let layout = Layout { height: 1620. };
+        home.click_welcome(layout, 900. * 1.5, 605. * 1.5).unwrap();
+        assert_eq!(home.hubs.welcome_focus, Some(2));
+    }
+
+    #[test]
     fn unlock_requires_a_known_baseline_for_the_same_account() {
         let mut hubs = Hubs::default();
         let progress = |n| GameProgress { unlocked: Some(n), total: Some(10) };
@@ -1444,6 +1538,16 @@ mod tests {
     }
 
     #[test]
+    fn download_card_uses_one_unit_and_waits_for_a_known_total() {
+        let mut stats = SteamDownloads { count: 3, bytes: 0, received: 0 };
+        assert_eq!(stats.transfer_progress(), ("Waiting to download".into(), None));
+        stats.bytes = 29 * 1024 * 1024;
+        assert_eq!(stats.transfer_progress(), ("0 of 29 MiB".into(), Some(0.)));
+        stats.received = stats.bytes / 2;
+        assert_eq!(stats.transfer_progress(), ("14.5 of 29 MiB".into(), Some(0.5)));
+    }
+
+    #[test]
     fn steam_snapshot_reads_timestamp_accounts_and_deduplicates_downloads() {
         let root = root();
         fs::create_dir_all(root.join("config")).unwrap();
@@ -1466,7 +1570,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             welcome_snapshot(Some(&root), &mut WelcomeCache::default()).recent,
-            Some(("42".into(), 125))
+            vec![("42".into(), 125)]
         );
         assert_eq!(steam_minutes(&root, "42"), Some(125));
         assert_eq!(
@@ -1546,17 +1650,19 @@ enum WelcomeCard {
     Achievements,
     Captures,
     Customize,
+    Library,
 }
 
 impl WelcomeCard {
     fn title(self) -> &'static str {
         match self {
-            Self::Recent => "Recently played",
-            Self::Downloads => "Steam downloads",
+            Self::Recent => "Recently Played",
+            Self::Downloads => "Steam Downloads",
             Self::Controller => "Controller",
             Self::Achievements => "Steam Achievements",
             Self::Captures => "Media Gallery",
             Self::Customize => "Customize Hub",
+            Self::Library => "Game Library",
         }
     }
 
@@ -1568,25 +1674,31 @@ impl WelcomeCard {
             Self::Achievements => (0.95, 0.77, 0.43),
             Self::Captures => (0.84, 0.62, 0.87),
             Self::Customize => (0.89, 0.74, 0.51),
+            Self::Library => WHITE,
         }
     }
 }
 
+// The reference mosaic is three 152px rows with 24px vertical gutters.
+// Use the 1920x1080 reference for layout, independently of output scale.
+const LIBRARY_CARD: usize = 6;
+const HUB_PAN: f64 = (1782.0 - 1252.0) * 1.5;
+const PAN_DURATION: f64 = 0.32;
+
 fn welcome_rect(layout: Layout, index: usize, count: usize) -> Rect {
     let column = index % 3;
-    let tall = [404.0, 268.0, 268.0][column];
-    let has_lower_card = column + 3 < count;
-    let (top, height) = if index < 3 {
-        (885.0, if has_lower_card { tall } else { 400.0 })
+    let (x, y, h) = if index == LIBRARY_CARD {
+        (1782., 528., 504.)
     } else {
-        (885.0 + tall + 34.0, 755.0 - tall)
+        let x = 180. + column as f64 * 536.;
+        let top_height = if column == 0 { 328. } else { 152. };
+        if index < 3 {
+            (x, 528., if count <= column + 3 { 328. } else { top_height })
+        } else {
+            (x, 552. + top_height, 480. - top_height)
+        }
     };
-    Rect(
-        248.0 + 805.0 * column as f64,
-        layout.y(top - super::visual::HOME_CONTENT_LIFT),
-        770.0,
-        layout.y(height),
-    )
+    Rect(x * 1.5, layout.height * y / 1080., 504. * 1.5, layout.height * h / 1080.)
 }
 
 fn paint_card_icon(
@@ -1663,6 +1775,14 @@ fn paint_card_icon(
             cr.new_sub_path();
             cr.arc(12.0, 11.0, 1.0, 0.0, std::f64::consts::TAU);
         }
+        WelcomeCard::Library => {
+            for row in 0..2 {
+                for col in 0..3 {
+                    cr.rectangle(3. + 9. * f64::from(col), 6. + 10. * f64::from(row), 7., 8.);
+                }
+            }
+            cr.fill()?;
+        }
         WelcomeCard::Customize => {
             for (row, stop) in [(8.0, 11.0), (16.0, 21.0), (24.0, 15.0)] {
                 cr.move_to(5.0, row);
@@ -1686,20 +1806,56 @@ impl Home {
 
     pub(super) fn reset_welcome_focus(&mut self) {
         self.hubs.welcome_focus = None;
+        self.hubs.welcome_scroll = None;
+    }
+
+    pub(super) fn welcome_panning(&self, now: std::time::Instant) -> bool {
+        self.welcome_selected() && self.hubs.welcome_scroll.is_some_and(|(start, _)| {
+            now.saturating_duration_since(start).as_secs_f64() < PAN_DURATION
+        })
+    }
+
+    pub(super) fn welcome_offset(&self, now: std::time::Instant) -> f64 {
+        let end = if self.hubs.welcome_focus == Some(LIBRARY_CARD) { HUB_PAN } else { 0. };
+        if let Some((start, from)) = self.hubs.welcome_scroll {
+            let t = now.saturating_duration_since(start).as_secs_f64() / PAN_DURATION;
+            from + (end - from) * super::visual::carousel_easing(t)
+        } else {
+            end
+        }
+    }
+
+    fn focus_welcome(&mut self, next: Option<usize>) {
+        let previous = self.hubs.welcome_focus;
+        if (next == Some(LIBRARY_CARD)) != (previous == Some(LIBRARY_CARD)) {
+            let now = std::time::Instant::now();
+            self.hubs.welcome_scroll = (!self.reduced_motion).then(|| (now, self.welcome_offset(now)));
+            if next == Some(LIBRARY_CARD) {
+                self.hubs.library_origin = previous.filter(|&i| i == 2 || i == 5).unwrap_or(2);
+            }
+        }
+        self.hubs.welcome_focus = next;
+        self.changed();
     }
 
     fn welcome_cards(&self) -> impl Iterator<Item = WelcomeCard> + '_ {
-        [
-            (Some(4), WelcomeCard::Recent),
-            (Some(2), WelcomeCard::Downloads),
-            (Some(0), WelcomeCard::Controller),
-            (None, WelcomeCard::Customize),
-            (Some(1), WelcomeCard::Achievements),
-            (Some(3), WelcomeCard::Captures),
+        let visible = [
+            (4, WelcomeCard::Recent),
+            (2, WelcomeCard::Downloads),
+            (0, WelcomeCard::Controller),
+            (1, WelcomeCard::Achievements),
+            (3, WelcomeCard::Captures),
         ]
         .into_iter()
-        .filter(|(bit, _)| bit.is_none_or(|bit| self.hubs.widgets & (1 << bit) != 0))
-        .map(|(_, card)| card)
+        .filter(|(bit, _)| self.hubs.widgets & (1 << bit) != 0)
+        .map(|(_, card)| card);
+
+        // Reserve the short bottom-left slot for Customize. The art and
+        // two rows of stats on Achievements need a full-height slot.
+        visible.clone().take(3)
+            .chain([WelcomeCard::Customize])
+            .chain(visible.skip(3))
+            .chain((self.hubs.widgets == 31).then_some(WelcomeCard::Library))
     }
 
     pub(super) fn press_welcome(&mut self, sym: Keysym) -> Option<HomeAction> {
@@ -1712,27 +1868,22 @@ impl Home {
         }
         let confirm = matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::space);
         let count = self.welcome_cards().count();
-        match (self.hubs.welcome_focus, sym) {
-            (None, Keysym::Down) => self.hubs.welcome_focus = Some(0),
-            (None, _) if confirm => self.hubs.welcome_focus = Some(0),
+        let next = match (self.hubs.welcome_focus, sym) {
+            (None, Keysym::Down) => Some(0),
+            (None, _) if confirm => Some(0),
             (Some(index), _) if confirm => return Some(self.activate_welcome_card(index)),
-            (Some(index), Keysym::Left) if index % 3 > 0 => {
-                self.hubs.welcome_focus = Some(index - 1)
-            }
-            (Some(index), Keysym::Right) if index % 3 < 2 && index + 1 < count => {
-                self.hubs.welcome_focus = Some(index + 1)
-            }
-            (Some(index), Keysym::Down) if index < 3 && count > 3 => {
-                self.hubs.welcome_focus = Some((index + 3).min(count - 1))
-            }
-            (Some(index), Keysym::Up) => self.hubs.welcome_focus = index.checked_sub(3),
-            (Some(_), Keysym::Escape) => self.reset_welcome_focus(),
-            (Some(_), Keysym::Left | Keysym::Right | Keysym::Down) => {
-                return Some(HomeAction::None)
-            }
+            (Some(LIBRARY_CARD), Keysym::Left) => Some(self.hubs.library_origin),
+            (Some(LIBRARY_CARD), Keysym::Up) => None,
+            (Some(2 | 5), Keysym::Right) if count > LIBRARY_CARD => Some(LIBRARY_CARD),
+            (Some(index), Keysym::Left) if index % 3 > 0 => Some(index - 1),
+            (Some(index), Keysym::Right) if index % 3 < 2 && index + 1 < count => Some(index + 1),
+            (Some(index), Keysym::Down) if index < 3 && count > 3 => Some((index + 3).min(count - 1)),
+            (Some(index), Keysym::Up) => index.checked_sub(3),
+            (Some(_), Keysym::Escape) => None,
+            (Some(_), Keysym::Left | Keysym::Right | Keysym::Down) => return Some(HomeAction::None),
             _ => return None,
-        }
-        self.changed();
+        };
+        self.focus_welcome(next);
         Some(HomeAction::None)
     }
 
@@ -1740,7 +1891,7 @@ impl Home {
         let card = self.welcome_cards().nth(index);
         match card {
             Some(WelcomeCard::Recent) => {
-                let entry = self.hubs.recent.as_ref().and_then(|(id, _)| {
+                let entry = self.hubs.recent.first().and_then(|(id, _)| {
                     self.library
                         .games
                         .iter()
@@ -1766,6 +1917,7 @@ impl Home {
             }
             Some(WelcomeCard::Captures) => self.open_gallery(),
             Some(WelcomeCard::Customize) => self.customize_welcome(),
+            Some(WelcomeCard::Library) => self.open_library(),
             _ => (),
         }
         HomeAction::None
@@ -1776,9 +1928,9 @@ impl Home {
             return None;
         }
         let count = self.welcome_cards().count();
+        let x = x + self.welcome_offset(std::time::Instant::now());
         let index = (0..count).find(|&index| welcome_rect(layout, index, count).contains(x, y))?;
-        self.hubs.welcome_focus = Some(index);
-        self.changed();
+        self.focus_welcome(Some(index));
         Some(self.activate_welcome_card(index))
     }
 
@@ -1911,16 +2063,37 @@ impl Home {
         Ok(())
     }
 
-    fn recent_artwork(&self) -> Option<&std::path::Path> {
-        let (id, _) = self.hubs.recent.as_ref()?;
-        let entry = self.library.games.iter().find(|entry| &entry.id == id)?;
-        entry.hero.as_deref().or(entry.image.as_deref())
+    fn recent_covers(&self) -> impl Iterator<Item = &std::path::Path> {
+        self.hubs.recent.iter().filter_map(|(id, _)| {
+            self.games.iter().find(|game| &game.id == id)?.image.as_deref()
+        }).take(4)
+    }
+
+    fn library_artwork(&self) -> Option<&std::path::Path> {
+        self.games.iter().rev().find_map(|entry| entry.image.as_deref().or(entry.hero.as_deref()))
     }
 
     pub(super) fn welcome_uses_art(&self, path: &std::path::Path) -> bool {
         self.last_capture.as_deref() == Some(path)
+            || self.library_artwork() == Some(path)
+            || (self.hubs.theme == 0 && self.hubs.wallpaper == path)
             || self.welcome_achievement_game().and_then(|game| game.logo.as_deref()) == Some(path)
-            || self.recent_artwork() == Some(path)
+            || self.recent_covers().any(|cover| cover == path)
+    }
+
+    pub(super) fn welcome_library_rect(&self, layout: Layout) -> Option<Rect> {
+        let count = self.welcome_cards().count();
+        (count > LIBRARY_CARD).then(|| welcome_rect(layout, LIBRARY_CARD, count))
+    }
+
+    pub(super) fn welcome_bounds(&self, layout: Layout) -> Rect {
+        let count = self.welcome_cards().count().min(LIBRARY_CARD);
+        let Rect(x, y, _, _) = welcome_rect(layout, 0, count);
+        let (right, bottom) = (0..count).fold((x, y), |(right, bottom), index| {
+            let Rect(left, top, w, h) = welcome_rect(layout, index, count);
+            (right.max(left + w), bottom.max(top + h))
+        });
+        Rect(x, y, right - x, bottom - y)
     }
 
     pub(super) fn welcome_focus_rect(&self, layout: Layout) -> Option<(usize, Rect)> {
@@ -1940,185 +2113,199 @@ impl Home {
         cr: &Context,
         layout: Layout,
     ) -> Result<(), cairo::Error> {
-        let cards: Vec<_> = self.welcome_cards().collect();
+        let cards: Vec<_> = self.welcome_cards().take(LIBRARY_CARD).collect();
         let count = cards.len();
         for (index, card) in cards.into_iter().enumerate() {
-            let Rect(x, y, w, h) = welcome_rect(layout, index, count);
-            let accent = card.accent();
-            let artwork = match card {
-                WelcomeCard::Recent => self.recent_artwork().map(PathBuf::from),
-                WelcomeCard::Captures => self.last_capture.clone(),
-                _ => None,
-            };
-            let art = artwork.as_deref().and_then(|path| self.art(path));
-            cr.save()?;
-            super::rounded(cr, x, y, w, h, 24.0);
-            cr.clip();
-            let panel = cairo::LinearGradient::new(x, y, x + w * 0.65, y + h);
-            panel.add_color_stop_rgb(0.0, 0.112, 0.124, 0.158);
-            panel.add_color_stop_rgb(1.0, 0.072, 0.086, 0.115);
-            cr.set_source(panel)?;
-            cr.paint()?;
-            if let Some(art) = &art {
-                image(cr, art, (x, y, w, h), true)?;
-                let shade = cairo::LinearGradient::new(x, y, x, y + h);
-                shade.add_color_stop_rgba(0.0, 0.026, 0.035, 0.054, 0.80);
-                shade.add_color_stop_rgba(0.40, 0.026, 0.035, 0.054, 0.20);
-                shade.add_color_stop_rgba(1.0, 0.026, 0.035, 0.054, 0.98);
-                cr.set_source(shade)?;
-                cr.paint()?;
-            } else if card != WelcomeCard::Achievements && h >= layout.y(325.0) {
-                let size = layout.y(235.0);
-                let right = x + w - size * 0.86;
-                let top = y + h * 0.27;
-                cr.set_source_rgba(accent.0, accent.1, accent.2, 0.16);
-                paint_card_icon(cr, card, right, top, size)?;
-            }
-            cr.restore()?;
-            let icon_size = layout.y(40.0);
-            cr.set_source_rgb(accent.0, accent.1, accent.2);
-            paint_card_icon(cr, card, x + 32.0, y + layout.y(31.0), icon_size)?;
-            label(
-                cr,
-                card.title(),
-                (x + 48.0 + icon_size, y + layout.y(63.0)),
-                layout.y(34.0),
-                680,
-                WHITE,
-                Align::Left,
-            );
-
-            let (value, note, progress) = match card {
-                WelcomeCard::Recent => {
-                    if let Some((id, minutes)) = &self.hubs.recent {
-                        let name = self
-                            .library
-                            .games
-                            .iter()
-                            .find(|entry| &entry.id == id)
-                            .map_or_else(|| format!("Steam app {id}"), |entry| entry.label.clone());
-                        (
-                            name,
-                            format!("{} h {} min on Steam", minutes / 60, minutes % 60),
-                            None,
-                        )
-                    } else {
-                        (
-                            "No recent Steam activity".into(),
-                            "Open Steam library".into(),
-                            None,
-                        )
-                    }
-                }
-                WelcomeCard::Downloads => match &self.hubs.downloads {
-                    Some(stats) if stats.count > 0 => (
-                        format!("{} pending", stats.count),
-                        if stats.bytes == 0 {
-                            "Waiting to download".into()
-                        } else {
-                            let (unit, divisor) = if stats.bytes >= 1_073_741_824 {
-                                ("GiB", 1_073_741_824.0)
-                            } else if stats.bytes >= 1_048_576 {
-                                ("MiB", 1_048_576.0)
-                            } else {
-                                ("KiB", 1024.0)
-                            };
-                            format!(
-                                "{:.1} of {:.1} {unit} downloaded",
-                                stats.received as f64 / divisor,
-                                stats.bytes as f64 / divisor
-                            )
-                        },
-                        (stats.bytes != 0).then(|| stats.received as f64 / stats.bytes as f64),
-                    ),
-                    Some(_) => ("Up to date".into(), "Open Steam Downloads".into(), None),
-                    None => ("Steam unavailable".into(), String::new(), None),
-                },
-                WelcomeCard::Controller => (
-                    self.status.battery.map_or_else(
-                        || {
-                            if self.status.controller {
-                                "Connected"
-                            } else {
-                                "Disconnected"
-                            }
-                            .into()
-                        },
-                        |level| format!("{level}%"),
-                    ),
-                    "Battery level".into(),
-                    self.status.battery.map(|level| f64::from(level) / 100.0),
-                ),
-                WelcomeCard::Achievements => {
-                    self.paint_achievement_card(cr, layout, Rect(x, y, w, h))?;
-                    continue;
-                }
-                WelcomeCard::Captures => (
-                    format!("{} captures", self.hubs.media.len()),
-                    "Screenshots and recordings".into(),
-                    None,
-                ),
-                WelcomeCard::Customize => (
-                    "Widgets and themes".into(),
-                    "Choose what appears on this dashboard".into(),
-                    None,
-                ),
-            };
-            let is_controller = card == WelcomeCard::Controller;
-            let trailing_space = if is_controller { layout.y(190.0) } else { 0.0 };
-            clip_label(
-                cr,
-                &value,
-                Rect(
-                    x + 34.0,
-                    y + h - layout.y(153.0),
-                    w - 68.0 - trailing_space,
-                    layout.y(77.0),
-                ),
-                layout.y(if is_controller { 48.0 } else { 52.0 }),
-                WHITE,
-            )?;
-            clip_label(
-                cr,
-                &note,
-                Rect(
-                    x + 34.0,
-                    y + h - layout.y(79.0),
-                    w - 68.0 - trailing_space,
-                    layout.y(41.0),
-                ),
-                layout.y(27.0),
-                (0.77, 0.80, 0.86),
-            )?;
-
-            if is_controller {
-                let radius = layout.y(55.0);
-                let center_x = x + w - layout.y(100.0);
-                let center_y = y + h * 0.55;
-                let start = -std::f64::consts::FRAC_PI_2;
-                cr.set_line_width(layout.y(6.0));
-                cr.set_source_rgb(0.23, 0.27, 0.32);
-                cr.new_sub_path();
-                cr.arc(center_x, center_y, radius, 0.0, std::f64::consts::TAU);
-                cr.stroke()?;
-                if let Some(level) = progress {
-                    cr.set_source_rgb(accent.0, accent.1, accent.2);
-                    cr.arc(
-                        center_x,
-                        center_y,
-                        radius,
-                        start,
-                        start + std::f64::consts::TAU * level,
-                    );
-                    cr.stroke()?;
-                }
-                cr.set_source_rgb(0.86, 0.89, 0.94);
-                let size = layout.y(53.0);
-                paint_card_icon(cr, card, center_x - size / 2.0, center_y - size / 2.0, size)?;
-            } else if let Some(progress) = progress {
-                paint_card_progress(cr, layout, Rect(x, y, w, h), Some(progress), accent)?;
-            }
+            self.paint_widget(cr, layout, card, welcome_rect(layout, index, count))?;
         }
+        Ok(())
+    }
+
+    pub(super) fn paint_welcome_library(&mut self, cr: &Context, layout: Layout, rect: Rect) -> Result<(), cairo::Error> {
+        self.paint_widget(cr, layout, WelcomeCard::Library, rect)
+    }
+
+    fn paint_widget(&mut self, cr: &Context, layout: Layout, card: WelcomeCard,
+                    rect @ Rect(x, y, w, h): Rect) -> Result<(), cairo::Error> {
+        let art = match card {
+            WelcomeCard::Captures => self.last_capture.clone(),
+            WelcomeCard::Customize => self.welcome_wallpaper_path(),
+            WelcomeCard::Library => self.library_artwork().map(PathBuf::from),
+            _ => None,
+        };
+        let art = art.as_deref().and_then(|path| self.art(path));
+        cr.save()?;
+        super::rounded(cr, x, y, w, h, 24.);
+        cr.clip();
+        let panel = cairo::LinearGradient::new(x, y, x - w * 0.12, y + h);
+        panel.add_color_stop_rgb(0., 0.087, 0.102, 0.118);
+        panel.add_color_stop_rgb(0.55, 0.108, 0.123, 0.137);
+        panel.add_color_stop_rgb(1., 0.145, 0.158, 0.171);
+        cr.set_source(panel)?;
+        cr.paint()?;
+        if let Some(art) = &art {
+            image(cr, art, (x, y, w, h), true)?;
+            let shade = cairo::LinearGradient::new(x, y, x, y + h);
+            shade.add_color_stop_rgba(0., 0., 0., 0., 0.76);
+            shade.add_color_stop_rgba(0.42, 0., 0., 0., 0.06);
+            shade.add_color_stop_rgba(0.63, 0., 0., 0., 0.28);
+            shade.add_color_stop_rgba(1., 0.015, 0.02, 0.04, 0.96);
+            cr.set_source(shade)?;
+            cr.paint()?;
+        }
+        // Keep typography and circular icons uniform on both 16:9 and 16:10.
+        let unit = (layout.height / 1080.).min(w / 504.);
+        let title_y = y + 45. * unit;
+        if card == WelcomeCard::Controller {
+            self.paint_accessory(cr, rect, unit)?;
+            return cr.restore();
+        }
+        cr.set_source_rgb(1., 1., 1.);
+        paint_card_icon(cr, card, x + 19. * unit, y + 18. * unit, 34. * unit)?;
+        label(cr, card.title(), (x + 58. * unit, title_y), 21. * unit, 650, WHITE, Align::Left);
+
+        let left = x + 22. * unit;
+        let bottom = y + h - 28. * unit;
+        let secondary = (0.84, 0.85, 0.86);
+        let line = |value: &str, baseline, size, width| {
+            super::native::short_label(cr, value, (left, baseline), width, size * unit, 350);
+        };
+        match card {
+            WelcomeCard::Recent => {
+                let covers: Vec<_> = self.recent_covers().map(PathBuf::from).collect();
+                let diameter = 94. * unit;
+                let pitch = 118. * unit;
+                let start = x + (w - (covers.len() as f64 - 1.) * pitch) / 2.;
+                let center_y = y + h * 0.46;
+                for (i, path) in covers.iter().enumerate() {
+                    let cx = start + i as f64 * pitch;
+                    cr.save()?;
+                    cr.arc(cx, center_y, diameter / 2., 0., std::f64::consts::TAU);
+                    cr.clip();
+                    if let Some(art) = self.art(path) {
+                        image(cr, &art, (cx - diameter / 2., center_y - diameter / 2., diameter, diameter), true)?;
+                    }
+                    cr.restore()?;
+                }
+                if covers.is_empty() {
+                    cr.set_source_rgba(1., 1., 1., 0.2);
+                    let size = 90. * unit;
+                    paint_card_icon(cr, card, x + (w - size) / 2., center_y - size / 2., size)?;
+                } else {
+                    cr.set_source_rgb(0.04, 0.95, 0.56);
+                    cr.arc(x + w - 55. * unit, title_y - 7. * unit, 7. * unit, 0., std::f64::consts::TAU);
+                    cr.fill()?;
+                    label(cr, &covers.len().to_string(), (x + w - 24. * unit, title_y),
+                        22. * unit, 650, WHITE, Align::Right);
+                }
+                if let Some((id, minutes)) = self.hubs.recent.first() {
+                    let entry = self.library.games.iter().find(|entry| &entry.id == id);
+                    let name = entry.map_or_else(|| format!("Steam app {id}"), |entry| entry.label.clone());
+                    line(&name, bottom - 31. * unit, 21., w - 44. * unit);
+                    label(cr, &format!("{} h {} min on Steam", minutes / 60, minutes % 60),
+                        (left, bottom), 20. * unit, 350, secondary, Align::Left);
+                } else {
+                    line("No recent Steam activity", bottom, 21., w - 44. * unit);
+                }
+            }
+            WelcomeCard::Downloads => {
+                let (note, fraction) = match &self.hubs.downloads {
+                    Some(stats) if stats.count > 0 => {
+                        label(cr, &format!("{} pending", stats.count),
+                            (x + w - 22. * unit, title_y), 19. * unit, 400, secondary, Align::Right);
+                        stats.transfer_progress()
+                    }
+                    Some(_) => ("All downloads are up to date".into(), None),
+                    None => ("Steam unavailable".into(), None),
+                };
+                let baseline = if fraction.is_some() { bottom - 24. * unit } else { bottom };
+                line(&note, baseline, 21., w - 44. * unit);
+                if fraction.is_some() {
+                    paint_card_progress(cr, layout, rect, fraction, (0.54, 0.81, 1.))?;
+                }
+            }
+            WelcomeCard::Customize => {
+                line("Widgets and themes", bottom, 21., w - 44. * unit);
+            }
+            WelcomeCard::Achievements => self.paint_achievement_card(cr, layout, rect)?,
+            WelcomeCard::Captures => {
+                let count = self.hubs.media.len();
+                let text = match count {
+                    0 => "No captures yet".into(),
+                    1 => "1 capture".into(),
+                    _ => format!("{count} captures"),
+                };
+                if art.is_none() {
+                    cr.set_source_rgba(1., 1., 1., 0.2);
+                    let size = unit * 90.;
+                    paint_card_icon(cr, card, x + (w - size) * 0.5, y + (h - size) * 0.5, size)?;
+                }
+                line(&text, bottom, 21., w - 44. * unit);
+            }
+            WelcomeCard::Library => {
+                let count = self.library.games.len();
+                let noun = if count == 1 { "game" } else { "games" };
+                line(&format!("{count} {noun}"), bottom, 21., w - 44. * unit);
+            }
+            WelcomeCard::Controller => unreachable!(),
+        }
+        cr.restore()
+    }
+
+    fn paint_accessory(&self, cr: &Context, Rect(x, y, w, h): Rect, unit: f64) -> Result<(), cairo::Error> {
+        use std::f64::consts::{FRAC_PI_2, TAU};
+        let level = self.status.battery.filter(|_| self.status.controller);
+        let cx = x + 100. * unit;
+        let cy = y + h * 0.5;
+        let r = 54. * unit;
+        cr.set_line_width(4. * unit);
+        cr.set_line_cap(cairo::LineCap::Round);
+        cr.set_source_rgb(0.23, 0.25, 0.27);
+        cr.arc(cx, cy, r, 0., TAU);
+        cr.stroke()?;
+        if let Some(percent) = level {
+            if percent > 30 {
+                cr.set_source_rgb(0.04, 0.94, 0.59);
+            } else {
+                cr.set_source_rgb(1., 0.66, 0.18);
+            }
+            cr.arc(cx, cy, r, -FRAC_PI_2, TAU * f64::from(percent.min(100)) / 100. - FRAC_PI_2);
+            cr.stroke()?;
+        }
+        cr.save()?;
+        cr.translate(cx, cy);
+        cr.scale(unit, unit);
+        cr.set_source_rgb(1., 1., 1.);
+        cr.move_to(-12., -9.);
+        cr.curve_to(-17., -2., -21., 4., -19., -7.);
+        cr.line_to(-17., -20.);
+        cr.curve_to(-16., -27., -10., -27., -6., -23.);
+        cr.line_to(6., -23.);
+        cr.curve_to(10., -27., 16., -27., 17., -20.);
+        cr.line_to(19., -7.);
+        cr.curve_to(21., 4., 17., -2., 12., -9.);
+        cr.close_path();
+        cr.fill()?;
+        cr.set_line_width(1.5);
+        cr.rectangle(-9., 17., 19., 11.);
+        cr.stroke()?;
+        cr.rectangle(-11.5, 20., 2., 5.);
+        if let Some(percent) = level {
+            for i in 0..(usize::from(percent.min(100)) * 3).div_ceil(100) {
+                cr.rectangle(4. - i as f64 * 5., 19., 4., 7.);
+            }
+        } else {
+            cr.rectangle(-3., 22., 7., 1.5);
+        }
+        cr.fill()?;
+        cr.restore()?;
+        let left = x + 178. * unit;
+        let status = level.map_or_else(
+            || if self.status.controller { "Connected" } else { "Disconnected" }.to_owned(),
+            |n| format!("{n}%"),
+        );
+        label(cr, "Controller", (left, cy - 5. * unit), 21. * unit, 650, WHITE, Align::Left);
+        super::native::short_label(cr, &status, (left, cy + 25. * unit), w - 200. * unit, 20. * unit, 350);
         Ok(())
     }
 
@@ -2136,13 +2323,13 @@ impl Home {
             self.achievement_progress(entry)
         });
         let green = (0.39, 0.88, 0.58);
-        let content_top = y + layout.y(78.0);
+        let content_top = y + layout.y(105.0);
         let content_bottom = y + h - layout.y(45.0);
         let half = (content_bottom - content_top) / 2.0;
         let split = content_top + half;
         let stats_center = split + half / 2.0;
-        let count_size = (half * 0.49).min(layout.y(74.0));
-        let caption_size = (half * 0.25).min(layout.y(34.0));
+        let count_size = (half * 0.38).min(layout.y(64.0));
+        let caption_size = (half * 0.19).min(layout.y(32.0));
         let count_baseline = stats_center + count_size * 0.37 - caption_size * 0.69;
         let caption_baseline = count_baseline + caption_size * 1.30;
 

@@ -264,7 +264,19 @@ pub(super) fn carousel_title(
     width: f64,
     alpha: f64,
 ) {
-    let layout = text_layout(cr, title, 46.0, 350);
+    ellipsized(cr, title, (x, baseline), width, 46., 350, alpha);
+}
+
+pub(super) fn short_label(
+    cr: &Context, title: &str, at: (f64, f64), width: f64, size: f64, weight: i32,
+) {
+    ellipsized(cr, title, at, width, size, weight, 1.);
+}
+
+fn ellipsized(
+    cr: &Context, title: &str, (x, baseline): (f64, f64), width: f64, size: f64, weight: i32, alpha: f64,
+) {
+    let layout = text_layout(cr, title, size, weight);
     unsafe {
         pango_layout_set_width(layout.as_ptr(), (width * PANGO_SCALE) as i32);
         pango_layout_set_ellipsize(layout.as_ptr(), 3); // PANGO_ELLIPSIZE_END

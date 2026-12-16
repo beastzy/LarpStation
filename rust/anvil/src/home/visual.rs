@@ -235,32 +235,42 @@ impl Layout {
 
     pub(super) fn header_hit(self, item: HeaderItem, active: Page) -> Rect {
         match item {
-            HeaderItem::Games => Rect(85.0, self.y(49.0), 275.0, self.y(119.0)),
+            HeaderItem::Games => Rect(106.0, self.y(49.0), 275.0, self.y(119.0)),
             HeaderItem::Apps => Rect(
-                if active == Page::Games { 360.0 } else { 336.0 },
+                if active == Page::Games { 388.0 } else { 381.0 },
                 self.y(49.0),
                 238.0,
                 self.y(119.0),
             ),
-            HeaderItem::Search => Rect(1993.0, self.y(46.0), 124.0, self.y(124.0)),
-            HeaderItem::Settings => Rect(2206.0, self.y(46.0), 116.0, self.y(124.0)),
-            HeaderItem::Profile => Rect(2396.0, self.y(46.0), 124.0, self.y(124.0)),
+            HeaderItem::Search => Rect(1975.0, self.y(46.0), 124.0, self.y(124.0)),
+            HeaderItem::Settings => Rect(2135.0, self.y(46.0), 116.0, self.y(124.0)),
+            HeaderItem::Profile => Rect(2287.0, self.y(46.0), 124.0, self.y(124.0)),
         }
     }
 
     pub(super) fn tiles(
         self,
         pose: CarouselPose,
+        games: bool,
         len: usize,
         entrance: Option<f64>,
     ) -> impl Iterator<Item = (usize, Rect, f64)> {
+        // Interpolate the compact Welcome row with the ordinary game pose.
+        // Drawing and pointer picking use the same geometry even on reversals.
+        let hub = if games { pose.grow[0] } else { 0.0 };
+        let mix = |normal, welcome| normal + (welcome - normal) * hub;
+        let first = mix(FIRST, 258.0);
+        let tile = mix(TILE, 157.5);
+        let selected = mix(SELECTED, 252.0);
+        let top = self.y(mix(TOP, 210.0));
         (0..=len)
-            .scan(FIRST - pose.offset, move |x, index| {
+            .scan(first - pose.offset, move |x, index| {
                 let grow = pose.grow[index];
-                let width = TILE + (SELECTED - TILE) * grow;
+                let width = tile + (selected - tile) * grow;
                 let start = *x;
-                *x += width + GAP;
-                let top = self.y(TOP) + 8.0 * grow;
+                let gap = if index == 0 { 24.0 } else { 12.0 };
+                *x += width + GAP + (gap - GAP) * hub;
+                let top = top + 8.0 * grow * (1.0 - hub);
                 let (left, size, ring) = if let Some(elapsed) = entrance {
                     let lag = (index as f64 * 0.10).min(ENTRANCE_DURATION * 0.4);
                     let progress = ((elapsed - lag) / (ENTRANCE_DURATION - lag)).clamp(0.0, 1.0);
@@ -311,6 +321,11 @@ impl Home {
         }
     }
 
+    pub(super) fn carousel_focused(&self) -> bool {
+        self.action_focus == 0 && self.header_focus.is_none()
+            && !(self.welcome_selected() && self.hubs.welcome_focus.is_some())
+    }
+
     pub(super) fn carousel_orbit(&self, now: Instant) -> Option<u64> {
         if !self.visible
             || self.overlay != super::Overlay::None
@@ -319,8 +334,7 @@ impl Home {
             || self.notice.is_some()
             || self.reduced_motion
             || self.high_contrast
-            || self.header_focus.is_some()
-            || self.action_focus != 0
+            || !self.carousel_focused()
         {
             return None;
         }
@@ -356,11 +370,16 @@ impl Home {
 
         self.paint_carousel(cr, layout, now, entrance)?;
         if self.welcome_selected() {
+            cr.save()?;
+            cr.translate(-self.welcome_offset(now), 0.);
             self.paint_welcome_cards(cr, layout)?;
+            if let Some(rect) = self.welcome_library_rect(layout) {
+                self.paint_welcome_library(cr, layout, rect)?;
+            }
             if let Some((_, rect)) = self.welcome_focus_rect(layout) {
                 self.paint_welcome_focus(cr, rect)?;
             }
-            return Ok(());
+            return cr.restore();
         }
         self.paint_info(cr, layout)?;
         if let Some(progress) = self.carousel_achievement_progress() {
@@ -378,9 +397,9 @@ impl Home {
     ) -> Result<(), cairo::Error> {
         let count = self.carousel_count();
         let pose = self.carousel_pose(now);
-        let can_draw_ring = self.action_focus == 0 && self.header_focus.is_none();
+        let can_draw_ring = self.carousel_focused();
         let phase = self.carousel_orbit(now);
-        for (index, rect, grow) in layout.tiles(pose, count, entrance) {
+        for (index, rect, grow) in layout.tiles(pose, self.page == Page::Games, count, entrance) {
             let entry = self.carousel_entry(index).cloned();
             self.paint_carousel_tile(cr, rect, entry.as_ref(), if can_draw_ring { grow } else { 0.0 }, phase)?;
             if self.page == Page::Games && index == self.selected() {
@@ -587,12 +606,12 @@ impl Home {
         let shift = if self.page == Page::Settings { -6.0 } else { 0.0 };
         let menu_scale = self.menu_size / 1.3;
         for (page, header, title, x) in [
-            (Page::Games, HeaderItem::Games, "Games", 127.0),
+            (Page::Games, HeaderItem::Games, "Games", 144.0),
             (
                 Page::Apps,
                 HeaderItem::Apps,
                 "Apps",
-                if self.page == Page::Games && !self.library.open { 410.0 } else { 374.0 },
+                if self.page == Page::Games && !self.library.open { 438.0 } else { 398.0 },
             ),
         ] {
             let active = self.page == page && !self.library.open;
@@ -622,12 +641,12 @@ impl Home {
             (
                 HeaderItem::Search,
                 "icons/search.png",
-                Rect(2016.0, layout.y(67.0 + shift), 80.0, 80.0),
+                Rect(1997.0, layout.y(105.0 + shift) - 40.0, 80.0, 80.0),
             ),
             (
                 HeaderItem::Settings,
                 "icons/settings.png",
-                Rect(2229.0, layout.y(72.0 + shift), 72.0, 72.0),
+                Rect(2157.0, layout.y(105.0 + shift) - 36.0, 72.0, 72.0),
             ),
         ] {
             if self.header_focus == Some(item) {
@@ -652,7 +671,7 @@ impl Home {
             }
         }
         if self.header_focus == Some(HeaderItem::Profile) {
-            let bounds = Rect(2413.0, layout.y(62.0 + shift), 90.0, 90.0);
+            let bounds = Rect(2304.0, layout.y(105.0 + shift) - 45.0, 90.0, 90.0);
             super::focus_sheen::mark(cr, bounds, 20.);
             orbit(
                 cr,
@@ -663,14 +682,19 @@ impl Home {
         }
         let face = self.profile.clone();
         if let Some(art) = self.art(&face) {
-            image(cr, &art, (2425.0, layout.y(74.0 + shift), 66.0, 66.0), true)?;
+            let y = layout.y(105.0 + shift) - 24.0;
+            cr.save()?;
+            rounded(cr, 2325.0, y, 48.0, 48.0, 10.0);
+            cr.clip();
+            image(cr, &art, (2325.0, y, 48.0, 48.0), true)?;
+            cr.restore()?;
         }
         label(
             cr,
             time,
-            (2794.0, layout.y(129.0 + shift)),
+            (2736.0, layout.y(129.0 + shift)),
             layout.font(60.0),
-            600,
+            if self.high_contrast { 600 } else { 300 },
             WHITE,
             Align::Right,
         );
@@ -701,7 +725,7 @@ impl Home {
             return self.paint_welcome_tile(cr, rect);
         }
         cr.save()?;
-        rounded(cr, x, y, size, size, 34.0);
+        rounded(cr, x, y, size, size, size * 34.0 / SELECTED);
         cr.clip();
         if entry.is_some() {
             cr.set_source_rgba(0.11, 0.13, 0.16, 0.85);
@@ -720,7 +744,7 @@ impl Home {
         } else {
             hub_panel_gradient(cr, rect)?;
             cr.paint()?;
-            let icon_size = size * (1.29 + 0.47 * ring);
+            let icon_size = size * (1.70 + 0.06 * ring);
             let inset = (size - icon_size) / 2.0;
             self.icon(
                 cr,
@@ -1233,9 +1257,22 @@ mod carousel_motion_tests {
     }
 
     #[test]
+    fn compact_welcome_pose_leaves_apps_unchanged() {
+        let layout = Layout { height: 1620. };
+        let pose = CarouselPose::resting(0);
+        let mut games = layout.tiles(pose, true, 4, None);
+        for (x, side) in [(172., 168.), (356., 105.), (469., 105.)] {
+            let (_, Rect(left, top, w, h), _) = games.next().unwrap();
+            assert_eq!((left, top, w, h), (x * 1.5, 189., side * 1.5, side * 1.5));
+        }
+        let (_, Rect(x, _, size, _), _) = layout.tiles(pose, false, 4, None).next().unwrap();
+        assert_eq!((x, size), (FIRST, SELECTED));
+    }
+
+    #[test]
     fn second_selection_leaves_first_tile_flush_with_viewport() {
         let layout = Layout { height: DESIGN_HEIGHT };
-        let mut tiles = layout.tiles(CarouselPose::resting(1), 2, None);
+        let mut tiles = layout.tiles(CarouselPose::resting(1), true, 2, None);
         let (first, Rect(left, _, width, _), _) = tiles.next().unwrap();
         assert_eq!((first, left, width), (0, 0.0, TILE));
         let (second, Rect(left, _, width, _), _) = tiles.next().unwrap();

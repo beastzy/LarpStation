@@ -73,6 +73,7 @@ pub(super) struct Scene {
     hub_background: Option<Layer>,
     settings: settings::SettingsLayers,
     welcome_cards: Option<Layer>,
+    welcome_library: Option<Layer>,
     welcome_focus: Option<Layer>,
     welcome_backdrop: Option<Layer>,
     current_tile: Option<PresentedTile>,
@@ -360,6 +361,7 @@ fn lru<K: PartialEq>(
 impl Scene {
     pub(super) fn invalidate_welcome_cards(&mut self) {
         self.welcome_cards = None;
+        self.welcome_library = None;
     }
 
     pub(super) fn invalidate_games(&mut self) {
@@ -756,20 +758,59 @@ impl Scene {
         }
         if opacity > 0.0 {
             if home.welcome_selected() {
+                // Rasterize the strip once. Translate its texture and the independent
+                // focus layer together, including the portion beyond the right edge.
+                let offset = if control_open {
+                    // Leave room for the dock without changing the resting grid.
+                    -layout.y(70.) * home.control_progress(now)
+                } else {
+                    offset
+                };
+                let factor = f64::from(output.width) / DESIGN_WIDTH;
+                let shift = (home.welcome_offset(now) * factor).round() as i32;
+                let strip_region = |x: f64, y: f64, w: f64, h: f64| {
+                    let left = (x * factor).floor() as i32;
+                    let top = (y * factor).floor() as i32;
+                    Region {
+                        x: left - shift, y: top,
+                        width: ((x + w) * factor).ceil() as i32 - left,
+                        height: ((y + h) * factor).ceil() as i32 - top,
+                    }
+                };
                 if let Some((index, rect @ Rect(x, y, w, h))) = home.welcome_focus_rect(layout) {
-                    let bounds = output.region(x - 12., y - 12., x + w + 12., y + h + 12.);
+                    let bounds = strip_region(x - 12., y - 12., w + 24., h + 24.);
                     output.add(
                         &mut elements, renderer, &mut self.welcome_focus, bounds, 1, false,
                         Revision::fixed(index as u64, u64::from(home.high_contrast)),
-                        opacity, offset, |cr| home.paint_welcome_focus(cr, rect),
+                        opacity, offset, |cr| {
+                            cr.translate(-f64::from(shift) / factor, 0.);
+                            home.paint_welcome_focus(cr, rect)
+                        },
                     );
                     details[1] = self.welcome_focus.clone().map(|layer| (layer, bounds));
                 }
-                let bounds = output.band(layout.y(795.0), layout.height);
+                // Keep each buffer narrower than the output even on 4K panels.
+                // The ordinary game information slot is unused on Welcome.
+                if let Some(rect @ Rect(x, y, w, h)) = home.welcome_library_rect(layout) {
+                    let bounds = strip_region(x, y, w, h);
+                    output.add(
+                        &mut elements, renderer, &mut self.welcome_library, bounds, 1, false,
+                        Revision::fixed(0, 0), opacity, offset, |cr| {
+                            cr.translate(-f64::from(shift) / factor, 0.);
+                            home.paint_welcome_library(cr, layout, rect)
+                        },
+                    );
+                    details[0] = self.welcome_library.clone().map(|layer| (layer, bounds));
+                }
+                let Rect(x, y, w, h) = home.welcome_bounds(layout);
+                let bounds = strip_region(x, y, w, h);
                 output.add(
                     &mut elements, renderer, &mut self.welcome_cards, bounds, 1, false,
                     Revision::fixed(0, 0), opacity, offset,
-                    |cr| home.paint_welcome_cards(cr, layout),
+                    |cr| {
+                        cr.translate(-f64::from(shift) / factor, 0.);
+                        home.paint_welcome_cards(cr, layout)
+                    },
                 );
                 details[2] = self.welcome_cards.clone().map(|layer| (layer, bounds));
             } else if let Some(achievements) = home.carousel_achievement_progress() {
@@ -1125,7 +1166,7 @@ impl Scene {
         let count = home.carousel_count();
         let pose = home.carousel_pose(now);
         let factor = f64::from(output.width) / DESIGN_WIDTH;
-        let ring_visible = home.action_focus == 0 && home.header_focus.is_none();
+        let ring_visible = home.carousel_focused();
         let phase = home.carousel_orbit(now);
         let page = usize::from(home.page == Page::Apps);
         let cache = &mut self.carousel_tiles[page];
@@ -1136,7 +1177,7 @@ impl Scene {
         // cached layer so the moving focus border does not redraw the text.
         let layer_start = elements.len();
         let mut focus_tiles = Vec::new();
-        for (index, rect @ Rect(x, y, size, _), grow) in layout.tiles(pose, count, entrance) {
+        for (index, rect @ Rect(x, y, size, _), grow) in layout.tiles(pose, home.page == Page::Games, count, entrance) {
             if ring_visible && index == home.selected() {
                 output.mark_focus(PlacedFocus {
                     area: focus_sheen::Area {
@@ -1303,6 +1344,38 @@ mod tests {
         assert_ne!(first, updated);
         home.update_controller(1, Some(73));
         assert_eq!(updated, cards(&mut home));
+    }
+
+    #[test]
+    fn welcome_pan_moves_cached_layers_and_keeps_the_focus_in_view() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.reduced_motion = false;
+        home.intro.notices = false;
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let mut snapshot = |home: &mut Home, now| {
+            let layers = scene.render(home, &mut renderer, (1920, 1080), 1., now, "18:48", 0);
+            let find = |layer: &Layer| {
+                let element = layers.iter().find(|item| {
+                    item.geometry(1.0.into()).size == layer.raster.into()
+                }).unwrap();
+                (element.id().clone(), element.current_commit(), element.geometry(1.0.into()).loc.x)
+            };
+            (find(scene.welcome_cards.as_ref().unwrap()), find(scene.welcome_library.as_ref().unwrap()))
+        };
+        for key in [Keysym::Down, Keysym::Right, Keysym::Right] {
+            home.press_welcome(key);
+        }
+        let (start, peek) = snapshot(&mut home, Instant::now());
+        home.press_welcome(Keysym::Right);
+        let now = Instant::now();
+        let (_, midway) = snapshot(&mut home, now + Duration::from_millis(80));
+        let (end, library) = snapshot(&mut home, now + Duration::from_millis(400));
+        assert_eq!((start.0, start.1), (end.0, end.1));
+        assert_eq!((peek.0, peek.1), (library.0, library.1));
+        assert!(peek.2 > midway.2 && midway.2 > library.2);
+        assert_eq!((start.2, peek.2, end.2, library.2), (180, 1782, -350, 1252));
     }
 
     #[test]
