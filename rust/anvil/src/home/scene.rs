@@ -91,8 +91,8 @@ pub(super) struct Scene {
     last_blend: f64,
     library_tiles: HashMap<usize, Layer>,
     library_focus: Option<Layer>,
-    focused_apps: VecDeque<(usize, Option<Layer>)>,
     library_heading: Option<Layer>,
+    library_background: Option<Layer>,
 }
 
 // Keep the exact textures shown on the previous tile. Rapid input only moves
@@ -689,7 +689,6 @@ impl Scene {
         if !home.library.open {
             self.library_tiles.clear();
             self.library_focus = None;
-            self.focused_apps.clear();
             self.library_heading = None;
         }
 
@@ -1183,23 +1182,18 @@ impl Scene {
                     }
                 }
             };
-            if games && focused {
+            if focused {
                 let ring = self.library_focus.get_or_insert_with(|| Layer::new((side, side), false));
-                match ring.upload(Revision::fixed(u64::from(home.high_contrast), 0), |cr| {
+                match ring.upload(Revision::fixed(u64::from(home.high_contrast), u64::from(games)), |cr| {
                     cr.scale(f64::from(side) / grid.size(), f64::from(side) / grid.size());
-                    home.paint_game_library_focus(cr, grid, cell)
+                    home.paint_library_focus(cr, grid, cell)
                 }) {
                     Ok(()) => place(ring),
                     Err(error) => tracing::warn!(%error, "Could not paint library focus ring"),
                 }
             }
-            let focused_app = !games && focused;
-            let layer = if focused_app {
-                // Apps tint the entire focused tile. Keep a few recent variants for reversals.
-                lru(&mut self.focused_apps, index, 3).get_or_insert_with(|| Layer::new((side, side), false))
-            } else {
-                self.library_tiles.entry(index).or_insert_with(|| Layer::new((side, side), false))
-            };
+            // Focus moves independently of the artwork and label on both pages.
+            let layer = self.library_tiles.entry(index).or_insert_with(|| Layer::new((side, side), false));
             if layer.revision == Some(Revision::fixed(library_revision, 1)) {
                 place(layer);
                 continue;
@@ -1208,18 +1202,17 @@ impl Scene {
             let art = art_path.as_deref().and_then(|path| home.art(path));
             if let Err(error) = layer.upload(Revision::fixed(library_revision, u64::from(art.is_some())), |cr| {
                 cr.scale(f64::from(side) / grid.size(), f64::from(side) / grid.size());
-                home.paint_library_cell(cr, grid, cell, home.library_entry(index).unwrap(), art.as_ref(), focused_app)
+                home.paint_library_cell(cr, grid, cell, home.library_entry(index).unwrap(), art.as_ref())
             }) {
                 tracing::warn!(%error, "Could not paint library tile");
             } else {
                 place(layer);
             }
         }
-        let (background, shade) = home.library_background();
+        // A single opaque black texel covers the output at any resolution.
         output.add(
-            elements, renderer, &mut self.background, whole, output.backdrop_divisor(background.as_ref()), true,
-            Revision::fixed(1, u64::from(background.is_some())), 1.0, 0.0,
-            |cr| home.paint_background_art(cr, layout, background.as_ref(), shade),
+            elements, renderer, &mut self.library_background, whole, whole.width.max(whole.height), true,
+            Revision::fixed(0, 0), 1., 0., Home::paint_library_background,
         );
     }
 
@@ -1494,6 +1487,52 @@ mod tests {
         assert_ne!(first, updated);
         home.update_controller(1, Some(73));
         assert_eq!(updated, cards(&mut home));
+    }
+
+    #[test]
+    fn libraries_share_a_black_backdrop_and_move_only_the_app_ring() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.intro.notices = false;
+        home.reduced_motion = true;
+        home.install_catalog(vec![], (0..3).map(|i| super::super::Entry {
+            id: i.to_string(), label: format!("App {i}"), image: None,
+            hero: None, logo: None, description: None,
+        }).collect());
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let mut frame = |home: &mut Home| {
+            let elements = scene.render(home, &mut renderer, (1280, 720), 1., Instant::now(), "12:34", 0);
+            elements.iter().map(|e| (e.id().clone(), e.current_commit(), e.geometry(1.0.into()))).collect::<Vec<_>>()
+        };
+        home.open_page(Page::Settings);
+        let settings = frame(&mut home);
+        home.open_page(Page::Games);
+        home.library.open = true;
+        home.refresh_library_view();
+        let games = frame(&mut home);
+        assert_ne!(settings.last(), games.last());
+        home.open_page(Page::Apps);
+        home.open_library();
+        let before = frame(&mut home);
+        assert_eq!(games.last(), before.last());
+        assert_eq!(before.last().unwrap().2.size, (1280, 720).into());
+        home.press_inner(Keysym::Right);
+        let after = frame(&mut home);
+        assert_eq!(before.last(), after.last());
+        // At 1280 pixels wide the 456-unit tiles and their focus layer are 203 pixels.
+        let tiles: Vec<_> = before.iter().filter(|(_, _, rect)| rect.size.w == 203).collect();
+        assert_eq!(tiles.len(), 4);
+        let mut moved = 0;
+        for (id, commit, geometry) in tiles {
+            let (_, updated, position) = after.iter().find(|(candidate, ..)| candidate == id).unwrap();
+            assert_eq!(commit, updated);
+            moved += usize::from(geometry != position);
+        }
+        assert_eq!(moved, 1);
+        let black = scene.library_background.as_ref().unwrap();
+        assert_eq!(black.raster, (1, 1));
+        assert!(black.opaque);
     }
 
     #[test]

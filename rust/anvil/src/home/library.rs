@@ -1,12 +1,12 @@
 //! The full-screen All Games and All Apps pages.
-use cairo::{Context, LinearGradient};
+use cairo::Context;
 use smithay::input::keyboard::Keysym;
 
 use super::{
     bounded, image,
     native::{label, wrapped_label, Align},
     rounded, steam_games,
-    visual::{Layout, Rect, DESIGN_WIDTH},
+    visual::{paint_hub_panel, Layout, Rect, DESIGN_WIDTH},
     Entry, Home, HomeAction, Overlay, Page, HOME_LIMIT,
 };
 use std::{collections::HashMap, fs, time::Instant};
@@ -494,7 +494,9 @@ impl Home {
         if y < grid.top {
             return HomeAction::None;
         }
-        let offset = self.library.offset_at(self.last_frame_time.unwrap_or_else(Instant::now));
+        let offset = self
+            .library
+            .offset_at(self.last_frame_time.unwrap_or_else(Instant::now));
         if let Some(index) = grid
             .visible(self.library_count(), offset)
             .find(|index| grid.cell(*index, offset).contains(x, y))
@@ -694,7 +696,6 @@ impl Home {
         Rect(left, top, side, _): Rect,
         entry: &Entry,
         art: Option<&cairo::ImageSurface>,
-        focused: bool,
     ) -> Result<(), cairo::Error> {
         let scale = grid.font_scale;
         let center = left + side / 2.0;
@@ -724,38 +725,8 @@ impl Home {
                 );
             }
             cr.restore()?;
-            if focused {
-                self.paint_game_library_focus(cr, grid, Rect(left, top, side, side))?;
-            }
         } else {
-            let radius = 66.0 * scale;
-            let gradient = LinearGradient::new(left, top, left + side * 0.65, top + side);
-            let color = if focused {
-                ((57, 76, 108), (22, 31, 49), 0.98)
-            } else {
-                ((40, 50, 68), (13, 19, 30), 0.96)
-            };
-            let add_stop = |offset, (r, g, b)| {
-                gradient.add_color_stop_rgba(
-                    offset,
-                    f64::from(r) / 255.0,
-                    f64::from(g) / 255.0,
-                    f64::from(b) / 255.0,
-                    color.2,
-                );
-            };
-            add_stop(0.0, color.0);
-            add_stop(1.0, color.1);
-            rounded(cr, left + 0.5, top + 0.5, side - 1.0, side - 1.0, radius);
-            cr.set_source(&gradient)?;
-            cr.fill_preserve()?;
-            cr.set_line_width(1.0);
-            if focused {
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.72);
-            } else {
-                cr.set_source_rgba(0.725, 0.78, 0.878, 0.18);
-            }
-            cr.stroke()?;
+            paint_hub_panel(cr, Rect(left, top, side, side), 66. * scale)?;
             let icon = (276.0 * scale).min(DESIGN_WIDTH * 0.052);
             let spacing = 30.0 * scale;
             let name_top = wrapped_label(
@@ -773,27 +744,29 @@ impl Home {
                     false,
                 )?;
             }
-            if focused {
-                super::focus_sheen::mark(cr, Rect(left, top, side, side), radius);
-                let inset = (1.5 * scale).max(1.0);
-                self.focus_ring(
-                    cr,
-                    Rect(left + inset, top + inset, side - 2.0 * inset, side - 2.0 * inset),
-                    radius,
-                    (3.0 * scale).max(2.0),
-                    1.0,
-                )?;
-            }
         }
         Ok(())
     }
 
-    pub(super) fn paint_game_library_focus(
+    pub(super) fn paint_library_focus(
         &self,
         cr: &Context,
         grid: Grid,
-        Rect(left, top, side, _): Rect,
+        rect @ Rect(left, top, side, _): Rect,
     ) -> Result<(), cairo::Error> {
+        if !grid.games {
+            let radius = 66. * grid.font_scale;
+            super::focus_sheen::mark(cr, rect, radius);
+            let stroke = (3. * grid.font_scale).max(2.);
+            let inset = if self.high_contrast { 2.5 } else { stroke / 2. };
+            return self.focus_ring(
+                cr,
+                Rect(left + inset, top + inset, side - 2. * inset, side - 2. * inset),
+                radius - inset,
+                stroke,
+                1.,
+            );
+        }
         let inset = 9.0 * grid.font_scale;
         let ring_side = side - 2.0 * inset;
         let offset = DESIGN_WIDTH * 0.003;
@@ -817,14 +790,18 @@ impl Home {
         )
     }
 
+    pub(super) fn paint_library_background(cr: &Context) -> Result<(), cairo::Error> {
+        cr.set_source_rgb(0., 0., 0.);
+        cr.paint()
+    }
+
     pub(super) fn paint_library_page(
         &mut self,
         cr: &Context,
         layout: Layout,
         time: &str,
     ) -> Result<(), cairo::Error> {
-        let (art, shade) = self.library_background();
-        self.paint_background_art(cr, layout, art.as_ref(), shade)?;
+        Self::paint_library_background(cr)?;
         self.paint_header(cr, layout, time)?;
         let grid = Grid::new(layout, self.page);
         self.paint_library_heading(cr, grid)?;
@@ -835,14 +812,13 @@ impl Home {
         for index in grid.visible(self.library_count(), offset) {
             let entry = self.library_entry(index).unwrap().clone();
             let art = entry.image.as_deref().and_then(|path| self.art(path));
-            let focused = self.library_focused(index);
-            self.paint_library_cell(cr, grid, grid.cell(index, offset), &entry, art.as_ref(), focused)?;
+            let cell = grid.cell(index, offset);
+            self.paint_library_cell(cr, grid, cell, &entry, art.as_ref())?;
+            if self.library_focused(index) {
+                self.paint_library_focus(cr, grid, cell)?;
+            }
         }
         cr.restore()
-    }
-
-    pub(super) fn library_background(&mut self) -> (Option<cairo::ImageSurface>, bool) {
-        (self.art(&self.asset("icons/ps-background.png")), false)
     }
 }
 
@@ -872,6 +848,36 @@ mod tests {
         home.library.open = true;
         home.install_catalog(entries.clone(), entries);
         home
+    }
+
+    #[test]
+    fn app_library_keeps_the_hub_gradient_under_the_focus_ring() {
+        let home = library(Page::Apps, 1);
+        let grid = Grid::new(Layout { height: 1620. }, Page::Apps);
+        let rect = Rect(0., 0., grid.size, grid.size);
+        let render = |paint: &dyn Fn(&Context) -> Result<(), cairo::Error>| {
+            let mut surface =
+                cairo::ImageSurface::create(cairo::Format::ARgb32, grid.size as i32, grid.size as i32)
+                    .unwrap();
+            paint(&Context::new(&surface).unwrap()).unwrap();
+            let bytes = surface.data().unwrap().to_vec();
+            bytes
+        };
+        let expected = render(&|cr| paint_hub_panel(cr, rect, 66. * grid.font_scale));
+        for focused in [false, true] {
+            let actual = render(&|cr| {
+                home.paint_library_cell(cr, grid, rect, home.library_entry(0).unwrap(), None)?;
+                if focused {
+                    home.paint_library_focus(cr, grid, rect)?;
+                }
+                Ok(())
+            });
+            // Sample both ends and the center of the gradient, away from the label.
+            for (x, y) in [(54, 54), (228, 228), (400, 400)] {
+                let i = (y * grid.size as usize + x) * 4;
+                assert_eq!(actual[i..i + 4], expected[i..i + 4]);
+            }
+        }
     }
 
     #[test]
