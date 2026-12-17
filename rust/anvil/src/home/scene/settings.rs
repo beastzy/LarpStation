@@ -15,6 +15,7 @@ use crate::home::{
 #[derive(Debug, Default)]
 pub(super) struct SettingsLayers {
     groups: Option<Layer>,
+    help: Option<Layer>,
     options: Option<Layer>,
     highlight: Option<Layer>,
     dropdown: Option<Layer>,
@@ -107,12 +108,22 @@ impl Scene {
             group_bounds,
             1,
             false,
-            Revision::fixed(0, 0),
+            Revision::fixed(home.category as u64, u64::from(home.settings_options || home.header_focus.is_some())
+                | u64::from(home.high_contrast) << 1),
             1.,
             0.,
             |cr| home.paint_settings_groups(cr, layout),
         );
 
+        if home.scale_menu.is_none() {
+            let help = output.region(1018., layout.y(1380.), 2695., layout.y(1545.));
+            let key = home.category * 32 + if home.settings_options { home.setting + 1 } else { 0 };
+            output.add(
+                elements, renderer, &mut layers.help, help, 1, false,
+                Revision::fixed(key as u64, u64::from(home.high_contrast)), 1., 0.,
+                |cr| home.paint_settings_help(cr, layout),
+            );
+        }
         let Rect(_, y, _, row) = layout.setting(layers.values.len().saturating_sub(1));
         let option_bounds = output.region(974., layout.y(306.), 2695., y + row + 4.);
         output.add(
@@ -122,7 +133,7 @@ impl Scene {
             option_bounds,
             1,
             false,
-            Revision::fixed(layers.revision, 0),
+            Revision::fixed(layers.revision, u64::from(home.high_contrast)),
             1.,
             0.,
             |cr| home.paint_settings_options(cr, layout, &layers.values),

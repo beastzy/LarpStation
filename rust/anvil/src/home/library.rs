@@ -5,20 +5,47 @@ use smithay::input::keyboard::Keysym;
 use super::{
     bounded, image,
     native::{label, wrapped_label, Align},
-    ordered, rounded, steam_games,
+    rounded, steam_games,
     visual::{Layout, Rect, DESIGN_WIDTH},
     Entry, Home, HomeAction, Overlay, Page, HOME_LIMIT,
 };
-use std::{fs, time::Instant};
+use std::{collections::HashMap, fs, time::Instant};
 
 const COLUMNS: usize = 5;
 const STAGGER: f64 = 0.018;
 const APP_FADE: f64 = 0.24;
 const GAME_FADE: f64 = 0.20;
 
+const TABS: [&str; 3] = ["Installed", "Favorites", "Collections"];
+const SORTS: [&str; 4] = ["Name A–Z", "Name Z–A", "Recently opened", "Most played"];
+const SCROLL_SECONDS: f64 = 0.19;
+
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
+enum Focus {
+    #[default]
+    Grid,
+    Sort,
+    Collection,
+    Tabs,
+}
+
+#[derive(Debug, Default)]
+struct Browse {
+    tab: usize,
+    sort: usize,
+    // A separate bookmark per tab survives filtering and catalog refreshes.
+    selected: [Option<String>; 3],
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Library {
     pub(super) open: bool,
+    pages: [Browse; 2],
+    collection: usize,
+    focus: Focus,
+    scroll: Option<(Instant, f64)>,
+    order: Vec<usize>,
+    pub(super) view_revision: u64,
     pub(super) selected: usize,
     pub(super) offset: f64,
     pub(super) entered: Option<Instant>,
@@ -28,6 +55,32 @@ pub(super) struct Library {
 }
 
 impl Library {
+    fn browse(&self, page: Page) -> &Browse {
+        &self.pages[usize::from(page == Page::Apps)]
+    }
+
+    pub(super) fn stop_scroll(&mut self) {
+        self.scroll = None;
+    }
+
+    pub(super) fn offset_at(&self, now: Instant) -> f64 {
+        let Some((start, from)) = self.scroll else {
+            return self.offset;
+        };
+        let t = (now.saturating_duration_since(start).as_secs_f64() / SCROLL_SECONDS).min(1.);
+        self.offset + (from - self.offset) * (1. - t).powi(3)
+    }
+
+    fn scroll_to(&mut self, target: f64, animate: bool) {
+        if !animate {
+            self.scroll = None;
+        } else if self.offset != target {
+            let now = Instant::now();
+            self.scroll = Some((now, self.offset_at(now)));
+        }
+        self.offset = target;
+    }
+
     pub(super) fn opacity(&self, now: Instant, index: usize, games: bool) -> f64 {
         let Some(start) = self.entered else {
             return 1.0;
@@ -36,7 +89,7 @@ impl Library {
         let (delay, duration) = if games {
             (0.0, GAME_FADE)
         } else {
-            (index as f64 * STAGGER, APP_FADE)
+            ((index % COLUMNS) as f64 * STAGGER, APP_FADE)
         };
         let progress = ((elapsed - delay) / duration).clamp(0.0, 1.0);
         1.0 - (1.0 - progress).powi(3)
@@ -59,7 +112,7 @@ impl Grid {
         let games = page == Page::Games;
         let font_scale = (layout.height / super::visual::DESIGN_HEIGHT).min(1.0);
         Self {
-            top: layout.y(214.),
+            top: layout.y(447.),
             bottom: layout.height,
             first: layout.y(473.),
             size: 456.,
@@ -87,11 +140,21 @@ impl Grid {
         start..end
     }
 
-    fn collections(self, offset: f64) -> Rect {
-        let right = self.cell(COLUMNS - 1, 0.).0 + self.size;
-        let width = 365. * self.font_scale;
-        Rect(right - width, self.first - self.gap - 77. * self.font_scale - offset,
-             width, 68. * self.font_scale)
+    fn tab(self, index: usize) -> Rect {
+        Rect(
+            261. + 365. * index as f64,
+            self.top * 0.46,
+            343.,
+            self.top * 0.205,
+        )
+    }
+
+    fn sort(self) -> Rect {
+        Rect(261., self.top * 0.74, 460., self.top * 0.20)
+    }
+
+    fn collection(self) -> Rect {
+        Rect(746., self.top * 0.74, 580., self.top * 0.20)
     }
 
     fn max_offset(self, count: usize) -> f64 {
@@ -106,8 +169,9 @@ impl Grid {
 impl Home {
     pub(super) fn open_library(&mut self) {
         self.library.open = true;
-        self.library.selected = 0;
-        self.library.offset = 0.0;
+        self.library.focus = Focus::Grid;
+        self.refresh_library_view();
+        self.library.stop_scroll();
         self.library.entered = (!self.reduced_motion).then(Instant::now);
         self.library.revision = self.library.revision.wrapping_add(1);
         self.header_focus = None;
@@ -129,41 +193,145 @@ impl Home {
         if self.games == games {
             return;
         }
-        let previous = self
-            .library
-            .games
-            .get(self.library.selected)
-            .map(|entry| &entry.id);
         let mut catalog = games.clone();
         super::sort_catalog(&mut catalog);
-        if self.library.open && self.page == Page::Games {
-            self.library.selected = previous
-                .and_then(|id| catalog.iter().position(|entry| &entry.id == id))
-                .unwrap_or(0);
-        }
         self.library.games = catalog;
         let was_library_tile = self.game == self.games.len().min(HOME_LIMIT) + 1;
         self.games = games;
         let end = self.games.len().min(HOME_LIMIT) + 1;
-        self.game = if was_library_tile {
-            end
-        } else {
-            self.game.min(end)
-        };
+        self.game = if was_library_tile { end } else { self.game.min(end) };
         if self.library.open && self.page == Page::Games {
-            self.select_library(self.library.selected);
+            self.refresh_library_view();
         }
         self.library.revision = self.library.revision.wrapping_add(1);
         self.scene.invalidate_games();
         self.changed();
     }
 
-    pub(super) fn library_entries(&self) -> &[Entry] {
+    fn library_catalog(&self) -> &[Entry] {
         match self.page {
             Page::Games => &self.library.games,
             Page::Apps => &self.library.apps,
             Page::Settings => &[],
         }
+    }
+
+    pub(super) fn library_entry(&self, index: usize) -> Option<&Entry> {
+        self.library_catalog().get(*self.library.order.get(index)?)
+    }
+
+    pub(super) fn library_count(&self) -> usize {
+        self.library.order.len()
+    }
+
+    pub(super) fn library_focused(&self, index: usize) -> bool {
+        self.header_focus.is_none() && self.library.focus == Focus::Grid && index == self.library.selected
+    }
+
+    pub(super) fn refresh_library_history(&mut self) {
+        if self.page == Page::Games && self.library.browse(self.page).sort >= 2 {
+            self.refresh_library_view();
+        }
+    }
+
+    pub(super) fn refresh_library_collections(&mut self) {
+        if self.page == Page::Games && self.library.browse(self.page).tab == 2 {
+            self.refresh_library_view();
+        }
+    }
+
+    // Rebuild only on data/filter changes. The frame path only indexes visible items.
+    pub(super) fn refresh_library_view(&mut self) {
+        if !self.library.open {
+            return;
+        }
+        self.library.collection = self
+            .library
+            .collection
+            .min(self.hubs.collections.len().saturating_sub(1));
+        let page = self.page;
+        let browse = self.library.browse(page);
+        let catalog = self.library_catalog();
+        let group = self.hubs.collections.values().nth(self.library.collection);
+        let mut order: Vec<_> = (0..catalog.len())
+            .filter(|&i| match browse.tab {
+                1 => self.favorites.contains(page, &catalog[i].id),
+                2 => group.is_some_and(|ids| ids.contains(&catalog[i].id)),
+                _ => true,
+            })
+            .collect();
+        match browse.sort {
+            0 | 1 => {
+                // Games are already alphabetic. Apps keep a separate last-used order.
+                if page == Page::Apps {
+                    order.sort_by_cached_key(|&i| gio::glib::casefold(&catalog[i].label));
+                }
+                if browse.sort == 1 {
+                    order.reverse();
+                }
+            }
+            sort if page == Page::Games => {
+                let stats: HashMap<_, _> = self
+                    .hubs
+                    .recent
+                    .iter()
+                    .enumerate()
+                    .map(|(rank, (id, minutes))| (id, (rank, *minutes)))
+                    .collect();
+                order.sort_by_key(|&i| {
+                    let id = &catalog[i].id;
+                    let (rank, minutes) = stats.get(id).copied().unwrap_or((usize::MAX, 0));
+                    if sort == 3 {
+                        u64::MAX - minutes
+                    } else if Some(id) == self.favorites.recent_game.as_ref() {
+                        0
+                    } else {
+                        rank.saturating_add(1) as u64
+                    }
+                });
+            }
+            _ => {}
+        }
+        let saved = browse.selected[browse.tab].as_ref();
+        let position = saved
+            .and_then(|id| order.iter().position(|&i| &catalog[i].id == id))
+            .unwrap_or_else(|| {
+                if saved.is_some() {
+                    self.library.selected.min(order.len().saturating_sub(1))
+                } else {
+                    0
+                }
+            });
+        self.library.order = order;
+        self.library.view_revision = self.library.view_revision.wrapping_add(1);
+        let notice = self.notice.take();
+        self.select_library(position);
+        self.notice = notice;
+        self.library.stop_scroll();
+    }
+
+    pub(super) fn switch_library_tab(&mut self, delta: isize) {
+        let n = if self.page == Page::Games { 3 } else { 2 };
+        let browse = &mut self.library.pages[usize::from(self.page == Page::Apps)];
+        browse.tab = super::wrap(browse.tab, delta, n);
+        self.header_focus = None;
+        if self.library.focus != Focus::Tabs {
+            self.library.focus = Focus::Grid;
+        }
+        self.library.entered = (!self.reduced_motion).then(Instant::now);
+        self.refresh_library_view();
+    }
+
+    fn cycle_library_sort(&mut self) {
+        let browse = &mut self.library.pages[usize::from(self.page == Page::Apps)];
+        browse.sort = (browse.sort + 1) % if self.page == Page::Games { 4 } else { 3 };
+        self.refresh_library_view();
+    }
+
+    fn next_collection(&mut self) {
+        self.library.collection = super::wrap(self.library.collection, 1, self.hubs.collections.len());
+        self.library.pages[0].selected[2] = None;
+        self.refresh_library_view();
     }
 
     fn select_library(&mut self, index: usize) {
@@ -173,30 +341,29 @@ impl Home {
             },
             self.page,
         );
+        let id = self.library_entry(index).map(|entry| entry.id.clone());
+        let browse = &mut self.library.pages[usize::from(self.page == Page::Apps)];
+        browse.selected[browse.tab] = id;
         self.library.selected = index;
-        if index < COLUMNS {
-            self.library.offset = 0.0;
-        } else {
+        let mut offset = 0.;
+        if index >= COLUMNS {
             let Rect(_, top, _, size) = grid.cell(index, 0.0);
             let pad = self.view_height * 0.03;
             let min = (top + size + pad - grid.bottom).max(0.0);
             let max = (top - pad - grid.top).max(min);
-            self.library.offset = self
+            offset = self
                 .library
                 .offset
                 .clamp(min, max)
-                .min(grid.max_offset(self.library_entries().len()));
+                .min(grid.max_offset(self.library_count()));
         }
+        self.library.scroll_to(offset, !self.reduced_motion);
         self.notice = None;
         self.changed();
     }
 
     pub(crate) fn scroll_library(&mut self, wheel_steps: f64) -> bool {
-        if !self.library.open
-            || !self.visible
-            || self.overlay != Overlay::None
-            || self.launch.is_some()
-        {
+        if !self.library.open || !self.visible || self.overlay != Overlay::None || self.launch.is_some() {
             return false;
         }
         let grid = Grid::new(
@@ -206,10 +373,10 @@ impl Home {
             self.page,
         );
         let step = (grid.bottom - grid.top).powf(2.0 / 3.0);
-        let offset = (self.library.offset - wheel_steps * step)
-            .clamp(0.0, grid.max_offset(self.library_entries().len()));
+        let offset =
+            (self.library.offset - wheel_steps * step).clamp(0.0, grid.max_offset(self.library_count()));
         if self.library.offset != offset {
-            self.library.offset = offset;
+            self.library.scroll_to(offset, !self.reduced_motion);
             self.library.entered = None;
             self.changed();
         }
@@ -226,9 +393,10 @@ impl Home {
             },
             self.page,
         );
-        grid.visible(self.library_entries().len(), self.library.offset)
-            .next_back()
-            .is_some_and(|index| self.library.opacity(now, index, self.page == Page::Games) < 1.0)
+        self.library.offset_at(now) != self.library.offset
+            || grid
+                .visible(self.library_count(), self.library.offset)
+                .any(|index| self.library.opacity(now, index, self.page == Page::Games) < 1.)
     }
 
     pub(super) fn press_library(&mut self, sym: Keysym) -> HomeAction {
@@ -243,8 +411,35 @@ impl Home {
             }
             return action;
         }
+        let in_collections = self.library.browse(self.page).tab == 2;
+        let confirm = matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::space);
+        match (self.library.focus, sym) {
+            (_, Keysym::F8) => self.cycle_library_sort(),
+            (Focus::Tabs, Keysym::Left) => self.switch_library_tab(-1),
+            (Focus::Tabs, Keysym::Right) => self.switch_library_tab(1),
+            (Focus::Tabs, Keysym::Up) => self.header_focus = Some(super::HeaderItem::Search),
+            (Focus::Tabs, Keysym::Down) => self.library.focus = Focus::Sort,
+            (Focus::Sort | Focus::Collection, Keysym::Up) => self.library.focus = Focus::Tabs,
+            (Focus::Sort, Keysym::Right) if in_collections => self.library.focus = Focus::Collection,
+            (Focus::Collection, Keysym::Left) => self.library.focus = Focus::Sort,
+            (Focus::Sort, _) if confirm => self.cycle_library_sort(),
+            (Focus::Collection, _) if confirm => self.next_collection(),
+            (Focus::Grid, Keysym::Up) if selected < COLUMNS => self.library.focus = Focus::Sort,
+            (Focus::Grid, _) | (_, Keysym::F6) => return self.press_library_grid(sym),
+            _ if confirm || matches!(sym, Keysym::Down | Keysym::Escape) => {
+                self.library.focus = Focus::Grid;
+                self.select_library(selected);
+            }
+            _ => return HomeAction::None,
+        }
+        self.changed();
+        HomeAction::None
+    }
+
+    fn press_library_grid(&mut self, sym: Keysym) -> HomeAction {
+        let selected = self.library.selected;
         let step = match sym {
-            Keysym::Menu => {
+            Keysym::Menu if self.library_count() > 0 => {
                 self.action_menu();
                 return HomeAction::None;
             }
@@ -260,9 +455,10 @@ impl Home {
                 self.changed();
                 return HomeAction::None;
             }
-            Keysym::Up if selected < COLUMNS => {
-                self.enter_header();
-                return HomeAction::None;
+            Keysym::Left if selected % COLUMNS == 0 => return HomeAction::None,
+            Keysym::Right if selected % COLUMNS == COLUMNS - 1 => return HomeAction::None,
+            Keysym::Down if (selected / COLUMNS + 1) * COLUMNS >= self.library_count() => {
+                return HomeAction::None
             }
             Keysym::Left => -1,
             Keysym::Right => 1,
@@ -271,7 +467,7 @@ impl Home {
             Keysym::Return | Keysym::KP_Enter | Keysym::space => return self.activate_library(),
             _ => return HomeAction::None,
         };
-        let index = bounded(selected, step, self.library_entries().len());
+        let index = bounded(selected, step, self.library_count());
         if index != selected {
             self.library.entered = None;
             self.select_library(index);
@@ -281,18 +477,29 @@ impl Home {
 
     pub(super) fn click_library(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
         let grid = Grid::new(layout, self.page);
+        let tab = self.library.browse(self.page).tab;
+        let n = if self.page == Page::Games { 3 } else { 2 };
+        if let Some(index) = (0..n).find(|&i| grid.tab(i).contains(x, y)) {
+            self.switch_library_tab(index as isize - tab as isize);
+            return HomeAction::None;
+        }
+        if grid.sort().contains(x, y) {
+            self.cycle_library_sort();
+            return HomeAction::None;
+        }
+        if tab == 2 && grid.collection().contains(x, y) {
+            self.next_collection();
+            return HomeAction::None;
+        }
         if y < grid.top {
             return HomeAction::None;
         }
-        let offset = self.library.offset;
-        if self.page == Page::Games && grid.collections(offset).contains(x,y) {
-            self.open_collections();
-            return HomeAction::None;
-        }
+        let offset = self.library.offset_at(self.last_frame_time.unwrap_or_else(Instant::now));
         if let Some(index) = grid
-            .visible(self.library_entries().len(), offset)
+            .visible(self.library_count(), offset)
             .find(|index| grid.cell(*index, offset).contains(x, y))
         {
+            self.library.focus = Focus::Grid;
             self.select_library(index);
             return self.activate_library();
         }
@@ -300,7 +507,7 @@ impl Home {
     }
 
     pub(super) fn activate_library(&mut self) -> HomeAction {
-        let Some(entry) = self.library_entries().get(self.library.selected).cloned() else {
+        let Some(entry) = self.library_entry(self.library.selected).cloned() else {
             return HomeAction::None;
         };
         if self.page == Page::Games {
@@ -315,28 +522,22 @@ impl Home {
     }
 
     pub(crate) fn promote_app(&mut self, id: &str) {
-        if let Some(index) = self.apps.iter().position(|entry| entry.id == id) {
-            if super::move_to_front(&mut self.apps, index) {
-                self.save_recent_order("app_order", &self.apps);
-                self.favorites.prioritize(Page::Apps, &mut self.apps);
-                self.app = self
-                    .apps
-                    .iter()
-                    .take(HOME_LIMIT)
-                    .position(|entry| entry.id == id)
-                    .unwrap_or(0);
-                self.scene.invalidate_apps();
-                self.changed();
-            }
-        }
         if let Some(index) = self.library.apps.iter().position(|entry| entry.id == id) {
-            if super::move_to_front(&mut self.library.apps, index) {
-                if self.library.open && self.page == Page::Apps {
-                    self.select_library(0);
-                }
-                self.library.revision = self.library.revision.wrapping_add(1);
-                self.changed();
+            super::move_to_front(&mut self.library.apps, index);
+            self.save_recent_order("app_order", &self.library.apps);
+            self.apps = self.library.apps.clone();
+            self.favorites.prioritize(Page::Apps, &mut self.apps);
+            self.app = self
+                .apps
+                .iter()
+                .take(HOME_LIMIT)
+                .position(|entry| entry.id == id)
+                .unwrap_or(0);
+            if self.library.open && self.page == Page::Apps {
+                self.refresh_library_view();
             }
+            self.scene.invalidate_apps();
+            self.changed();
         }
     }
 
@@ -357,52 +558,133 @@ impl Home {
         let previous = self.library.apps.iter().map(|entry| entry.id.as_str());
         super::order_entries(&mut apps, previous);
         self.library.apps = apps;
-        self.apps = ordered(&self.root, "app_order", self.library.apps.clone());
+        self.apps = self.library.apps.clone();
         self.favorites.prioritize(Page::Apps, &mut self.apps);
-        if self.library.open {
-            self.select_library(
-                self.library
-                    .selected
-                    .min(self.library_entries().len().saturating_sub(1)),
-            );
-        }
+        self.refresh_library_view();
     }
 
-    pub(super) fn paint_library_heading(&self, cr: &Context, grid: Grid) {
-        let count = self.library_entries().len();
-        if self.page == Page::Games {
-            let Rect(x, y, w, h) = grid.collections(self.library.offset);
-            rounded(cr, x, y, w, h, h * 0.5);
-            cr.set_source_rgba(1., 1., 1., 0.12);
-            let _ = cr.fill();
-            label(cr, "△   Collections", (x + w / 2., y + h * 0.67),
-                35. * grid.font_scale, 450, (1., 1., 1.), Align::Center);
-        }
-        let (heading, baseline) = match (self.page, count) {
-            (Page::Games, 0) => ("No games found".into(), grid.top + grid.bottom * 0.17),
-            (Page::Apps, 0) => (
-                "No applications found".into(),
-                grid.top + grid.bottom * 0.17,
-            ),
-            (Page::Games, _) => (
-                format!("Game Library   ·   {count} installed"),
-                grid.first - grid.gap - 13.0 * grid.font_scale,
-            ),
-            (Page::Apps, _) => (
-                format!("App Library   ·   {count} installed"),
-                grid.first - grid.gap - 13. * grid.font_scale,
-            ),
-            _ => return,
+    pub(super) fn paint_library_heading(&self, cr: &Context, grid: Grid) -> Result<(), cairo::Error> {
+        let count = self.library_count();
+        let browse = self.library.browse(self.page);
+        let white = (1., 1., 1.);
+        let muted = if self.high_contrast {
+            white
+        } else {
+            (0.75, 0.77, 0.82)
         };
+        let scale = grid.font_scale;
+        let focused = |focus| self.header_focus.is_none() && self.library.focus == focus;
+        let chip = |rect: Rect, focus: Focus, active: bool| -> Result<(), cairo::Error> {
+            let Rect(x, y, w, h) = rect;
+            rounded(cr, x, y, w, h, h / 2.);
+            cr.set_source_rgba(1., 1., 1., if active { 0.97 } else { 0.10 });
+            cr.fill()?;
+            if focused(focus) {
+                super::focus_sheen::mark(cr, rect, h / 2.);
+                self.focus_ring(cr, Rect(x - 7., y - 7., w + 14., h + 14.), h / 2. + 7., 3., 1.)?;
+            }
+            Ok(())
+        };
+        for (i, title) in TABS.iter().take(if grid.games { 3 } else { 2 }).enumerate() {
+            let rect @ Rect(x, y, w, h) = grid.tab(i);
+            let active = i == browse.tab;
+            if active {
+                chip(rect, Focus::Tabs, true)?;
+            }
+            label(
+                cr,
+                title,
+                (x + w / 2., y + h * 0.66),
+                39. * scale,
+                if active { 600 } else { 400 },
+                if active { (0.06, 0.07, 0.09) } else { white },
+                Align::Center,
+            );
+        }
+        let sort @ Rect(x, y, _, h) = grid.sort();
+        chip(sort, Focus::Sort, false)?;
+        cr.set_source_rgb(1., 1., 1.);
+        cr.set_line_width(4. * scale);
+        for i in 0..3 {
+            let cy = y + h * (0.36 + 0.14 * i as f64);
+            cr.move_to(x + 36., cy);
+            cr.line_to(x + 80. - 12. * i as f64, cy);
+        }
+        cr.stroke()?;
         label(
             cr,
-            &heading,
-            (grid.cell(0, 0.).0, baseline - self.library.offset),
-            48.0 * grid.font_scale,
-            400,
-            (1.0, 1.0, 1.0),
+            SORTS[browse.sort],
+            (x + 105., y + h * 0.65),
+            35. * scale,
+            450,
+            white,
             Align::Left,
         );
+        let mut left = 762.;
+        if browse.tab == 2 {
+            let rect @ Rect(x, y, w, h) = grid.collection();
+            chip(rect, Focus::Collection, false)?;
+            let name = self.hubs.collections.keys().nth(self.library.collection);
+            super::native::short_label(
+                cr,
+                name.map_or("No collections", String::as_str),
+                (x + 36., y + h * 0.65),
+                w - 118.,
+                35. * scale,
+                450,
+            );
+            if self.hubs.collections.len() > 1 {
+                label(
+                    cr,
+                    "›",
+                    (x + w - 44., y + h * 0.68),
+                    51. * scale,
+                    400,
+                    white,
+                    Align::Center,
+                );
+            }
+            left = x + w + 36.;
+        }
+        let end = grid.cell(COLUMNS - 1, 0.).0 + grid.size;
+        let baseline = y + h * 0.65;
+        if let Some(item) = self.library_entry(self.library.selected) {
+            super::native::short_label(
+                cr,
+                &item.label,
+                (left, baseline),
+                end - left - 355.,
+                37. * scale,
+                450,
+            );
+            label(
+                cr,
+                &format!("{}  /  {count}", self.library.selected + 1),
+                (end, baseline),
+                35. * scale,
+                400,
+                muted,
+                Align::Right,
+            );
+        } else {
+            let message = match browse.tab {
+                1 => "Pin items to Home from Options to see them here.",
+                2 if self.hubs.collections.is_empty() => "Create a collection from a Game Hub.",
+                2 => "No installed games in this collection.",
+                _ if grid.games => "No installed games found.",
+                _ => "No applications found.",
+            };
+            label(
+                cr,
+                message,
+                (DESIGN_WIDTH / 2., grid.bottom * 0.54),
+                43. * scale,
+                400,
+                muted,
+                Align::Center,
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn paint_library_cell(
@@ -496,13 +778,8 @@ impl Home {
                 let inset = (1.5 * scale).max(1.0);
                 self.focus_ring(
                     cr,
-                    Rect(
-                        left + inset,
-                        top + inset,
-                        side - 2.0 * inset,
-                        side - 2.0 * inset,
-                    ),
-                    27.0 * scale,
+                    Rect(left + inset, top + inset, side - 2.0 * inset, side - 2.0 * inset),
+                    radius,
                     (3.0 * scale).max(2.0),
                     1.0,
                 )?;
@@ -512,16 +789,32 @@ impl Home {
     }
 
     pub(super) fn paint_game_library_focus(
-        &self, cr: &Context, grid: Grid, Rect(left, top, side, _): Rect,
+        &self,
+        cr: &Context,
+        grid: Grid,
+        Rect(left, top, side, _): Rect,
     ) -> Result<(), cairo::Error> {
         let inset = 9.0 * grid.font_scale;
         let ring_side = side - 2.0 * inset;
         let offset = DESIGN_WIDTH * 0.003;
         let radius = 42.0 * grid.font_scale;
-        super::focus_sheen::mark(cr, Rect(left + inset + offset, top + inset + offset,
-            ring_side - 2.0 * offset, ring_side - 2.0 * offset), radius);
-        self.focus_ring(cr, Rect(left + inset, top + inset, ring_side, ring_side),
-            radius, DESIGN_WIDTH * 0.002 * 1.12, 1.0)
+        super::focus_sheen::mark(
+            cr,
+            Rect(
+                left + inset + offset,
+                top + inset + offset,
+                ring_side - 2.0 * offset,
+                ring_side - 2.0 * offset,
+            ),
+            radius,
+        );
+        self.focus_ring(
+            cr,
+            Rect(left + inset, top + inset, ring_side, ring_side),
+            radius,
+            DESIGN_WIDTH * 0.002 * 1.12,
+            1.0,
+        )
     }
 
     pub(super) fn paint_library_page(
@@ -534,28 +827,172 @@ impl Home {
         self.paint_background_art(cr, layout, art.as_ref(), shade)?;
         self.paint_header(cr, layout, time)?;
         let grid = Grid::new(layout, self.page);
+        self.paint_library_heading(cr, grid)?;
         cr.save()?;
         cr.rectangle(0.0, grid.top, DESIGN_WIDTH, layout.height - grid.top);
         cr.clip();
-        self.paint_library_heading(cr, grid);
         let offset = self.library.offset;
-        for index in grid.visible(self.library_entries().len(), offset) {
-            let entry = self.library_entries()[index].clone();
+        for index in grid.visible(self.library_count(), offset) {
+            let entry = self.library_entry(index).unwrap().clone();
             let art = entry.image.as_deref().and_then(|path| self.art(path));
-            let focused = index == self.library.selected && self.header_focus.is_none();
-            self.paint_library_cell(
-                cr,
-                grid,
-                grid.cell(index, offset),
-                &entry,
-                art.as_ref(),
-                focused,
-            )?;
+            let focused = self.library_focused(index);
+            self.paint_library_cell(cr, grid, grid.cell(index, offset), &entry, art.as_ref(), focused)?;
         }
         cr.restore()
     }
 
     pub(super) fn library_background(&mut self) -> (Option<cairo::ImageSurface>, bool) {
         (self.art(&self.asset("icons/ps-background.png")), false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn library(page: Page, size: usize) -> Home {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.page = page;
+        home.view_height = 1620.;
+        home.reduced_motion = false;
+        home.favorites = Default::default();
+        home.hubs.collections.clear();
+        let entries: Vec<_> = (0..size)
+            .map(|n| Entry {
+                id: n.to_string(),
+                label: format!("Title {n:03}"),
+                image: None,
+                hero: None,
+                logo: None,
+                description: None,
+            })
+            .collect();
+        home.library.open = true;
+        home.install_catalog(entries.clone(), entries);
+        home
+    }
+
+    #[test]
+    fn tab_sort_and_collection_changes_keep_correct_launch_targets() {
+        let mut home = library(Page::Games, 40);
+        home.hubs.recent = [("16".into(), 50), ("38".into(), 850)].into();
+        home.hubs.collections.insert("Co-op".into(), ["34".into()].into());
+        home.hubs.collections.insert("Racing".into(), ["1".into()].into());
+        home.select_library(18);
+        for first in ["39", "16", "38", "0"] {
+            home.press_inner(Keysym::F8);
+            assert_eq!(home.library_entry(0).unwrap().id, first);
+            assert!(matches!(home.activate_library(), HomeAction::LaunchGame { id, .. } if id == "18"));
+        }
+        home.press_inner(Keysym::Tab);
+        assert_eq!(home.library_count(), 0);
+        assert!(matches!(home.press_inner(Keysym::Return), HomeAction::None));
+        home.press_inner(Keysym::Tab);
+        assert_eq!(home.library_count(), 1);
+        assert_eq!(home.library_entry(0).unwrap().id, "34");
+        for key in [Keysym::Up, Keysym::Right, Keysym::Return, Keysym::Down] {
+            home.press_inner(key);
+        }
+        assert!(matches!(home.press_inner(Keysym::Return), HomeAction::LaunchGame { id, .. } if id == "1"));
+        home.press_inner(Keysym::Tab);
+        assert_eq!(home.library.selected, 18);
+        assert_eq!(home.library_count(), 40);
+        home.press_inner(Keysym::F2);
+        assert_eq!(home.page, Page::Settings);
+        home.press_inner(Keysym::Escape);
+        assert!(home.library.open);
+        assert_eq!(home.library.selected, 18);
+        assert_eq!(home.page, Page::Games);
+        let mut games = home.games.clone();
+        games.remove(3);
+        home.update_game_library(games);
+        assert_eq!(home.library.selected, 17);
+        assert_eq!(home.library_entry(17).unwrap().id, "18");
+    }
+
+    #[test]
+    fn app_grid_reverses_from_visible_position_and_stays_inside_rows() {
+        let mut home = library(Page::Apps, 32);
+        home.press_inner(Keysym::Left);
+        assert_eq!(home.library.selected, 0);
+        home.select_library(4);
+        home.press_inner(Keysym::Right);
+        assert_eq!(home.library.selected, 4);
+        home.select_library(27);
+        let start = home.library.scroll.unwrap().0;
+        let mid = home.library.offset_at(start + Duration::from_millis(60));
+        assert!(mid > 0. && mid < home.library.offset);
+        assert_eq!(
+            home.library.offset_at(start + Duration::from_millis(200)),
+            home.library.offset
+        );
+        home.library.scroll.as_mut().unwrap().0 -= Duration::from_millis(60);
+        home.select_library(0);
+        let (reverse, from) = home.library.scroll.unwrap();
+        assert!(from >= mid);
+        assert!(home.library.offset_at(reverse + Duration::from_millis(40)) < from);
+        home.reduced_motion = true;
+        home.select_library(31);
+        assert!(home.library.scroll.is_none());
+        home.press_inner(Keysym::Down);
+        assert_eq!(home.library.selected, 31);
+        home.press_inner(Keysym::Tab);
+        assert_eq!(home.library_count(), 0);
+        home.press_inner(Keysym::Tab);
+        assert!(matches!(home.press_inner(Keysym::Return), HomeAction::LaunchApp(id) if id == "31"));
+        let grid = Grid::new(
+            Layout {
+                height: home.view_height,
+            },
+            home.page,
+        );
+        let Rect(x, y, _, _) = grid.cell(30, home.library.offset);
+        assert!(
+            matches!(home.click_library(Layout { height: home.view_height },x+10.,y+10.),
+            HomeAction::LaunchApp(id) if id == "30")
+        );
+    }
+
+    #[test]
+    fn search_keeps_query_and_independent_positions_until_cleared() {
+        let mut home = library(Page::Apps, 20);
+        home.select_library(12);
+        home.open_search();
+        home.search = "00 TITLE".into();
+        assert_eq!(home.search_indices().len(), 10);
+        home.search_selection = 7;
+        home.press_inner(Keysym::ISO_Left_Tab);
+        home.search_selection = 2;
+        home.press_inner(Keysym::Tab);
+        assert_eq!(home.search_selection, 7);
+        home.press_inner(Keysym::Escape);
+        assert!(home.library.open);
+        assert_eq!(home.library.selected, 12);
+        home.search = "Unrelated collection name".into();
+        home.open_search();
+        assert_eq!(home.search, "00 TITLE");
+        assert!(matches!(home.activate(), HomeAction::LaunchApp(id) if id == "7"));
+        home.press_inner(Keysym::ISO_Left_Tab);
+        assert_eq!(home.search_selection, 2);
+        home.press_inner(Keysym::F8);
+        assert_eq!(home.search_selection, 0);
+        assert!(home.search.is_empty());
+        home.press_inner(Keysym::Tab);
+        assert_eq!(home.search_selection, 0);
+    }
+
+    #[test]
+    fn full_home_preserves_welcome_recent_and_library() {
+        let mut home = library(Page::Games, 30);
+        home.library.open = false;
+        home.favorites.recent_game = Some("29".into());
+        home.favorites.prioritize(home.page, &mut home.games);
+        assert_eq!(home.carousel_count(), 15);
+        assert!(home.carousel_entry(0).unwrap().id.is_empty());
+        assert_eq!(home.carousel_entry(1).unwrap().id, "29");
+        assert_eq!(home.entries().iter().filter(|entry| entry.id == "29").count(), 1);
+        assert!(home.carousel_entry(15).is_none());
     }
 }

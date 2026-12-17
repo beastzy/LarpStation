@@ -16,7 +16,7 @@ across it. Down returns to the active page.
 | --- | --- |
 | L | Open the game or app library |
 | F2 | Open Settings |
-| F3 | Search games or apps |
+| F3 | Search games, apps or captures |
 | Menu or right-click | Show options for the selected tile |
 | F7 | Save a screenshot to `state/screenshots/` |
 | Print Screen | Open Create |
@@ -33,6 +33,28 @@ you installed with it plugged in and a hold still produces a screenshot.
 The Control Center Switcher resumes or closes an app. For a Steam game,
 returning Home parks the running game and mutes its audio. Choose Continue
 or the Switcher entry to return to it.
+
+## Libraries and Home favorites
+
+Each carousel holds up to 14 games or apps, plus its Library tile. Games
+keeps Welcome Hub first and the most recently opened game second.
+Use Options → Pin to Home to keep up to five favorites per carousel.
+Existing pins above this limit remain in place. New pins become available
+when the count drops below five.
+
+Inside either Library, use RB and LB or Tab and Shift+Tab to switch between
+Installed and Favorites. Game Library also has a Collections tab. To browse
+another collection, move Up from the first row to the sort button, then
+Right to the collection name. Press Select to cycle through your collections.
+Move Up from the sort button to focus the tabs.
+
+Square, X or F8 cycles the sort order. You can also select the sort button.
+Both libraries offer alphabetical order in either direction and recently
+opened items. Games also offers Most played using locally cached Steam
+playtime. Games without known playtime sort after those with recorded hours.
+
+Each tab remembers its selection for the session. Back from Settings returns
+to the previous library or Home tile.
 
 ## Game Hubs and collections
 
@@ -88,7 +110,10 @@ on the left/right edges also browse.
 In the full Media Gallery, use the shoulder buttons or Tab and Shift+Tab
 to filter by screenshots or recordings. In Search, the same keys switch
 between Games, Apps, and Captures. Search captures by game, filename or
-type. Back from a screenshot returns to the same search result.
+type. Words can appear in any order. Back from a screenshot returns to
+the same search result. Search remembers your query, tab and position in
+each tab for the session. Use Square, X, F8, Delete or Clear to start over.
+Options or Menu opens the on-screen keyboard.
 
 During playback, Cross/A toggles pause, Circle/B exits, and D-pad Left/Right
 seeks. Returning Home pauses the player. Switcher resumes it.

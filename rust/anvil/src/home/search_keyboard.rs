@@ -96,8 +96,11 @@ impl Home {
                 }
             }
         }
-        self.search_selection = 0;
-        self.changed();
+        if self.overlay == super::Overlay::Search && self.search_keyboard.is_some() {
+            self.query_changed();
+        } else {
+            self.changed();
+        }
     }
 
     pub(super) fn click_search_keyboard(&mut self, x: f64, y: f64) -> bool {

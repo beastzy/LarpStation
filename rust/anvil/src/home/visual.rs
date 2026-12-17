@@ -70,7 +70,9 @@ impl CarouselPose {
         let growth = t * t * (3. - 2. * t);
         for i in 0..SLOTS {
             self.grow[i] *= growth;
-            let lag = i as f64 * 0.075;
+            // Keep the original stagger for the first nine tiles. Later tiles
+            // share the final start time so they never have to rush to catch up.
+            let lag = i.min(8) as f64 * 0.075;
             let time = ((elapsed - lag) / (TRAVEL_END - lag)).clamp(0., 1.);
             // Limit the initial velocity without extending the entrance. The
             // same curve drives scale and position all the way to rest.
@@ -600,6 +602,19 @@ impl HeaderContent {
             return Ok(());
         }
         let menu_scale = self.menu_size / 1.3;
+        if self.library_open {
+            if let Some(icon) = load(&self.search.with_file_name("game-library.png")) {
+                // The library glyph is centered in the padded Home tile asset.
+                let side = layout.font(306.);
+                cr.save()?;
+                cr.rectangle(130., 0., 110., layout.y(195.));
+                cr.clip();
+                image(cr, &icon, (185. - side / 2., layout.y(102.) - side / 2., side, side), false)?;
+                cr.restore()?;
+            }
+            let title = if self.page == Page::Games { "Game Library" } else { "App Library" };
+            label(cr, title, (248., layout.y(131.)), layout.font(60.), 450, WHITE, Align::Left);
+        }
         for (page, header, title, x) in [
             (Page::Games, HeaderItem::Games, "Games", 144.0),
             (
@@ -609,7 +624,8 @@ impl HeaderContent {
                 if self.page == Page::Games && !self.library_open { 438.0 } else { 398.0 },
             ),
         ] {
-            let active = self.page == page && !self.library_open;
+            if self.library_open { break; }
+            let active = self.page == page;
             let size = if active { 58.0 } else { 50.0 };
             let baseline = if active { 131.0 } else { 128.0 };
             if self.header_focus == Some(header) {
@@ -799,6 +815,7 @@ impl Home {
             settings_highlight(cr, rect, self.high_contrast)?;
         }
         self.paint_settings_groups(cr, layout)?;
+        self.paint_settings_help(cr, layout)?;
         self.paint_settings_options(cr, layout, &self.settings_values())?;
         self.paint_scale_menu(cr, layout)
     }
@@ -817,6 +834,12 @@ impl Home {
         cr.set_source_rgba(1.0, 1.0, 1.0, 0.14);
         cr.rectangle(916., layout.y(308.), 2., layout.height - layout.y(308.));
         cr.fill()?;
+        if self.settings_options || self.header_focus.is_some() {
+            let Rect(x,y,w,h) = layout.category(self.category);
+            rounded(cr,x,y,w,h,28.);
+            cr.set_source_rgba(1.,1.,1., if self.high_contrast { 0.22 } else { 0.08 });
+            cr.fill()?;
+        }
         for (index, (group, _)) in SETTINGS.iter().enumerate() {
             label(
                 cr,
@@ -828,6 +851,16 @@ impl Home {
                 Align::Left,
             );
         }
+        Ok(())
+    }
+
+    pub(super) fn paint_settings_help(&self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+        let text = self.setting_help();
+        cr.set_source_rgba(1.,1.,1.,0.17);
+        cr.rectangle(1023., layout.y(1390.), 1623., 2.);
+        cr.fill()?;
+        label(cr, text, (1023., layout.y(1480.)), layout.font(36.), 400,
+            if self.high_contrast { WHITE } else { (0.78,0.80,0.85) }, Align::Left);
         Ok(())
     }
 
@@ -843,15 +876,30 @@ impl Home {
                 WHITE,
                 Align::Left,
             );
+            if self.category == 6 {
+                let x = 1710.;
+                let y = baseline - layout.y(22.);
+                let level = f64::from(self.mix[index]) / 100.;
+                for (fraction, alpha) in [(1., 0.20), (level, 0.95)] {
+                    if fraction > 0. {
+                        rounded(cr, x, y, fraction*715., layout.y(9.), 4.);
+                        cr.set_source_rgba(1.,1.,1.,alpha);
+                        cr.fill()?;
+                    }
+                }
+            }
             label(
                 cr,
                 &values[index],
                 (2646., baseline),
                 layout.font(48.0),
                 400,
-                GREY,
+                if self.high_contrast { WHITE } else { GREY },
                 Align::Right,
             );
+            if matches!((self.category, index), (0, 4) | (1, 4) | (5, _)) {
+                label(cr, "›", (2670., baseline), layout.font(52.), 400, WHITE, Align::Center);
+            }
             if self.category == 0 && index == 0 {
                 label(
                     cr,

@@ -41,6 +41,9 @@ enum Request {
     Welcome,
 }
 
+// Share the worker's immutable history across polls, even for large libraries.
+type SteamHistory = std::sync::Arc<[(String, u64)]>;
+
 #[derive(Debug, Default)]
 pub(super) struct Hubs {
     stack: Vec<(View, usize)>,
@@ -48,7 +51,7 @@ pub(super) struct Hubs {
     gallery_filter: usize,
     row: usize,
     entered: Option<std::time::Instant>,
-    collections: BTreeMap<String, BTreeSet<String>>,
+    pub(super) collections: BTreeMap<String, BTreeSet<String>>,
     presets: BTreeMap<String, u8>,
     pub(super) welcome_focus: Option<usize>,
     welcome: welcome::Welcome,
@@ -62,7 +65,7 @@ pub(super) struct Hubs {
     achievements: BTreeMap<u32, GameProgress>,
     welcome_achievement: Option<String>,
     downloads: Option<SteamDownloads>,
-    recent: Vec<(String, u64)>,
+    pub(super) recent: SteamHistory,
     requests: Option<Sender<Request>>,
     welcome_pending: bool,
     displays: Vec<Display>,
@@ -276,7 +279,7 @@ struct WelcomeSnapshot {
     account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
     downloads: Option<SteamDownloads>,
-    recent: Vec<(String, u64)>,
+    recent: SteamHistory,
 }
 
 impl WelcomeSnapshot {
@@ -294,11 +297,11 @@ impl WelcomeSnapshot {
 struct WelcomeCache {
     achievements: AchievementCache,
     manifests: BTreeMap<PathBuf, (FileStamp, (u64, u64))>,
-    recent: Option<(u32, FileStamp, Vec<(String, u64)>)>,
+    recent: Option<(u32, FileStamp, SteamHistory)>,
 }
 
 impl WelcomeCache {
-    fn recent(&mut self, steam: &std::path::Path, account: u32) -> Option<Vec<(String, u64)>> {
+    fn recent(&mut self, steam: &std::path::Path, account: u32) -> Option<SteamHistory> {
         let path = steam.join(format!("userdata/{account}/config/localconfig.vdf"));
         let stamp = FileStamp::from(fs::metadata(&path).ok()?);
         if let Some((user, old, recent)) = &self.recent {
@@ -306,7 +309,7 @@ impl WelcomeCache {
                 return Some(recent.clone());
             }
         }
-        let recent = recent_games(&fs::read_to_string(path).ok()?);
+        let recent: SteamHistory = recent_games(&fs::read_to_string(path).ok()?).into();
         self.recent = Some((account, stamp, recent.clone()));
         Some(recent)
     }
@@ -496,8 +499,8 @@ fn recent_games(config: &str) -> Vec<(String, u64)> {
         .filter(|(_, last, _)| *last > 0)
         .collect();
     games.sort_unstable_by_key(|(_, last, _)| std::cmp::Reverse(*last));
-    // Keep only a small window. Some recently played games may no longer be installed.
-    games.into_iter().take(32).map(|(id, _, minutes)| (id.to_owned(), minutes)).collect()
+    // The Library also sorts by playtime, including older titles.
+    games.into_iter().map(|(id, _, minutes)| (id.to_owned(), minutes)).collect()
 }
 
 impl Home {
@@ -568,7 +571,11 @@ impl Home {
         self.hubs.account = snapshot.account;
         self.hubs.achievements = snapshot.achievements;
         self.hubs.downloads = snapshot.downloads;
+        let history_changed = self.hubs.recent != snapshot.recent;
         self.hubs.recent = snapshot.recent;
+        if history_changed {
+            self.refresh_library_history();
+        }
         self.scene.invalidate_welcome_cards();
         true
     }
@@ -740,6 +747,7 @@ impl Home {
         } else {
             self.hubs.collections = previous;
         }
+        self.refresh_library_collections();
     }
     fn achievement_games(&self) -> &[Entry] {
         &self.games[..self.games.len().min(super::HOME_LIMIT)]
@@ -1117,6 +1125,7 @@ impl Home {
                         if !self.save_hubs() {
                             self.hubs.collections = previous;
                         }
+                        self.refresh_library_collections();
                     } else {
                         self.open_hub(View::Collection(name));
                     }
@@ -1700,8 +1709,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            welcome_snapshot(Some(&root), &mut WelcomeCache::default()).recent,
-            vec![("42".into(), 125)]
+            welcome_snapshot(Some(&root), &mut WelcomeCache::default()).recent.as_ref(),
+            &[("42".into(), 125)]
         );
         assert_eq!(steam_minutes(&root, "42"), Some(125));
         assert_eq!(
@@ -2140,7 +2149,7 @@ impl Home {
     }
 
     fn recent_covers(&self) -> impl Iterator<Item = &std::path::Path> {
-        self.hubs.recent.iter().filter_map(|(id, _)| {
+        self.hubs.recent.iter().take(32).filter_map(|(id, _)| {
             self.games.iter().find(|game| &game.id == id)?.image.as_deref()
         }).take(4)
     }

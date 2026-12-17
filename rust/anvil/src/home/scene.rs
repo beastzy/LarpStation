@@ -1,5 +1,6 @@
 //! Persistent renderer textures for the regions of Home that change independently.
 mod login;
+mod search;
 mod settings;
 
 use std::{cell::Cell, collections::{HashMap, VecDeque}, time::Instant};
@@ -73,6 +74,7 @@ pub(super) struct Scene {
     panels: Option<Layer>,
     hub_background: Option<Layer>,
     settings: settings::SettingsLayers,
+    search: Option<search::SearchLayers>,
     login: Option<login::Pending>,
     login_failed: bool,
     welcome_cards: Option<Layer>,
@@ -400,6 +402,7 @@ impl Scene {
 
     pub(super) fn invalidate_apps(&mut self) {
         self.carousel_tiles[1].clear();
+        self.carousel_title = None;
         self.details_cache.retain(|(key, _)| key.page != Page::Apps);
         self.current_tile = None;
         self.outgoing_tile = None;
@@ -634,6 +637,19 @@ impl Scene {
             );
             return elements;
         }
+
+        if home.visible && home.overlay == Overlay::Search && home.notice.is_none() {
+            self.search.get_or_insert_with(Default::default).render(
+                home, renderer, &mut elements, output, layout,
+            );
+            output.add(
+                &mut elements, renderer, &mut self.hub_background, whole, 1, true,
+                Revision::fixed(0, 0), 1., 0.,
+                |cr| home.paint_warm_gradient(cr, layout),
+            );
+            return elements;
+        }
+        self.search = None;
 
         if home.visible && home.overlay == Overlay::Hubs {
             let progress = home.hub_progress(now);
@@ -1115,9 +1131,9 @@ impl Scene {
         R::TextureId: Clone + Send + 'static,
     {
         let grid = Grid::new(layout, home.page);
-        let count = home.library_entries().len();
-        let offset = home.library.offset;
-        let library_revision = home.library.revision;
+        let count = home.library_count();
+        let offset = home.library.offset_at(now);
+        let library_revision = home.library.view_revision;
         let games = home.page == Page::Games;
         let factor = f64::from(output.width) / DESIGN_WIDTH;
         let side = (grid.size() * factor).round().max(1.0) as i32;
@@ -1125,22 +1141,16 @@ impl Scene {
         let viewport = Rectangle::new((0, crop_top).into(), (output.width, output.height - crop_top).into());
 
         output.add(
-            elements, renderer, &mut self.header, output.band(0.0, grid.top), 1, false,
+            elements, renderer, &mut self.header, output.band(0.0, layout.y(201.)), 1, false,
             Revision::fixed(home.header_revision(), minute), 1.0, 0.0,
             |cr| home.paint_header(cr, layout, time),
         );
-        let heading_height = layout.y(if count == 0 { 340.0 } else { 256.0 });
-        if offset < heading_height {
-            output.add(
-                elements, renderer, &mut self.library_heading,
-                output.band(grid.top, grid.top + heading_height), 1, false,
-                Revision::fixed((count as u64) << 1 | u64::from(games), offset.to_bits()), 1.0, 0.0,
-                |cr| {
-                    home.paint_library_heading(cr, grid);
-                    Ok(())
-                },
-            );
-        }
+        output.add(
+            elements, renderer, &mut self.library_heading,
+            output.band(layout.y(194.), if count == 0 { layout.height * 0.62 } else { grid.top }), 1, false,
+            Revision::fixed(home.version, library_revision), 1.0, 0.0,
+            |cr| home.paint_library_heading(cr, grid),
+        );
         let visible = grid.visible(count, offset);
         self.library_tiles.retain(|index, _| visible.contains(index));
         for index in visible {
@@ -1148,7 +1158,7 @@ impl Scene {
             if alpha <= 0.0 {
                 continue;
             }
-            let focused = index == home.library.selected && home.header_focus.is_none();
+            let focused = home.library_focused(index);
             let Rect(x, y, _, _) = grid.cell(index, offset);
             let at = ((x * factor).round(), (y * factor).round());
             let extent = (f64::from(side), f64::from(side));
@@ -1194,11 +1204,11 @@ impl Scene {
                 place(layer);
                 continue;
             }
-            let art_path = home.library_entries()[index].image.clone();
+            let art_path = home.library_entry(index).unwrap().image.clone();
             let art = art_path.as_deref().and_then(|path| home.art(path));
             if let Err(error) = layer.upload(Revision::fixed(library_revision, u64::from(art.is_some())), |cr| {
                 cr.scale(f64::from(side) / grid.size(), f64::from(side) / grid.size());
-                home.paint_library_cell(cr, grid, cell, &home.library_entries()[index], art.as_ref(), focused_app)
+                home.paint_library_cell(cr, grid, cell, home.library_entry(index).unwrap(), art.as_ref(), focused_app)
             }) {
                 tracing::warn!(%error, "Could not paint library tile");
             } else {
@@ -1484,6 +1494,42 @@ mod tests {
         assert_ne!(first, updated);
         home.update_controller(1, Some(73));
         assert_eq!(updated, cards(&mut home));
+    }
+
+    #[test]
+    fn search_keeps_unaffected_results_and_backdrop_when_moving_focus() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.intro.notices = false;
+        home.reduced_motion = true;
+        home.games = (0..10).map(|i| super::super::Entry {
+            id: i.to_string(), label: format!("Game {i}"), image: None,
+            hero: None, logo: None, description: None,
+        }).collect();
+        home.open_search();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let mut frame = |home: &mut Home| {
+            let elements = scene.render(home, &mut renderer, (1280,720), 1., Instant::now(), "12:34", 0);
+            elements.iter().map(|e| (e.id().clone(), e.current_commit())).collect::<Vec<_>>()
+        };
+        let before = frame(&mut home);
+        assert_eq!(before.len(), 11); // keyboard shortcut, header, eight results, background
+        home.press_inner(Keysym::Right);
+        let after = frame(&mut home);
+        assert_ne!(before[2], after[2]);
+        assert_ne!(before[3], after[3]);
+        assert_eq!(before[4..], after[4..]);
+        home.press_inner(Keysym::Menu);
+        let keys = frame(&mut home);
+        home.press_inner(Keysym::Right);
+        let moved = frame(&mut home);
+        assert_ne!(keys[0], moved[0]);
+        assert_eq!(keys[2..], moved[2..]);
+        home.press_inner(Keysym::Menu);
+        home.press_inner(Keysym::Down);
+        home.press_inner(Keysym::Down);
+        assert_eq!(frame(&mut home).len(), 5);
     }
 
     #[test]

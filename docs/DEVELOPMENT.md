@@ -29,7 +29,7 @@ To render a dashboard screenshot without opening a Wayland session:
 ```
 
 The accepted views are `welcome`, `games`, `apps`, `header`, `library`,
-`search`, `settings`, `control`, `create`,
+`app-library`, `search`, `settings`, `sound`, `control`, `create`,
 `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `control-live` and `displays`. The `control-live` preview supplies
 sample media and recording states without starting a player or recorder.

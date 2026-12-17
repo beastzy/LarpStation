@@ -1,7 +1,10 @@
 //! Per-page pinned entries. The libraries retain their own sorting.
 use std::{collections::HashSet, fs, path::Path};
 
-use super::{ordered, Entry, Home, Overlay, Page, HOME_LIMIT};
+use super::{ordered, Entry, Home, Overlay, Page};
+
+// Older installations allowed seven. Retain every existing pin on read.
+const PIN_LIMIT: usize = 5;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Favorites {
@@ -28,7 +31,6 @@ impl Favorites {
                 .filter_map(|line| {
                     (!line.is_empty() && known.insert(line.to_owned())).then(|| line.to_owned())
                 })
-                .take(HOME_LIMIT)
                 .collect()
         };
         Self {
@@ -68,7 +70,7 @@ impl Favorites {
         if let Some(index) = ids.iter().position(|pinned| pinned == id) {
             ids.remove(index);
         } else {
-            if ids.len() >= HOME_LIMIT {
+            if ids.len() >= PIN_LIMIT {
                 return false;
             }
             ids.push(id.to_owned());
@@ -80,7 +82,7 @@ impl Favorites {
 impl Home {
     pub(super) fn favorite_entry(&self) -> Option<&Entry> {
         if self.library.open {
-            self.library_entries().get(self.library.selected)
+            self.library_entry(self.library.selected)
         } else {
             self.carousel_entry(self.selected()).filter(|entry| !entry.id.is_empty())
         }
@@ -118,7 +120,9 @@ impl Home {
             self.favorites.prioritize(page, &mut self.apps);
             self.scene.invalidate_apps();
         }
-        if !self.library.open {
+        if self.library.open {
+            self.refresh_library_view();
+        } else {
             let position = (0..self.carousel_count()).find(|&index| self.carousel_entry(index).is_some_and(|entry| entry.id == id));
             self.set_selected(
                 position
@@ -128,4 +132,23 @@ impl Home {
         self.carousel_motion = None;
         self.changed();
     }
+}
+
+#[test]
+fn existing_seven_pins_survive_the_new_limit() {
+    let root = std::env::temp_dir().join(format!("ps5-wc-legacy-pins-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let file = root.join(filename(Page::Games));
+    fs::write(&file, "1\n2\n3\n4\n4\n5\n6\n7\n").unwrap();
+    let mut pins = Favorites::read(&root);
+    fs::remove_file(file).unwrap();
+    fs::remove_dir(root).unwrap();
+    assert_eq!(pins.games.len(), 7);
+    for id in ["1", "2", "3"] {
+        assert!(!pins.toggle(Page::Games, "8"));
+        assert!(pins.toggle(Page::Games, id));
+    }
+    assert!(pins.toggle(Page::Games, "8"));
+    assert_eq!(pins.games.len(), 5);
+    assert!(pins.contains(Page::Games, "7"));
 }
