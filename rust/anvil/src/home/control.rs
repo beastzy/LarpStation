@@ -1,3 +1,6 @@
+mod live;
+pub(super) use live::LiveCard;
+
 use std::time::Instant;
 
 use cairo::{Context, Extend, LinearGradient, RadialGradient};
@@ -292,15 +295,11 @@ impl Home {
         }
         if let Some(index) = (0..CONTROL.len()).find(|&i| layout.control_cell(i).contains(x, y)) {
             self.control = index;
-            self.control_music_focused = false;
+            self.live_card = None;
             self.changed();
             return self.activate_control();
         }
-        if self.services.media.is_some() && Self::music_card(layout).contains(x, y) {
-            self.control_music_focused = true;
-            self.open_panel(Panel::Music);
-            return HomeAction::None;
-        }
+        if let Some(action) = self.click_live(layout, x, y) { return action; }
         HomeAction::ToggleControl
     }
 
@@ -314,6 +313,13 @@ impl Home {
         }
         if self.control_panel.is_some() {
             return self.press_panel(sym);
+        }
+        if self.live_card.is_some() && self.live_focus().is_none() {
+            self.live_card = None;
+            self.changed();
+            if matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::space) {
+                return HomeAction::None;
+            }
         }
         if let Some(index) = self.control_power {
             match sym {
@@ -332,29 +338,31 @@ impl Home {
         } else {
             match sym {
                 Keysym::Escape => {
-                    if !self.music_card_focused() {
+                    if self.live_focus().is_none() {
                         return HomeAction::ToggleControl;
                     }
-                    self.control_music_focused = false;
+                    self.live_card = None;
                 }
-                Keysym::Menu if !self.music_card_focused() => {
+                Keysym::Menu if self.live_focus().is_none() => {
                     let previous = (self.dock, self.control);
                     self.control = self.control.clamp(1, CONTROL.len() - 2);
                     self.editing_dock = Some(previous);
                 }
-                Keysym::Up => self.control_music_focused = self.services.media.is_some(),
-                Keysym::Down => self.control_music_focused = false,
-                Keysym::Left | Keysym::Right if !self.music_card_focused() => {
+                Keysym::Up => self.focus_nearest(),
+                Keysym::Down => self.live_card = None,
+                Keysym::Left | Keysym::Right if self.live_focus().is_some() => {
+                    self.step_live(sym == Keysym::Left);
+                }
+                Keysym::Left | Keysym::Right => {
                     let delta = if sym == Keysym::Left { -1 } else { 1 };
                     self.control = bounded(self.control, delta, CONTROL.len());
                     self.notice = None;
                 }
                 Keysym::Return | Keysym::KP_Enter | Keysym::space => {
-                    if self.music_card_focused() {
-                        self.open_panel(Panel::Music);
-                    } else {
-                        return self.activate_control();
+                    if let Some(card) = self.live_focus() {
+                        return self.activate_live(card);
                     }
+                    return self.activate_control();
                 }
                 _ => return HomeAction::None,
             }
@@ -424,7 +432,7 @@ impl Home {
         let radius = layout.y(CONTROL_FOCUS_RADIUS);
         for (index, item) in self.dock.into_iter().enumerate() {
             let (x, y) = layout.control_center(index);
-            let selected = index == self.control && !self.music_card_focused();
+            let selected = index == self.control && self.live_focus().is_none();
             if selected {
                 if self.control_power.is_none() {
                     if self.control_panel.is_none() && self.editing_dock.is_none() {
@@ -520,7 +528,7 @@ impl Home {
     }
 
     pub(super) fn panel_progress(&self, now: Instant) -> f64 {
-        if self.reduced_motion || self.control_panel.is_none() {
+        if self.reduced_motion || (self.control_panel.is_none() && self.live_focus().is_none()) {
             return 1.;
         }
         self.panel_opened.map_or(1., |start| {
@@ -835,11 +843,7 @@ impl Home {
         }
     }
 
-    fn music_card_focused(&self) -> bool {
-        self.control_music_focused && self.services.media.is_some()
-    }
-
-    fn music_card(layout: Layout) -> Rect {
+    fn edit_hint(layout: Layout) -> Rect {
         Rect(525.0, layout.y(1435.0), 615.0, layout.y(135.0))
     }
 
@@ -849,7 +853,7 @@ impl Home {
 
     pub(super) fn has_control_panel(&self) -> bool {
         self.control_power.is_none()
-            && (self.editing_dock.is_some() || self.control_panel.is_some() || self.services.media.is_some() || self.control_game.is_some())
+            && (self.editing_dock.is_some() || self.control_panel.is_some() || self.services.media.is_some() || self.control_game.is_some() || self.recording_manual)
     }
 
     pub(super) fn panel_top(&self, layout: Layout) -> f64 {
@@ -860,7 +864,7 @@ impl Home {
         } else if let Some(panel) = self.control_panel {
             Card::new(layout, self.panel_rows(panel)).y - 2.0
         } else {
-            Self::music_card(layout).1 - 2.0
+            if self.editing_dock.is_some() { Self::edit_hint(layout).1 - 2.0 } else { self.live_top(layout) }
         }
     }
 
@@ -973,48 +977,14 @@ impl Home {
             return Ok(());
         }
         if self.editing_dock.is_some() {
-            let Rect(_, y, _, h) = Self::music_card(layout);
+            let Rect(_, y, _, h) = Self::edit_hint(layout);
             self.paint_card(cr, 800., y, 1280., h)?;
             label(cr, "← / → Move control     Select to save     Back to cancel",
                 (1440., y + h * 0.59), layout.y(36.), 500, ON_PANEL, Align::Center);
             return Ok(());
         }
         let Some(panel) = self.control_panel else {
-            if let Some(counts) = self.control_achievements() {
-                let Rect(_, y, w, h) = Self::music_card(layout);
-                let x = 1710.;
-                self.paint_card(cr, x, y, w, h)?;
-                label(cr, "Steam Achievements", (x + 32., y + layout.y(46.)),
-                    layout.y(30.), 500, ON_PANEL, Align::Left);
-                card_line(cr, &counts, Rect(x + 32., y + layout.y(94.), w - 64., h),
-                    layout.y(36.), (0.39, 0.94, 0.67), Align::Left)?;
-            }
-            if let Some(media) = self.services.media.as_ref() {
-                let Rect(x, y, w, h) = Self::music_card(layout);
-                self.paint_card(cr, x, y, w, h)?;
-                if self.music_card_focused() {
-                    super::focus_sheen::mark(cr, Rect(x, y, w, h), 30.);
-                    self.focus_ring(cr, Rect(x + 4.0, y + 4.0, w - 8.0, h - 8.0), 29.0, 4.0, 1.0)?;
-                }
-                label(
-                    cr,
-                    "Now Playing",
-                    (x + 32.0, y + layout.y(46.0)),
-                    layout.y(30.0),
-                    500,
-                    ON_PANEL,
-                    Align::Left,
-                );
-                card_line(
-                    cr,
-                    &media.title,
-                    Rect(x + 32.0, y + layout.y(94.0), w - 64.0, h),
-                    layout.y(38.0),
-                    ON_PANEL,
-                    Align::Left,
-                )?;
-            }
-            return Ok(());
+            return self.paint_live(cr, layout);
         };
         if panel == Panel::Create {
             return self.paint_create(cr, layout);

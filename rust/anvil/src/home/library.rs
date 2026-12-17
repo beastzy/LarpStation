@@ -87,6 +87,13 @@ impl Grid {
         start..end
     }
 
+    fn collections(self, offset: f64) -> Rect {
+        let right = self.cell(COLUMNS - 1, 0.).0 + self.size;
+        let width = 365. * self.font_scale;
+        Rect(right - width, self.first - self.gap - 77. * self.font_scale - offset,
+             width, 68. * self.font_scale)
+    }
+
     fn max_offset(self, count: usize) -> f64 {
         if count == 0 {
             return 0.0;
@@ -241,8 +248,16 @@ impl Home {
                 self.action_menu();
                 return HomeAction::None;
             }
+            Keysym::F6 if self.page == Page::Games => {
+                self.open_collections();
+                return HomeAction::None;
+            }
             Keysym::Escape => {
-                self.open_page(self.page);
+                // Return to the exact tile or Hub card that opened this grid.
+                self.library.open = false;
+                self.library.entered = None;
+                self.notice = None;
+                self.changed();
                 return HomeAction::None;
             }
             Keysym::Up if selected < COLUMNS => {
@@ -270,6 +285,10 @@ impl Home {
             return HomeAction::None;
         }
         let offset = self.library.offset;
+        if self.page == Page::Games && grid.collections(offset).contains(x,y) {
+            self.open_collections();
+            return HomeAction::None;
+        }
         if let Some(index) = grid
             .visible(self.library_entries().len(), offset)
             .find(|index| grid.cell(*index, offset).contains(x, y))
@@ -351,6 +370,14 @@ impl Home {
 
     pub(super) fn paint_library_heading(&self, cr: &Context, grid: Grid) {
         let count = self.library_entries().len();
+        if self.page == Page::Games {
+            let Rect(x, y, w, h) = grid.collections(self.library.offset);
+            rounded(cr, x, y, w, h, h * 0.5);
+            cr.set_source_rgba(1., 1., 1., 0.12);
+            let _ = cr.fill();
+            label(cr, "△   Collections", (x + w / 2., y + h * 0.67),
+                35. * grid.font_scale, 450, (1., 1., 1.), Align::Center);
+        }
         let (heading, baseline) = match (self.page, count) {
             (Page::Games, 0) => ("No games found".into(), grid.top + grid.bottom * 0.17),
             (Page::Apps, 0) => (

@@ -58,10 +58,14 @@ fn search_cell(i: usize) -> visual::Rect {
     visual::Rect(72. + (i % SEARCH_COLUMNS) as f64 * 289., 189. + (i / SEARCH_COLUMNS) as f64 * 229., 269., 164.)
 }
 
-fn search_tabs() -> [(Page, &'static str, visual::Rect); 2] {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SearchTab { Games, Apps, Captures }
+
+fn search_tabs() -> [(SearchTab, &'static str, visual::Rect); 3] {
     [
-        (Page::Games, "Games", visual::Rect(274., 33., 109., 46.)),
-        (Page::Apps, "Apps", visual::Rect(395., 33., 94., 46.)),
+        (SearchTab::Games, "Games", visual::Rect(274., 33., 109., 46.)),
+        (SearchTab::Apps, "Apps", visual::Rect(395., 33., 94., 46.)),
+        (SearchTab::Captures, "Captures", visual::Rect(501., 33., 136., 46.)),
     ]
 }
 const SCALES: [f64; 6] = [1.0, 1.25, 1.33, 1.5, 1.66, 2.0];
@@ -195,7 +199,7 @@ pub struct Home {
     last_frame_time: Option<Instant>,
     search: String,
     search_selection: usize,
-    search_page: Page,
+    search_page: SearchTab,
     search_keyboard: Option<search_keyboard::SearchKeyboard>,
     library: library::Library,
     game_catalog_requests: Option<Sender<u64>>,
@@ -225,7 +229,8 @@ pub struct Home {
     panel_opened: Option<Instant>,
     confirming_close: bool,
     control_close_window: bool,
-    control_music_focused: bool,
+    live_card: Option<control::LiveCard>,
+    recording_since: Option<Instant>,
     control_parent: Option<control::Panel>,
     control_message: Option<String>,
     services: services::Snapshot,
@@ -332,7 +337,7 @@ impl Home {
             last_frame_time: None,
             search: String::new(),
             search_selection: 0,
-            search_page: Page::Games,
+            search_page: SearchTab::Games,
             search_keyboard: None,
             library: library::Library::default(),
             game_catalog_requests: None,
@@ -362,7 +367,8 @@ impl Home {
             panel_opened: None,
             confirming_close: false,
             control_close_window: false,
-            control_music_focused: false,
+            live_card: None,
+            recording_since: None,
             control_parent: None,
             control_message: None,
             services: services::Snapshot::default(),
@@ -481,7 +487,7 @@ impl Home {
         self.control_opened = None;
         self.control_panel = None;
         self.control_power = None;
-        self.control_music_focused = false;
+        self.live_card = None;
         self.control_parent = None;
         self.control_message = None;
     }
@@ -558,10 +564,34 @@ impl Home {
     }
 
     fn results_page(&self) -> Page {
-        if self.overlay == Overlay::Search { self.search_page } else { self.page }
+        if self.overlay != Overlay::Search { return self.page; }
+        match self.search_page {
+            SearchTab::Games => Page::Games,
+            SearchTab::Apps => Page::Apps,
+            SearchTab::Captures => self.page,
+        }
+    }
+
+    fn capture_search_path(&self) -> Option<PathBuf> {
+        let index = *self.capture_results().get(self.search_selection)?;
+        Some(self.hubs.media.get(index)?.path.clone())
+    }
+
+    fn capture_results(&self) -> Vec<usize> {
+        let filter = self.search.trim().to_lowercase();
+        self.hubs.media.iter().enumerate().filter_map(|(i, item)| {
+            let kind = if item.video { "recording video" } else { "screenshot" };
+            (filter.is_empty() || kind.contains(&filter)
+                || self.media_label(item).to_lowercase().contains(&filter)
+                || item.path.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().contains(&filter)))
+                .then_some(i)
+        }).collect()
     }
 
     fn search_indices(&self) -> Vec<usize> {
+        if self.overlay == Overlay::Search && self.search_page == SearchTab::Captures {
+            return self.capture_results();
+        }
         let filter = self.search.trim().to_lowercase();
         self.entries()
             .iter()
@@ -653,7 +683,7 @@ impl Home {
         if self.page == Page::Settings {
             self.page = self.return_page;
         }
-        self.search_page = self.page;
+        self.search_page = if self.page == Page::Apps { SearchTab::Apps } else { SearchTab::Games };
         self.overlay = Overlay::Search;
         self.search.clear();
         self.search_keyboard = None;
@@ -766,7 +796,10 @@ impl Home {
                     self.persist_setting(["music_volume", "effects_volume"][index], &level.to_string());
                 }
             }
-            (5, 0) => self.open_welcome_hub(),
+            (5, 0) => {
+                self.open_welcome_hub();
+                self.press_welcome(Keysym::Down);
+            }
             (5, 1) => self.customize_welcome(),
             (5, 2) => self.open_collections(),
             (5, 3) => self.open_gallery(),
@@ -1183,6 +1216,10 @@ impl Home {
     }
 
     fn press_inner(&mut self, sym: Keysym) -> HomeAction {
+        if self.wake_welcome() { return HomeAction::None; }
+        if self.overlay == Overlay::None && self.welcome_selected() && self.hubs.welcome_focus.is_some() {
+            if let Some(action) = self.press_welcome(sym) { return action; }
+        }
         if self.update_screen_visible() {
             return self.press_update(sym);
         }
@@ -1218,7 +1255,10 @@ impl Home {
         }
         if self.overlay == Overlay::Search {
             if matches!(sym, Keysym::Tab | Keysym::ISO_Left_Tab) {
-                self.search_page = if self.search_page == Page::Games { Page::Apps } else { Page::Games };
+                let tabs = search_tabs();
+                let pos = tabs.iter().position(|t| t.0 == self.search_page).unwrap_or(0);
+                let delta = if sym == Keysym::Tab { 1 } else { -1 };
+                self.search_page = tabs[wrap(pos, delta, tabs.len())].0;
                 self.search_selection = 0;
                 self.changed();
                 return HomeAction::None;
@@ -1297,7 +1337,9 @@ impl Home {
                 return self.press_settings(sym);
             }
         }
-        if let Some(action) = self.press_welcome(sym) { return action; }
+        if self.hubs.welcome_focus.is_none() {
+            if let Some(action) = self.press_welcome(sym) { return action; }
+        }
         match sym {
             Keysym::Escape => {
                 if self.overlay != Overlay::None {
@@ -1382,6 +1424,7 @@ impl Home {
     }
 
     fn click_inner(&mut self, x: f64, y: f64, now: Instant) -> HomeAction {
+        if self.wake_welcome() { return HomeAction::None; }
         if self.update_screen_visible() {
             return self.click_update(x, y);
         }
@@ -1438,6 +1481,9 @@ impl Home {
             self.scale_menu = None;
             self.changed();
             return HomeAction::None;
+        }
+        if self.welcome_selected() && self.hubs.welcome_focus.is_some() {
+            return self.click_welcome(layout, x, y).unwrap_or(HomeAction::None);
         }
         if let Some(item) = HEADER
             .into_iter()
@@ -1521,6 +1567,7 @@ impl Home {
         let selected = self.selected();
         let index = if self.overlay == Overlay::Search {
             match self.search_indices().get(selected) {
+                Some(&index) if self.search_page == SearchTab::Captures => return self.open_search_capture(index),
                 Some(index) => *index,
                 None => return HomeAction::None,
             }
@@ -1625,21 +1672,34 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "control" | "hub" | "gallery" | "welcome-hub" | "collections"
+            "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "library" | "header" => Page::Games,
             "apps" => Page::Apps,
             "settings" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, search, settings, control, create, hub, collections, gallery, welcome-hub, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, search, settings, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "create") {
+        if matches!(view, "control" | "control-live" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
+            "control-live" => {
+                // Standalone preview only. Never start a recording or contact a player.
+                self.game = usize::from(!self.games.is_empty());
+                self.control_game = self.games.first().map(|g| g.id.clone());
+                self.load_welcome_preview();
+                self.recording_manual = true;
+                self.services.media = Some(services::Media {
+                    title: "Media preview".into(),
+                    playing: true,
+                    ..Default::default()
+                });
+                self.press_control(Keysym::Up);
+            }
             "create" => {
                 self.game = usize::from(!self.games.is_empty());
                 self.load_welcome_preview();
@@ -1661,17 +1721,23 @@ impl Home {
                 self.update_media(crate::capture::media_library(&self.root));
                 self.open_gallery();
             }
-            "welcome-hub" => {
+            "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" => {
                 self.open_welcome_hub();
                 self.load_welcome_preview();
                 self.update_media(crate::capture::media_library(&self.root));
+                if view != "welcome-hub" {
+                    self.reduced_motion = true;
+                    self.press_welcome(Keysym::Down);
+                    if view == "welcome-edit" { self.press_welcome(Keysym::Menu); }
+                    if view == "showcase" { self.press_welcome(Keysym::F9); }
+                }
             }
             "collections" => self.open_collections(),
             "displays" => self.display_page(Vec::new()),
             _ => (),
         }
         let time = Local::now().format("%H:%M").to_string();
-        let (width, height) = if matches!(view, "games" | "apps" | "welcome-hub" | "control" | "create" | "header" | "library" | "search" | "settings" | "gallery") { (1920, 1080) } else { (2880, 1800) };
+        let (width, height) = if matches!(view, "games" | "apps" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "control" | "control-live" | "create" | "header" | "library" | "search" | "settings" | "gallery") { (1920, 1080) } else { (2880, 1800) };
         let surface = ImageSurface::create(Format::ARgb32, width, height)?;
         let cr = Context::new(&surface)?;
         let scale = f64::from(width) / DESIGN_WIDTH;
@@ -1682,13 +1748,13 @@ impl Home {
             visual::paint_welcome(&cr, layout, 5.15, &self.particles)?;
         } else {
             self.paint_full(&cr, layout, &time, Instant::now())?;
-            if matches!(view, "control" | "create") {
+            if matches!(view, "control" | "control-live" | "create") {
                 for edge in VignetteEdge::ALL {
                     edge.paint(&cr, layout)?;
                 }
                 self.paint_control_scrim(&cr, layout)?;
                 self.paint_control(&cr, layout)?;
-                if view == "create" { self.paint_control_panel(&cr, layout)?; }
+                if self.has_control_panel() { self.paint_control_panel(&cr, layout)?; }
             }
         }
         surface.write_to_png(&mut fs::File::create(file)?)?;
@@ -1704,7 +1770,9 @@ impl Home {
         }
         self.media_art.retain(|cached| cached != path);
         self.media_art.push_back(path.to_owned());
-        while self.media_art.len() > 6 {
+        // Keep a full search page resident. Evicting visible items makes
+        // their asynchronous load completions continuously invalidate peers.
+        while self.media_art.len() > GRID_CAPACITY {
             if let Some(old) = self.media_art.pop_front() {
                 self.art.remove(&old);
             }
@@ -1868,8 +1936,16 @@ impl Home {
                 18., 350, white, Align::Right);
         }
         for (i, index) in indices.into_iter().skip(start).take(GRID_CAPACITY).enumerate() {
+            if self.search_page == SearchTab::Captures {
+                let item = &self.hubs.media[index];
+                let title = self.media_label(item);
+                let title = if item.video { format!("▶  {title}") } else { title };
+                self.paint_thumbnail(cr, search_cell(i), item.preview().as_deref(), &title, false,
+                    start + i == selected && self.search_keyboard.is_none())?;
+                continue;
+            }
             let entry = self.entries()[index].clone();
-            let apps = self.search_page == Page::Apps;
+            let apps = self.search_page == SearchTab::Apps;
             let art = if apps { entry.image.as_deref() } else { entry.hero.as_deref().or(entry.image.as_deref()) };
             self.paint_thumbnail(cr, search_cell(i), art, &entry.label, apps,
                 start + i == selected && self.search_keyboard.is_none())?;

@@ -105,6 +105,7 @@ impl ButtonGesture {
 }
 
 fn dispatch<B: Backend>(state: &mut AnvilState<B>, action: PadAction) {
+    if state.home.wake_welcome() { return; }
     let action = match action {
         PadAction::Control => HomeAction::ToggleControl,
         PadAction::Home => HomeAction::ShowHome,
@@ -335,6 +336,10 @@ fn button_key(button: u8) -> Option<Keysym> {
     Some(match button {
         0 => Keysym::Return,       // south (A / Cross)
         1 => Keysym::Escape,       // east (B / Circle)
+        2 => Keysym::F8,           // West / Square
+        3 => Keysym::F6,           // North / Triangle
+        7 => Keysym::F9,           // L3
+        8 => Keysym::F10,          // R3
         6 => Keysym::Menu,         // Start / Options
         9 => Keysym::ISO_Left_Tab, // left shoulder
         10 => Keysym::Tab,         // right shoulder

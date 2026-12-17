@@ -79,6 +79,11 @@ pub(super) struct Scene {
     welcome_library: Option<Layer>,
     welcome_focus: Option<Layer>,
     welcome_backdrop: Option<Layer>,
+    hub_header: Option<Layer>,
+    hub_footer: Option<Layer>,
+    hub_shade: Option<Layer>,
+    hub_recent: Option<Layer>,
+    showcase_clock: Option<Layer>,
     current_tile: Option<PresentedTile>,
     outgoing_tile: Option<PresentedTile>,
     last_blend: f64,
@@ -379,6 +384,7 @@ impl Scene {
             pending.stale_cards = true;
         }
         self.welcome_cards = None;
+        self.hub_recent = None;
         self.welcome_library = None;
     }
 
@@ -559,7 +565,7 @@ impl Scene {
                     panel,
                     1,
                     false,
-                    Revision::fixed(version, 0),
+                    Revision::fixed(version, home.live_second()),
                     progress,
                     layout.y(34.0) * (1.0 - progress),
                     |cr| home.paint_control_panel(cr, layout),
@@ -709,9 +715,11 @@ impl Scene {
         self.panels = None;
         self.welcome_word = None;
         self.welcome_particles.clear();
-        let header = intro.map_or(1.0, |phase| phase.header);
+        let hub = home.welcome_phase(now);
+        let carousel_alpha = (1.0 - hub.entered * 1.4).max(0.0);
+        let header = intro.map_or(1.0, |phase| phase.header) * carousel_alpha;
         let mut info = intro.map_or(1.0, |phase| phase.info);
-        if control_open && home.control_panel == Some(super::control::Panel::Create) {
+        if control_open && (home.control_panel == Some(super::control::Panel::Create) || home.live_focus().is_some()) {
             info *= 1.0 - home.panel_progress(now);
         }
         let entrance = intro.and_then(|phase| phase.entrance);
@@ -753,7 +761,26 @@ impl Scene {
         }
         let blend = if self.outgoing_tile.is_some() { progress } else { 1.0 };
         self.last_blend = blend;
-        let opacity = info * blend;
+        let opacity = info * blend * (1.0 - hub.hidden);
+        if hub.entered > 0.0 {
+            let chrome = opacity * hub.entered * if control_open { 1. - home.control_progress(now) } else { 1. };
+            output.add(
+                &mut elements, renderer, &mut self.hub_header, output.band(0., layout.height * 0.28),
+                1, false, Revision::fixed(version, minute), chrome, -layout.y(42.) * (1. - hub.entered),
+                |cr| home.paint_welcome_header(cr, layout, time),
+            );
+            output.add(
+                &mut elements, renderer, &mut self.hub_footer, output.band(layout.height * 0.86, layout.height),
+                1, false, Revision::fixed(home.welcome_footer_mode(), u64::from(home.swap_confirm)), chrome, layout.y(42.) * (1. - hub.entered),
+                |cr| home.paint_welcome_footer(cr, layout),
+            );
+            output.add(
+                &mut elements, renderer, &mut self.showcase_clock,
+                output.region(2100., 0., DESIGN_WIDTH, layout.height * 0.19),
+                1, false, Revision::fixed(0, minute), hub.clock, 0.,
+                |cr| home.paint_showcase(cr, layout, time),
+            );
+        }
         let offset = if control_open { 0.0 } else { layout.y(27.0) * (1.0 - info) };
         let mut details = [None, None, None];
         if let Some((left, top, right, logo)) =
@@ -792,20 +819,32 @@ impl Scene {
                     -layout.y(70.) * home.control_progress(now)
                 } else {
                     offset
-                };
+                } + hub.offset(layout);
                 let factor = f64::from(output.width) / DESIGN_WIDTH;
                 let shift = (home.welcome_offset(now) * factor).round() as i32;
                 if let Some((index, rect @ Rect(x, y, w, h))) = home.welcome_focus_rect(layout) {
                     let bounds = output.strip(Rect(x - 12., y - 12., w + 24., h + 24.), shift);
                     output.add(
                         &mut elements, renderer, &mut self.welcome_focus, bounds, 1, false,
-                        Revision::fixed(index as u64, u64::from(home.high_contrast)),
+                        Revision::fixed(index as u64, u64::from(home.high_contrast) + 2 * u64::from(home.welcome_lifted())),
                         opacity, offset, |cr| {
                             cr.translate(-f64::from(shift) / factor, 0.);
                             home.paint_welcome_focus(cr, rect)
                         },
                     );
                     details[1] = self.welcome_focus.clone().map(|layer| (layer, bounds));
+                }
+                if hub.entered > 0. {
+                    if let Some(rect) = home.recent_detail_rect(layout) {
+                        output.add(
+                            &mut elements, renderer, &mut self.hub_recent, output.strip(rect, shift),
+                            1, false, Revision::fixed(0, 0), opacity * hub.entered, offset,
+                            |cr| {
+                                cr.translate(-f64::from(shift) / factor, 0.);
+                                home.paint_recent_detail(cr, layout, rect)
+                            },
+                        );
+                    }
                 }
                 // Keep each buffer narrower than the output even on 4K panels.
                 // The ordinary game information slot is unused on Welcome.
@@ -852,6 +891,13 @@ impl Scene {
                 );
             }
         }
+        if hub.shade > 0.0 {
+            output.add(
+                &mut elements, renderer, &mut self.hub_shade, whole, 8, false,
+                Revision::fixed(0, 0), hub.shade, 0.,
+                |cr| home.paint_welcome_shade(cr, layout),
+            );
+        }
         self.render_carousel(
             home,
             renderer,
@@ -861,6 +907,7 @@ impl Scene {
             now,
             entrance,
             moving,
+            carousel_alpha,
         );
         if let Some(previous) = &self.outgoing_tile {
             if home.page == Page::Games || blend == 0.0 {
@@ -1176,14 +1223,16 @@ impl Scene {
         now: Instant,
         entrance: Option<f64>,
         moving: bool,
+        opacity: f64,
     ) where
         R: Renderer + ImportAll + ImportMem,
         R::TextureId: Clone + Send + 'static,
     {
+        if opacity <= 0. { return; }
         let count = home.carousel_count();
         let pose = home.carousel_pose(now);
         let factor = f64::from(output.width) / DESIGN_WIDTH;
-        let ring_visible = home.carousel_focused();
+        let ring_visible = home.carousel_focused() && opacity >= 1.;
         let phase = home.carousel_orbit(now);
         let page = usize::from(home.page == Page::Apps);
         let cache = &mut self.carousel_tiles[page];
@@ -1224,7 +1273,7 @@ impl Scene {
                         }) {
                             Ok(()) => output.add_element(
                                 elements, renderer, layer, (x * factor, y * factor),
-                                (f64::from(width), f64::from(height)), alpha, false, None,
+                                (f64::from(width), f64::from(height)), alpha * opacity, false, None,
                             ),
                             Err(error) => tracing::warn!(%error, "Could not paint carousel title"),
                         }
@@ -1281,7 +1330,7 @@ impl Scene {
                 layer,
                 (left, top),
                 (extent, extent),
-                1.0,
+                opacity,
                 false,
                 Some(source),
             );
@@ -1384,6 +1433,30 @@ mod tests {
         }
         costs.sort_unstable();
         eprintln!("median {:?}, p99 {:?}, worst {:?}", costs[216], costs[427], costs[431]);
+    }
+
+    #[test]
+    fn showcase_keeps_the_same_wallpaper_and_restores_widgets_after_wake() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.intro.notices = false;
+        home.reduced_motion = true;
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let mut frame = |home: &mut Home| {
+            let layers = scene.render(home, &mut renderer, (1280, 800), 1., Instant::now(), "18:48", 0);
+            let backdrop = layers.last().unwrap();
+            (layers.len(), backdrop.id().clone(), backdrop.current_commit())
+        };
+        home.press(Keysym::Down);
+        let entered = frame(&mut home);
+        home.press(Keysym::F9);
+        let clock = frame(&mut home);
+        assert_eq!(clock.0, 2, "only the clock and wallpaper");
+        assert!(entered.0 > clock.0);
+        assert_eq!((&entered.1, entered.2), (&clock.1, clock.2));
+        assert!(matches!(home.press(Keysym::Return), super::super::HomeAction::None));
+        assert_eq!(entered, frame(&mut home));
     }
 
     #[test]

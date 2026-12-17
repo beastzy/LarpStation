@@ -36,6 +36,10 @@ or the Switcher entry to return to it.
 
 ## Game Hubs and collections
 
+In Game Library, press Triangle, Y, F6, or C to open Collections. Back
+returns to the same library position. Back from the library restores the
+carousel tile or Welcome Hub card that opened it.
+
 From a game tile, press Down to focus Play. The Options menu includes Game Hub
 and Collections. H opens the selected Game Hub, and C opens collections from
 Games or Game Library.
@@ -81,6 +85,11 @@ a larger view, or a recording for fullscreen playback. In Control Center's
 gallery, Left/Right browses captures and Select plays a video. Mouse clicks
 on the left/right edges also browse.
 
+In the full Media Gallery, use the shoulder buttons or Tab and Shift+Tab
+to filter by screenshots or recordings. In Search, the same keys switch
+between Games, Apps, and Captures. Search captures by game, filename or
+type. Back from a screenshot returns to the same search result.
+
 During playback, Cross/A toggles pause, Circle/B exits, and D-pad Left/Right
 seeks. Returning Home pauses the player. Switcher resumes it.
 
@@ -100,10 +109,30 @@ The current renderer outputs SDR. HDR output is still pending.
 
 ## Welcome Hub
 
-Welcome Hub is the first Games carousel tile. Its cards appear below the
-carousel as soon as the tile is selected. Press Down or Select to focus the
-cards, and Up or Back to return to the carousel. Press Options on the tile
-to customize the widgets and theme. W jumps directly to Welcome Hub.
+Select the first Games tile or press W to see the preview. Press Down or
+Select to enter Welcome Hub. Back from the cards restores the carousel.
+The Hub remembers the last card during the session.
+
+| Controller | Keyboard | Action |
+| --- | --- | --- |
+| Triangle / Y or Up from the top row | F6 or Up | Focus the toolbar |
+| Options or R3 | Menu or F10 | Start editing or save changes |
+| Cross / A or Square / X in edit mode | Enter or F8 | Pick up or place a widget |
+| D-pad | Arrows | Move the selection or the picked-up widget |
+| L1 / R1 in edit mode | Shift+Tab / Tab | Shrink or enlarge a paired widget |
+| Circle / B in edit mode | Esc | Discard the draft and restore focus |
+| L3 | F9 | Enter Showcase |
+
+The toolbar has Edit widgets, Layouts, Background and Customize Hub.
+Preview Standard, Play or Media with Left and Right, then confirm or
+cancel. Each pair shares three rows. Resizing one widget adjusts its
+partner. Game Library stays at the end of the full layout.
+
+Showcase fades the widgets away and leaves the wallpaper and clock.
+It starts manually by default. In Customize Hub, choose 1, 5 or 10
+minutes to enable idle entry while inside Welcome. Recording and replay
+buffering prevent entry. Press a navigation button or move the mouse
+to return to the previous selection. Showcase does not lock the session.
 
 Recently Played uses the latest playtime entry from the local Steam account
 and opens the Game Hub for an installed title. Steam Downloads shows pending
@@ -115,6 +144,12 @@ card to cycle through the games in carousel order.
 Media Gallery previews the latest screenshot from the gallery.
 
 ## Control Center customization
+
+While playing a game, playing media or recording, press Up from the dock
+to expand the live cards. Left and Right stop at the ends. Select the game
+to return, music for playback controls or the recording to stop and save.
+Back closes playback controls first. Down or Back from the row restores
+the previous dock item.
 
 Tap Guide to reopen Control Center at the previous selection. Press Options
 or the keyboard Menu key on the icon row, move a control with Left or Right,

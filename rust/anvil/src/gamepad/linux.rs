@@ -270,6 +270,10 @@ fn key(code: c_uint) -> Option<Keysym> {
     Some(match code {
         BTN_SOUTH => Keysym::Return,
         BTN_EAST => Keysym::Escape,
+        0x134 => Keysym::F8, // BTN_WEST
+        0x133 => Keysym::F6, // BTN_NORTH
+        0x13d => Keysym::F9, // BTN_THUMBL
+        0x13e => Keysym::F10, // BTN_THUMBR
         BTN_TL => Keysym::ISO_Left_Tab,
         BTN_TR => Keysym::Tab,
         BTN_START => Keysym::Menu,

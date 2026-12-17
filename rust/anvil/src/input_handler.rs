@@ -1135,6 +1135,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let horizontal_amount_discrete = evt.amount_v120(input::Axis::Horizontal);
         let vertical_amount_discrete = evt.amount_v120(input::Axis::Vertical);
 
+        if (horizontal_amount != 0.0 || vertical_amount != 0.0) && self.home.wake_welcome() {
+            return;
+        }
         if self.home.scroll_library(
             vertical_amount_discrete.map_or(vertical_amount / 15.0, |value| value / 120.0),
         ) {
@@ -1276,6 +1279,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
         let pos = evt.position_transformed(output_geo.size) + output_geo.loc.to_f64();
         if pos != self.pointer.current_location() {
+            self.home.wake_welcome();
             self.last_pointer_motion = Some(std::time::Instant::now());
         }
         let serial = SCOUNTER.next_serial();
@@ -1522,6 +1526,7 @@ impl AnvilState<UdevData> {
     fn on_pointer_move<B: InputBackend>(&mut self, _dh: &DisplayHandle, evt: B::PointerMotionEvent) {
         let delta = evt.delta();
         if delta.x != 0.0 || delta.y != 0.0 {
+            self.home.wake_welcome();
             self.last_pointer_motion = Some(std::time::Instant::now());
         }
         let mut pointer_location = self.pointer.current_location();
@@ -1654,6 +1659,7 @@ impl AnvilState<UdevData> {
         // clamp to screen limits
         pointer_location = self.clamp_coords(pointer_location);
         if pointer_location != self.pointer.current_location() {
+            self.home.wake_welcome();
             self.last_pointer_motion = Some(std::time::Instant::now());
         }
 

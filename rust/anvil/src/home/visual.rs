@@ -332,21 +332,36 @@ impl Home {
         entrance: Option<f64>,
     ) -> Result<(), cairo::Error> {
         self.paint_background(cr, layout)?;
-        self.paint_header(cr, layout, time)?;
+        let hub = self.welcome_phase(now);
+        if hub.hidden >= 1.0 {
+            return self.paint_showcase(cr, layout, time);
+        }
+        if hub.entered > 0.0 {
+            self.paint_welcome_shade(cr, layout)?;
+            self.paint_welcome_header(cr, layout, time)?;
+            self.paint_welcome_footer(cr, layout)?;
+        } else {
+            self.paint_header(cr, layout, time)?;
+        }
         if self.page == Page::Settings {
             return self.paint_display_settings(cr, layout);
         }
 
-        self.paint_carousel(cr, layout, now, entrance)?;
-        if self.overlay == super::Overlay::Control && self.control_panel == Some(super::control::Panel::Create) {
+        if hub.entered == 0.0 { self.paint_carousel(cr, layout, now, entrance)?; }
+        if self.overlay == super::Overlay::Control && (self.control_panel == Some(super::control::Panel::Create) || self.live_focus().is_some()) {
             return Ok(());
         }
         if self.welcome_selected() {
             cr.save()?;
-            cr.translate(-self.welcome_offset(now), 0.);
+            cr.translate(-self.welcome_offset(now), hub.offset(layout));
             self.paint_welcome_cards(cr, layout)?;
             if let Some(rect) = self.welcome_library_rect(layout) {
                 self.paint_welcome_library(cr, layout, rect)?;
+            }
+            if hub.entered > 0.0 {
+                if let Some(rect) = self.recent_detail_rect(layout) {
+                    self.paint_recent_detail(cr, layout, rect)?;
+                }
             }
             if let Some((_, rect)) = self.welcome_focus_rect(layout) {
                 self.paint_welcome_focus(cr, rect)?;
