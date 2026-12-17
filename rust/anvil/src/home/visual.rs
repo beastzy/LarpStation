@@ -263,9 +263,7 @@ impl Layout {
             let grow = pose.grow[index];
             let width = TILE + (SELECTED - TILE) * grow;
             let extra = if index > 0 { (FOCUS_GAP - GAP) * grow } else { 0. };
-            // The first step keeps the outgoing tile flush with the edge.
-            let flush = if index == 0 { (FIRST - TILE - FOCUS_GAP) * pose.grow[1] } else { 0. };
-            let left = *x + extra - flush + pose.travel[index];
+            let left = *x + extra + pose.travel[index];
             *x += extra + width + GAP + (FOCUS_GAP - GAP) * grow;
             let side = width * pose.depth[index];
             Some((index, Rect(left, self.y(TOP), side, side), grow))
@@ -1274,13 +1272,32 @@ mod carousel_motion_tests {
     }
 
     #[test]
-    fn second_selection_leaves_first_tile_flush_with_viewport() {
+    fn second_selection_keeps_equal_gaps_and_first_tile_in_view() {
+        let layout = Layout { height: 1620. };
+        // Reference positions at 1080p. Keep the previous cover inset and
+        // leave the same 16 px on either side of the selected artwork.
+        let tiles: Vec<_> = layout.tiles(CarouselPose::resting(1), 3, None)
+            .map(|(_, Rect(x, _, side, _), _)| (x / 1.5, side / 1.5))
+            .collect();
+        assert_eq!(tiles, [(50., 106.), (172., 168.), (356., 106.), (470., 106.)]);
+    }
+
+    #[test]
+    fn first_pair_keeps_its_spacing_through_motion_and_rapid_reversal() {
         let layout = Layout { height: DESIGN_HEIGHT };
-        let mut tiles = layout.tiles(CarouselPose::resting(1), 2, None);
-        let (first, Rect(left, _, width, _), _) = tiles.next().unwrap();
-        assert_eq!((first, left, width), (0, 0.0, TILE));
-        let (second, Rect(left, _, width, _), _) = tiles.next().unwrap();
-        assert_eq!((second, left, width), (1, FIRST, SELECTED));
+        let start = Instant::now();
+        let forward = CarouselMotion::new(CarouselPose::resting(0), 1, start, None, false);
+        let turn = start + Duration::from_millis(93);
+        let back = CarouselMotion::new(forward.pose(turn), 0, turn, Some(&forward), false);
+        for motion in [&forward, &back] {
+            for ms in 0..=340 {
+                let pose = motion.pose(motion.start + Duration::from_millis(ms));
+                let mut tiles = layout.tiles(pose, 2, None);
+                let (_, Rect(first, _, width, _), _) = tiles.next().unwrap();
+                let (_, Rect(second, _, _, _), _) = tiles.next().unwrap();
+                assert!((second - first - width - FOCUS_GAP).abs() < 1e-8);
+            }
+        }
     }
 
     #[test]
