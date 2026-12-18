@@ -9,7 +9,7 @@ Each name in the first column works with `--render-home`. A preview uses the loc
 | Preview | Reference | Layout check and remaining differences |
 | --- | --- | --- |
 | welcome | [Startup](https://www.youtube.com/watch?v=k_6M31kHTzk&t=10s) | Standalone Welcome screen. SDDM has its own shortened intro and profile picker. |
-| games | Supplied Astro screenshot | Selected art starts at 172,126 and measures 168 square. The neighbor starts at 356,126. Play starts at 172,835 and shares a bottom edge with Steam achievement progress. |
+| games | Supplied Astro screenshot | The first selection starts at 172,126. Both tile sizes are enlarged by 15% to 193.2 and 121.9 px. The next tile starts at 381.2,126. Play starts at 172,835 and shares a bottom edge with Steam achievement progress. |
 | header | Supplied Spider-Man screenshot and [profile focus](https://www.youtube.com/watch?v=baCpOEqBMSA&t=120s) | The selected game stays visible. Search, Settings and Profile have captions and centered pointer targets. |
 | apps | [Apps](https://www.youtube.com/watch?v=baCpOEqBMSA&t=200s) | Shares the Home rail. Local desktop files supply names, icons and actions. |
 | welcome-hub | Supplied Welcome screenshot | Columns start at 180, 716 and 1252. Cards are 504 wide, with a partial fourth column at 1782. Steam and local devices supply content. |
@@ -19,10 +19,11 @@ Each name in the first column works with `--render-home`. A preview uses the loc
 | library | [Game Library](https://www.youtube.com/watch?v=baCpOEqBMSA&t=351s) | Five columns, left sort control, 304 square cells, 326 pitch. The first cell begins at 174,280 with a 4 px art inset. The selected title and Steam badge sit on the cover. |
 | app-library | [All apps](https://www.youtube.com/watch?v=baCpOEqBMSA&t=200s) | Shared black wave background, with a grey gradient behind local icons. This deliberately keeps the two libraries consistent. |
 | collections | Game Library | The same background and list focus style. Local collection management has no directly matched frame. |
-| settings | [Screen and Video](https://www.youtube.com/watch?v=baCpOEqBMSA&t=150s) | Left focus begins at 169,185 and measures 407 × 108. Right rows repeat every 99 px. |
+| settings | [Screen and Video](https://www.youtube.com/watch?v=baCpOEqBMSA&t=150s) | The [Settings directory](https://www.tomsguide.com/how-to/how-to-change-your-psn-name) uses a centered list of eight local categories and a white focus outline. Details retain the sidebar and 99 px row spacing. |
 | sound | Settings | Two local sliders use the same thin outline, dividers and help area. No separate sound frame in the study. |
 | displays | Screen and Video | Local connectors, resolution and refresh settings. Preview uses an empty connector list. |
 | search | [Search](https://www.youtube.com/watch?v=baCpOEqBMSA&t=361s) | Three text tabs, full-width field and four square result columns. Keyboard input occupies the voice shortcut position. |
+| keyboard | [PS5 Search keyboard](https://medium.com/road-to-nextgen-gaming/ps5-user-interface-screenshots-551db45aff5d) | The English keyboard sits below the field and shifts results down by 441 px. Suggestions come from the local catalog. |
 | hub | Game page and [trophy guide](https://www.playstation.com/en-au/support/games/how-to-earn-trophies-on-playstation--consoles/) | Full game artwork with a list of local actions and Steam data. Open explicitly from Options. No extra menu below Play. |
 | control | [Control Center](https://www.playstation.com/en-us/support/games/customize-ps5-control-center/) | Bottom icon row with inverted selection. Cards appear only when local sources are available. |
 | control-live | [Activity cards](https://www.youtube.com/watch?v=7TBPrYJDoDE&t=208s) | Cards expand upward over 220 ms. First column at x 84. Focused size 446 × 535, peers 365 × 405. Baseline near 907. |

@@ -56,8 +56,9 @@ Both libraries offer alphabetical order in either direction and recently
 opened items. Games also offers Most played using locally cached Steam
 playtime. Games without known playtime sort after those with recorded hours.
 
-Each tab remembers its selection for the session. Back from Settings returns
-to the previous library or Home tile.
+Each tab remembers its selection for the session. Open a Settings category
+with Enter, Cross/A, Right, or a click. Back returns to the category list.
+Press Back again to return to the previous library or Home tile.
 
 ## Game Hubs and collections
 
@@ -116,7 +117,23 @@ between Games, Apps, and Captures. Search captures by game, filename or
 type. Words can appear in any order. Back from a screenshot returns to
 the same search result. Search remembers your query, tab and position in
 each tab for the session. Use Square, X, F8, Delete or Clear to start over.
-Options or Menu opens the on-screen keyboard.
+Press Up from the top row of results to focus the search field. Select it
+to open the on-screen keyboard, or click the field. Options or Menu also
+opens it directly. Type with a physical keyboard at any time in Search.
+
+| Controller | Keyboard | On-screen keyboard action |
+| --- | --- | --- |
+| D-pad and Cross/A | Arrows and Enter | Choose a key or suggestion |
+| Triangle/Y | F6 or Space | Insert a space |
+| Square/X | F8 or Backspace | Delete the character before the cursor |
+| L1/R1 | Shift+Tab / Tab | Move the text cursor |
+| L2 | Select ⇧ | Toggle uppercase |
+| R3 | F10 | Cycle letters, symbols and accents |
+| R2 or Options | Menu or select Done | Return to results |
+| Circle/B | Esc | Return to the search field |
+
+Select ••• for more symbols. Selecting a suggestion fills the field and
+returns to results. Select a result separately to open it.
 
 During playback, Cross/A toggles pause, Circle/B exits, and D-pad Left/Right
 seeks. Returning Home pauses the player. Switcher resumes it.
@@ -143,7 +160,8 @@ The Hub remembers the last card during the session.
 
 | Controller | Keyboard | Action |
 | --- | --- | --- |
-| Triangle / Y or Up from the top row | F6 or Up | Focus the toolbar |
+| D-pad Up | Up | Move up one row, then return to the carousel from the top row or toolbar |
+| Triangle / Y | F6 | Focus the toolbar |
 | Options or R3 | Menu or F10 | Start editing or save changes |
 | Cross / A or Square / X in edit mode | Enter or F8 | Pick up or place a widget |
 | D-pad | Arrows | Move the selection or the picked-up widget |

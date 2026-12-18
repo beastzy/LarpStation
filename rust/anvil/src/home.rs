@@ -12,6 +12,7 @@ mod native;
 mod notifications;
 mod scene;
 mod search_keyboard;
+mod settings_icons;
 mod services;
 mod status;
 pub(crate) mod updates;
@@ -206,6 +207,7 @@ pub struct Home {
     last_frame_time: Option<Instant>,
     search: String,
     search_selection: usize,
+    search_field: bool,
     search_page: SearchTab,
     saved_search: Option<String>,
     search_positions: [usize; 3],
@@ -349,6 +351,7 @@ impl Home {
             last_frame_time: None,
             search: String::new(),
             search_selection: 0,
+            search_field: false,
             search_page: SearchTab::Games,
             saved_search: None,
             search_positions: [0; 3],
@@ -731,8 +734,9 @@ impl Home {
     }
 
     fn restore_search_position(&mut self) {
-        self.search_selection = self.search_positions[self.search_page as usize]
-            .min(self.search_indices().len().saturating_sub(1));
+        let count = self.search_indices().len();
+        self.search_selection = self.search_positions[self.search_page as usize].min(count.saturating_sub(1));
+        self.search_field = self.search_keyboard.is_some() || count == 0;
         self.changed();
     }
 
@@ -1270,15 +1274,7 @@ impl Home {
         if let Some(action) = self.press_update_password(sym, true) {
             return action;
         }
-        let was_search = matches!(self.overlay, Overlay::Search | Overlay::Hubs);
-        let action = self.press(sym);
-        if !was_search && self.overlay == Overlay::Search
-            && self.search.is_empty() && self.search_selection == 0
-        {
-            self.search_keyboard = Some(search_keyboard::SearchKeyboard::default());
-            self.changed();
-        }
-        action
+        self.press(sym)
     }
 
     pub fn press(&mut self, sym: Keysym) -> HomeAction {
@@ -1364,6 +1360,9 @@ impl Home {
             return HomeAction::None;
         }
         if self.overlay == Overlay::Search {
+            if let Some(action) = self.press_search_keyboard(sym) {
+                return action;
+            }
             if matches!(sym, Keysym::Tab | Keysym::ISO_Left_Tab) {
                 let tabs = search_tabs();
                 let pos = tabs.iter().position(|t| t.0 == self.search_page).unwrap_or(0);
@@ -1376,12 +1375,23 @@ impl Home {
                 self.query_changed();
                 return HomeAction::None;
             }
-            if let Some(action) = self.press_search_keyboard(sym) {
-                return action;
+            let field = self.search_field;
+            if sym == Keysym::Menu || (matches!(sym, Keysym::Return | Keysym::KP_Enter)
+                && (field || self.search_indices().is_empty()))
+            {
+                self.open_search_keyboard();
+                return HomeAction::None;
             }
-            if sym == Keysym::Menu {
-                self.search_keyboard = Some(search_keyboard::SearchKeyboard::default());
+            if sym == Keysym::Up && self.search_selection < SEARCH_COLUMNS {
+                self.search_field = true;
                 self.changed();
+                return HomeAction::None;
+            }
+            if field && matches!(sym, Keysym::Down | Keysym::Left | Keysym::Right | Keysym::Up) {
+                if sym == Keysym::Down && !self.search_indices().is_empty() {
+                    self.search_field = false;
+                    self.changed();
+                }
                 return HomeAction::None;
             }
             let edit = match sym {
@@ -1561,6 +1571,7 @@ impl Home {
             }
             if visual::Rect(1000., 75., 82., 54.).contains(x, y) && !self.search.is_empty() {
                 self.search.clear();
+                self.search_keyboard = self.search_keyboard.map(|_| Default::default());
                 self.query_changed();
                 return HomeAction::None;
             }
@@ -1568,8 +1579,10 @@ impl Home {
                 return HomeAction::None;
             }
             let first = self.selected() / GRID_CAPACITY * GRID_CAPACITY;
-            if let Some(i) = (0..GRID_CAPACITY).find(|&i| search_cell(i).contains(x, y)) {
+            if let Some(i) = (0..GRID_CAPACITY).find(|&i| self.result_rect(i).contains(x, y)) {
                 if first + i < self.search_indices().len() {
+                    self.search_keyboard = None;
+                    self.search_field = false;
                     self.set_selected(first + i);
                     return self.activate();
                 }
@@ -1616,8 +1629,15 @@ impl Home {
             return self.click_library(layout, x, y);
         }
         if self.page == Page::Settings {
-            if let Some(index) = (0..SETTINGS.len()).find(|index| layout.category(*index).contains(x, y)) {
+            if !self.settings_options {
+                if let Some(index) = (0..SETTINGS.len()).find(|i| layout.settings_row(*i).contains(x, y)) {
+                    self.select_category(index);
+                    self.settings_options = true;
+                    self.changed();
+                }
+            } else if let Some(index) = (0..SETTINGS.len()).find(|index| layout.category(*index).contains(x, y)) {
                 self.select_category(index);
+                self.settings_options = true;
                 self.changed();
             } else if let Some(index) =
                 (0..SETTINGS[self.category].1.len()).find(|index| layout.setting(*index).contains(x, y))
@@ -1790,12 +1810,12 @@ impl Home {
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
             "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
-            | "displays" | "create" | "search" | "library" | "header" => Page::Games,
+            | "displays" | "create" | "search" | "keyboard" | "library" | "header" => Page::Games,
             "apps" | "app-library" => Page::Apps,
             "settings" | "sound" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, search, settings, sound, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, search, keyboard, settings, sound, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1828,6 +1848,10 @@ impl Home {
             }
             "library" | "app-library" => self.open_library(),
             "search" => self.open_search(),
+            "keyboard" => {
+                self.open_search();
+                self.open_search_keyboard();
+            }
             "header" => {
                 self.game = usize::from(!self.games.is_empty());
                 self.load_welcome_preview();
@@ -2077,16 +2101,23 @@ impl Home {
         Ok(())
     }
 
+    fn result_rect(&self, i: usize) -> visual::Rect {
+        let mut rect = search_cell(i);
+        if self.search_keyboard.is_some() { rect.1 += search_keyboard::RESULTS_SHIFT; }
+        rect
+    }
+
     fn paint_search(&mut self, cr: &Context) -> Result<(), cairo::Error> {
         let indices = self.search_indices();
         let start = self.search_selection / GRID_CAPACITY * GRID_CAPACITY;
         self.paint_search_header(cr, indices.len())?;
         for (i, &index) in indices.iter().skip(start).take(GRID_CAPACITY).enumerate() {
             let (title, art) = self.search_result(index);
-            self.paint_search_tile(cr, search_cell(i), art.as_deref(), &title,
-                start + i == self.search_selection && self.search_keyboard.is_none())?;
+            if self.search_keyboard.is_some() && i >= SEARCH_COLUMNS { break; }
+            self.paint_search_tile(cr, self.result_rect(i), art.as_deref(), &title,
+                start + i == self.search_selection && !self.search_field)?;
         }
-        self.paint_search_keys(cr)
+        self.paint_search_keyboard(cr)
     }
 
     fn search_result(&self, index: usize) -> (String, Option<PathBuf>) {
@@ -2107,24 +2138,43 @@ impl Home {
             label(cr, title, (x + 9., y + 30.), 21., 350,
                 if active || self.high_contrast { white } else { (0.63, 0.64, 0.67) }, Align::Left);
         }
-        rounded(cr, 113., 75., 999., 54., 3.);
-        cr.set_source_rgba(0., 0., 0., 0.16);
-        cr.fill_preserve()?;
-        cr.set_line_width(1.5);
-        cr.set_source_rgba(1., 1., 1., if self.search_keyboard.is_some() { 1. } else { 0.42 });
+        let field = visual::Rect(115., 78., 992., 48.);
+        field.fill(cr, 1., (0., 0., 0., 0.28))?;
+        cr.set_source_rgba(1., 1., 1., 0.4);
+        cr.rectangle(115., 125., 992., 1.);
+        cr.rectangle(1118., 125., 48., 1.);
+        cr.fill()?;
+        if (self.search_field || count == 0) && self.search_keyboard.is_none() {
+            visual::settings_highlight(cr, field, self.high_contrast)?;
+        }
+        self.icon(cr, "icons/search.png", (128., 89., 26., 26.))?;
+        cr.set_source_rgb(0.95, 0.96, 1.);
+        cr.set_line_width(1.6);
+        rounded(cr, 1126., 92., 31., 20., 2.);
         cr.stroke()?;
-        self.icon(cr, "icons/search.png", (125., 85., 34., 34.))?;
+        for row in 0..2 {
+            for col in 0..5 {
+                cr.rectangle(1130. + 5. * f64::from(col), 96. + 4. * f64::from(row), 2.5, 2.);
+            }
+        }
+        cr.rectangle(1134., 105., 15., 2.);
+        cr.fill()?;
         if self.search.is_empty() {
             let hint = match self.search_page {
                 SearchTab::Games => "Search your games",
                 SearchTab::Apps => "Search your apps",
                 SearchTab::Captures => "Search screenshots and recordings",
             };
-            label(cr, hint, (164., 109.), 20., 350, (0.75, 0.76, 0.80), Align::Left);
+            if self.search_keyboard.is_some() {
+                label(cr, "│", (160., 109.), 20., 350, white, Align::Left);
+            }
+            label(cr, hint, (169., 109.), 20., 350, (0.75, 0.76, 0.80), Align::Left);
         } else {
-            native::short_label(cr, &self.search, (164., 109.), 825., 20., 350);
+            native::short_label(cr, &self.query_with_caret(), (164., 109.), 825., 20., 350);
             label(cr, "Clear", (1040., 109.), 16., 450, white, Align::Center);
         }
+        cr.save()?;
+        if self.search_keyboard.is_some() { cr.translate(0., search_keyboard::RESULTS_SHIFT); }
         if count == 0 {
             let message = match self.search_page {
                 SearchTab::Games => "No games found",
@@ -2141,16 +2191,37 @@ impl Home {
             label(cr, &format!("{} / {count}", self.search_selection + 1), (1164., 160.),
                 18., 350, white, Align::Right);
         }
-        Ok(())
+        cr.restore()
     }
 
-    fn paint_search_keys(&self, cr: &Context) -> Result<(), cairo::Error> {
-        if self.search_keyboard.is_some() {
-            visual::paint_hub_panel(cr, visual::Rect(705., 150., 502., 320.), 24.)?;
-        }
-        self.paint_search_keyboard(cr)?;
-        Ok(())
+    pub(crate) fn text_keyboard_open(&self) -> bool {
+        matches!(self.overlay, Overlay::Search | Overlay::Hubs) && self.search_keyboard.is_some()
     }
+}
+
+#[test]
+fn settings_directory_opens_details_without_activating_actions() {
+    let mut home = Home::new_before_catalog();
+    home.intro.done = true;
+    home.swap_confirm = false;
+    home.open_page(Page::Settings);
+    home.press_gamepad(Keysym::Down);
+    assert_eq!(home.category, 1);
+    assert!(!home.settings_options);
+    assert!(matches!(home.press_gamepad(Keysym::Return), HomeAction::None));
+    assert!(home.settings_options);
+    home.press(Keysym::Escape);
+    assert!(!home.settings_options && home.page == Page::Settings);
+    let layout = Layout { height: home.view_height };
+    for i in 0..SETTINGS.len() {
+        let visual::Rect(x, y, w, h) = layout.settings_row(i);
+        assert!(matches!(home.click((x + w/2.) / DESIGN_WIDTH, (y + h/2.) / layout.height), HomeAction::None));
+        assert_eq!(home.category, i);
+        assert!(home.settings_options);
+        home.press(Keysym::Escape);
+    }
+    home.press(Keysym::Escape);
+    assert_eq!(home.page, Page::Games);
 }
 
 #[test]

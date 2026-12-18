@@ -741,7 +741,7 @@ impl Scene {
             );
             return elements;
         }
-        if home.page != Page::Settings && self.settings.snapshot.is_some() {
+        if home.page != Page::Settings && self.settings.groups.is_some() {
             self.settings = Default::default();
         }
 
@@ -1708,22 +1708,22 @@ mod tests {
             elements.iter().map(|e| (e.id().clone(), e.current_commit())).collect::<Vec<_>>()
         };
         let before = frame(&mut home);
-        assert_eq!(before.len(), 11); // keyboard shortcut, header, eight results, background
+        assert_eq!(before.len(), 10); // header, eight results, background
         home.press_inner(Keysym::Right);
         let after = frame(&mut home);
+        assert_ne!(before[1], after[1]);
         assert_ne!(before[2], after[2]);
-        assert_ne!(before[3], after[3]);
-        assert_eq!(before[4..], after[4..]);
+        assert_eq!(before[3..], after[3..]);
         home.press_inner(Keysym::Menu);
         let keys = frame(&mut home);
         home.press_inner(Keysym::Right);
         let moved = frame(&mut home);
         assert_ne!(keys[0], moved[0]);
-        assert_eq!(keys[2..], moved[2..]);
+        assert_eq!(keys[1..], moved[1..]); // Grid, header, results and background are unchanged.
         home.press_inner(Keysym::Menu);
         home.press_inner(Keysym::Down);
         home.press_inner(Keysym::Down);
-        assert_eq!(frame(&mut home).len(), 5);
+        assert_eq!(frame(&mut home).len(), 4);
     }
 
     #[test]

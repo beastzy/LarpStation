@@ -19,6 +19,7 @@ use smithay::{
 };
 
 const GAMEPAD: u32 = 0x0000_2000;
+const GAMEPAD_AXIS_MOTION: u32 = 0x650;
 const GAMEPAD_BUTTON_DOWN: u32 = 0x651;
 const GAMEPAD_BUTTON_UP: u32 = 0x652;
 const GAMEPAD_ADDED: u32 = 0x653;
@@ -105,6 +106,9 @@ impl ButtonGesture {
 }
 
 fn dispatch<B: Backend>(state: &mut AnvilState<B>, action: PadAction) {
+    if matches!(action, PadAction::Key(Keysym::F23 | Keysym::F24)) && !state.home.text_keyboard_open() {
+        return;
+    }
     if state.home.wake_welcome() { return; }
     let action = match action {
         PadAction::Control => HomeAction::ToggleControl,
@@ -147,8 +151,17 @@ struct GamepadEvent {
     button: u8,
 }
 
+// SDL_GamepadAxisEvent shares its header and axis offset with GamepadEvent.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct AxisEvent {
+    header: [u8; 24],
+    value: i16,
+}
+
 #[repr(C, align(8))]
 union Event {
+    axis: AxisEvent,
     gamepad: GamepadEvent,
     bytes: [u8; 128],
 }
@@ -170,7 +183,25 @@ extern "C" {
     fn SDL_PollEvent(event: *mut Event) -> bool;
 }
 
+// Separate press/release thresholds keep a held trigger from repeating.
+#[derive(Default)]
+struct Triggers([bool; 2]);
+
+impl Triggers {
+    fn motion(&mut self, index: usize, value: i32, max: i32) -> Option<Keysym> {
+        let held = &mut self.0[index];
+        if value <= max / 3 {
+            *held = false;
+        } else if !*held && value >= max - max / 3 {
+            *held = true;
+            return Some([Keysym::F23, Keysym::F24][index]);
+        }
+        None
+    }
+}
+
 struct Pad {
+    triggers: Triggers,
     handle: NonNull<c_void>,
     held_on_open: u32,
     guide: ButtonGesture,
@@ -209,10 +240,10 @@ impl Gamepads {
         mut on_action: impl FnMut(PadAction),
     ) -> bool {
         let mut devices_changed = false;
-        let mut event = Event { bytes: [0; 128] };
-        while unsafe { SDL_PollEvent(&mut event) } {
+        let mut raw = Event { bytes: [0; 128] };
+        while unsafe { SDL_PollEvent(&mut raw) } {
             // These SDL gamepad events all begin with the type and instance ID.
-            let event = unsafe { event.gamepad };
+            let event = unsafe { raw.gamepad };
             match event.kind {
                 GAMEPAD_ADDED => {
                     let identity = unsafe {
@@ -240,6 +271,7 @@ impl Gamepads {
                                 PathBuf::from(std::ffi::OsStr::from_bytes(unsafe { CStr::from_ptr(path) }.to_bytes()))
                             });
                             entry.insert(Pad {
+                                triggers: Triggers::default(),
                                 path,
                                 handle: pad,
                                 held_on_open,
@@ -256,6 +288,16 @@ impl Gamepads {
                     if let Some(pad) = self.0.remove(&event.instance) {
                         unsafe { SDL_CloseGamepad(pad.handle.as_ptr()) };
                         devices_changed = true;
+                    }
+                }
+                GAMEPAD_AXIS_MOTION if matches!(event.button, 4 | 5) => {
+                    let Some(pad) = self.0.get_mut(&event.instance) else { continue };
+                    let value = i32::from(unsafe { raw.axis.value });
+                    let index = usize::from(event.button - 4);
+                    if let Some(key) = pad.triggers.motion(index, value, i32::from(i16::MAX)) {
+                        if menu && !native.ids.contains(&pad.identity) {
+                            on_action(PadAction::Key(key));
+                        }
                     }
                 }
                 GAMEPAD_BUTTON_DOWN | GAMEPAD_BUTTON_UP => {
@@ -511,5 +553,19 @@ mod tests {
         assert!(matches!(guide.tick(start + HOLD), Some(PadAction::Home)));
         assert!(guide.tick(start + HOLD * 2).is_none());
         assert!(guide.button(false, start + HOLD * 2).is_none());
+    }
+}
+
+#[test]
+fn keyboard_triggers_do_not_repeat_when_held() {
+    for max in [255, 1023, 32767] {
+        let mut triggers = Triggers::default();
+        assert_eq!(triggers.motion(0, max, max), Some(Keysym::F23));
+        assert_eq!(triggers.motion(1, max, max), Some(Keysym::F24));
+        for value in [max, max/2, max, 0] {
+            assert!(triggers.motion(0, value, max).is_none());
+        }
+        assert_eq!(triggers.motion(0, max, max), Some(Keysym::F23));
+        assert!(triggers.motion(1, max, max).is_none());
     }
 }

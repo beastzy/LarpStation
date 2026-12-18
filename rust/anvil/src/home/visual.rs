@@ -20,12 +20,14 @@ pub(super) const WELCOME_DURATION: f64 = 6.0;
 pub(super) const ENTRANCE_DURATION: f64 = 2.66;
 const TRAVEL_END: f64 = 1.70;
 const EXPAND_START: f64 = 1.16;
+const LIBRARY_BLACK: (f64, f64, f64, f64) = (3. / 255., 4. / 255., 8. / 255., 1.);
 const WHITE: (f64, f64, f64) = (1.0, 1.0, 1.0);
 const GREY: (f64, f64, f64) = (0.60, 0.60, 0.60);
 const TAB_GREY: (f64, f64, f64) = (0.55, 0.58, 0.61);
 // All Home geometry is in 2880-wide design units (1.5 per 1080p pixel).
-pub(super) const TILE: f64 = 159.;
-pub(super) const SELECTED: f64 = 252.;
+const TILE_SCALE: f64 = 1.15;
+pub(super) const TILE: f64 = 159. * TILE_SCALE;
+pub(super) const SELECTED: f64 = 252. * TILE_SCALE;
 const GAP: f64 = 12.;
 const FOCUS_GAP: f64 = 24.;
 const FIRST: f64 = 258.;
@@ -36,7 +38,7 @@ pub(super) const CAROUSEL_TITLE_HEIGHT: f64 = 66.0;
 const CAROUSEL_TITLE_BASELINE: f64 = 51.0;
 
 pub(super) fn carousel_title_position(Rect(x, y, size, _): Rect, growth: f64) -> (f64, f64, f64) {
-    let top = y + TILE + 61. - CAROUSEL_TITLE_BASELINE;
+    let top = y + TILE + (SELECTED - TILE) / 2. + 14.5 - CAROUSEL_TITLE_BASELINE;
     (x + size + FOCUS_GAP, top, ((growth - 0.78) / 0.22).clamp(0.0, 1.0))
 }
 
@@ -300,6 +302,10 @@ impl Layout {
         self.y(1514.)
     }
 
+    pub(super) fn settings_row(self, index: usize) -> Rect {
+        Rect(444., self.y(308. + 164. * index as f64), 1992., self.y(164.))
+    }
+
     pub(super) fn category(self, index: usize) -> Rect {
         Rect(253.5, self.y(308. + 181. * index as f64), 610.5, self.y(180.))
     }
@@ -436,6 +442,9 @@ impl Home {
             ^ (u64::from(self.library.open) << 3)
             ^ (u64::from(self.high_contrast) << 4)
             ^ self.header_art_revision.rotate_left(23)
+            ^ if self.page == Page::Settings && self.settings_options {
+                (self.category as u64 + 1) << 45
+            } else { 0 }
     }
 
     pub(super) fn paint_info(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
@@ -578,6 +587,7 @@ impl Home {
 
     pub(super) fn header_content(&self) -> HeaderContent {
         HeaderContent {
+            settings_title: if self.settings_options { SETTINGS[self.category].0 } else { "Settings" },
             page: self.page,
             header_page: self.header_page(),
             library_open: self.library.open,
@@ -597,6 +607,7 @@ impl Home {
 }
 
 pub(super) struct HeaderContent {
+    settings_title: &'static str,
     page: Page,
     header_page: Page,
     library_open: bool,
@@ -615,7 +626,7 @@ impl HeaderContent {
         mut load: impl FnMut(&std::path::Path) -> Option<cairo::ImageSurface>,
     ) -> Result<(), cairo::Error> {
         if self.page == Page::Settings && self.header_focus.is_none() {
-            label(cr, "Settings", (145., layout.y(167.)), layout.font(66.), 400, WHITE, Align::Left);
+            label(cr, self.settings_title, (145., layout.y(193.)), layout.font(73.), 350, WHITE, Align::Left);
             return Ok(());
         }
         let menu_scale = self.menu_size / 1.3;
@@ -623,7 +634,7 @@ impl HeaderContent {
             let side = layout.font(134.);
             let cy = layout.y(146.);
             let tile = Rect(130. - side / 2., cy - side / 2., side, side);
-            paint_hub_panel(cr, tile, 18.)?;
+            tile.fill(cr, 18., LIBRARY_BLACK)?;
             if let Some(icon) = load(&self.search.with_file_name("game-library.png")) {
                 let size = side * 1.52;
                 image(cr, &icon, (130. - size / 2., cy - size / 2., size, size), false)?;
@@ -791,7 +802,8 @@ impl Home {
                 )?;
             }
         } else {
-            hub_panel_gradient(cr, rect)?;
+            let (r, g, b, _) = LIBRARY_BLACK;
+            cr.set_source_rgb(r, g, b);
             cr.paint()?;
             let icon_size = size * (1.70 + 0.06 * ring);
             let inset = (size - icon_size) / 2.0;
@@ -834,6 +846,7 @@ impl Home {
             settings_highlight(cr, rect, self.high_contrast)?;
         }
         self.paint_settings_groups(cr, layout)?;
+        if !self.settings_options { return Ok(()); }
         self.paint_settings_help(cr, layout)?;
         self.paint_settings_options(cr, layout, &self.settings_values())?;
         self.paint_scale_menu(cr, layout)
@@ -841,7 +854,7 @@ impl Home {
 
     pub(super) fn settings_focus_rect(&self, layout: Layout) -> Option<Rect> {
         self.header_focus.is_none().then(|| {
-            if self.settings_options { layout.setting(self.setting) } else { layout.category(self.category) }
+            if self.settings_options { layout.setting(self.setting) } else { layout.settings_row(self.category) }
         })
     }
 
@@ -850,7 +863,21 @@ impl Home {
     }
 
     pub(super) fn paint_settings_groups(&self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
-        if self.settings_options || self.header_focus.is_some() {
+        if !self.settings_options {
+            for (index, (group, _)) in SETTINGS.iter().enumerate() {
+                let Rect(x, y, w, h) = layout.settings_row(index);
+                if index > 0 {
+                    cr.set_source_rgba(1., 1., 1., 0.115);
+                    cr.rectangle(x + 43., y, w - 86., 1.5);
+                    cr.fill()?;
+                }
+                super::settings_icons::paint(cr, index, x + 74., y + h / 2., layout.font(62.))?;
+                label(cr, group, (x + 146., y + h / 2. + layout.y(18.)),
+                    layout.font(49.), 350, WHITE, Align::Left);
+            }
+            return Ok(());
+        }
+        {
             let Rect(x,y,w,h) = layout.category(self.category);
             rounded(cr,x,y,w,h,6.);
             cr.set_source_rgba(1.,1.,1., if self.high_contrast { 0.22 } else { 0.08 });
@@ -898,6 +925,17 @@ impl Home {
                 WHITE,
                 Align::Left,
             );
+            if matches!((self.category, index), (4 | 7, 0..=1)) {
+                let on = values[index] == "On";
+                let y = row.1 + row.3 / 2.;
+                rounded(cr, 2546., y - 19., 100., 38., 19.);
+                cr.set_source_rgba(1., 1., 1., if on { 0.64 } else { 0.21 });
+                cr.fill()?;
+                cr.arc(if on { 2627. } else { 2565. }, y, 24., 0., TAU);
+                cr.set_source_rgb(1., 1., 1.);
+                cr.fill()?;
+                continue;
+            }
             if self.category == 6 {
                 let x = 1710.;
                 let y = baseline - layout.y(22.);
@@ -909,6 +947,9 @@ impl Home {
                         cr.fill()?;
                     }
                 }
+                cr.arc(x + level * 715., y + layout.y(4.5), 13., 0., TAU);
+                cr.set_source_rgb(1., 1., 1.);
+                cr.fill()?;
             }
             label(
                 cr,
@@ -1303,7 +1344,7 @@ mod carousel_motion_tests {
     use super::*;
 
     #[test]
-    fn both_library_tiles_use_the_hub_gradient_behind_the_glyph() {
+    fn both_library_tiles_use_the_same_black_behind_the_glyph() {
         use cairo::{Format, ImageSurface};
 
         let mut home = Home::new();
@@ -1318,7 +1359,7 @@ mod carousel_motion_tests {
             let pixels = surface.data().unwrap().to_vec();
             pixels
         };
-        let gradient = render(&mut |cr| paint_hub_panel(cr, tile, 34.));
+        let black = render(&mut |cr| tile.fill(cr, 34., LIBRARY_BLACK));
         let pixel = |pixels: &[u8], x: usize, y: usize| {
             let offset = (y * 320 + x) * 4;
             u32::from_ne_bytes(pixels[offset..offset + 4].try_into().unwrap())
@@ -1328,7 +1369,7 @@ mod carousel_motion_tests {
             for growth in [0., 1.] {
                 let actual = render(&mut |cr| home.paint_tile_body(cr, tile, None, growth));
                 for point in [(0, 0), (40, 40), (275, 270)] {
-                    assert_eq!(pixel(&actual, point.0, point.1), pixel(&gradient, point.0, point.1));
+                    assert_eq!(pixel(&actual, point.0, point.1), pixel(&black, point.0, point.1));
                 }
                 assert!(actual.chunks_exact(4).any(|pixel| pixel == [255; 4]));
             }
@@ -1340,14 +1381,15 @@ mod carousel_motion_tests {
         let layout = Layout { height: 1620. };
         let pose = CarouselPose::resting(0);
         let mut games = layout.tiles(pose, 4, None);
-        for (x, side) in [(172., 168.), (356., 106.), (470., 106.)] {
+        for (x, side) in [(172., 193.2), (381.2, 121.9), (511.1, 121.9)] {
             let (_, Rect(left, top, w, h), _) = games.next().unwrap();
-            assert_eq!((left, top, w, h), (x * 1.5, 189., side * 1.5, side * 1.5));
+            assert!((left - x * 1.5).abs() < 1e-6 && (w - side * 1.5).abs() < 1e-6);
+            assert_eq!((top, h), (189., w));
         }
         for index in 0..SLOTS {
             let (_, Rect(x, _, size, _), _) = layout.tiles(CarouselPose::resting(index), SLOTS - 1, None)
                 .find(|(i, _, _)| *i == index).unwrap();
-            assert_eq!((x, size), (FIRST, SELECTED));
+            assert!((x - FIRST).abs() < 1e-6 && size == SELECTED);
         }
         let (play, more) = layout.buttons();
         assert_eq!((play.0, play.2, more.0), (258., 501., 783.));
@@ -1374,7 +1416,7 @@ mod carousel_motion_tests {
                 let pose = CarouselPose::resting(selection);
                 let (_, Rect(x, y, size, h), _) = layout.tiles(pose, SLOTS - 1, None)
                     .find(|(i, _, _)| *i == selection).unwrap();
-                assert_eq!((x, size, h), (258., 252., 252.));
+                assert!((x - 258.).abs() < 1e-6 && size == SELECTED && h == SELECTED);
                 assert!(y + size < layout.buttons().0.1);
             }
         }
@@ -1388,7 +1430,11 @@ mod carousel_motion_tests {
         let tiles: Vec<_> = layout.tiles(CarouselPose::resting(1), 3, None)
             .map(|(_, Rect(x, _, side, _), _)| (x / 1.5, side / 1.5))
             .collect();
-        assert_eq!(tiles, [(50., 106.), (172., 168.), (356., 106.), (470., 106.)]);
+        let expected = [(34.1, 121.9), (172., 193.2), (381.2, 121.9), (511.1, 121.9)];
+        assert_eq!(tiles.len(), expected.len());
+        for ((x, side), (left, size)) in tiles.into_iter().zip(expected) {
+            assert!((x - left).abs() < 1e-6 && (side - size).abs() < 1e-6);
+        }
     }
 
     #[test]

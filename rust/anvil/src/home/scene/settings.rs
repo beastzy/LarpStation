@@ -14,7 +14,7 @@ use crate::home::{
 
 #[derive(Debug, Default)]
 pub(super) struct SettingsLayers {
-    groups: Option<Layer>,
+    pub(super) groups: Option<Layer>,
     help: Option<Layer>,
     options: Option<Layer>,
     highlight: Option<Layer>,
@@ -22,7 +22,7 @@ pub(super) struct SettingsLayers {
     update_screen: Option<Layer>,
     update_sheen: Option<Layer>,
     sheen_started: Option<Instant>,
-    pub(super) snapshot: Option<(u64, u64)>,
+    snapshot: Option<(u64, u64)>,
     category: Option<usize>,
     values: Vec<String>,
     revision: u64,
@@ -75,7 +75,7 @@ impl Scene {
         layers.update_screen = None;
 
         let snapshot = (home.version, minute);
-        if layers.snapshot != Some(snapshot) {
+        if home.settings_options && layers.snapshot != Some(snapshot) {
             let values = home.settings_values();
             if layers.category != Some(home.category) || layers.values != values {
                 layers.revision = layers.revision.wrapping_add(1);
@@ -100,7 +100,11 @@ impl Scene {
                 |cr| home.paint_scale_menu(cr, layout),
             );
         }
-        let group_bounds = output.region(246., layout.y(300.), 925., layout.height);
+        let group_bounds = if home.settings_options {
+            output.region(246., layout.y(300.), 925., layout.height)
+        } else {
+            output.region(435., layout.y(300.), 2455., layout.y(1630.))
+        };
         output.add(
             elements,
             renderer,
@@ -108,36 +112,38 @@ impl Scene {
             group_bounds,
             1,
             false,
-            Revision::fixed(home.category as u64, u64::from(home.settings_options || home.header_focus.is_some())
-                | u64::from(home.high_contrast) << 1),
+            Revision::fixed(if home.settings_options { home.category as u64 } else { u64::MAX },
+                u64::from(home.high_contrast)),
             1.,
             0.,
             |cr| home.paint_settings_groups(cr, layout),
         );
 
-        if home.scale_menu.is_none() {
+        if home.settings_options && home.scale_menu.is_none() {
             let help = output.region(1018., layout.y(1380.), 2695., layout.y(1545.));
-            let key = home.category * 32 + if home.settings_options { home.setting + 1 } else { 0 };
+            let key = home.category * 32 + home.setting + 1;
             output.add(
                 elements, renderer, &mut layers.help, help, 1, false,
                 Revision::fixed(key as u64, u64::from(home.high_contrast)), 1., 0.,
                 |cr| home.paint_settings_help(cr, layout),
             );
         }
-        let Rect(_, y, _, row) = layout.setting(layers.values.len().saturating_sub(1));
-        let option_bounds = output.region(974., layout.y(306.), 2695., y + row + 4.);
-        output.add(
-            elements,
-            renderer,
-            &mut layers.options,
-            option_bounds,
-            1,
-            false,
-            Revision::fixed(layers.revision, u64::from(home.high_contrast)),
-            1.,
-            0.,
-            |cr| home.paint_settings_options(cr, layout, &layers.values),
-        );
+        if home.settings_options {
+            let Rect(_, y, _, row) = layout.setting(layers.values.len().saturating_sub(1));
+            let option_bounds = output.region(974., layout.y(306.), 2695., y + row + 4.);
+            output.add(
+                elements,
+                renderer,
+                &mut layers.options,
+                option_bounds,
+                1,
+                false,
+                Revision::fixed(layers.revision, u64::from(home.high_contrast)),
+                1.,
+                0.,
+                |cr| home.paint_settings_options(cr, layout, &layers.values),
+            );
+        }
         if let Some(rect @ Rect(x, y, width, height)) = home.settings_focus_rect(layout) {
             let bounds = output.region(x - 3., y - 3., x + width + 3., y + height + 3.);
             output.add(

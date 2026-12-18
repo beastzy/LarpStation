@@ -41,6 +41,10 @@ const MENU: u8 = 2;
 const RED: u8 = 3;
 const EV_KEY: c_uint = 1;
 const EV_ABS: c_uint = 3;
+const ABS_Z: c_uint = 2;
+const ABS_RZ: c_uint = 5;
+const BTN_TL2: c_uint = 0x138;
+const BTN_TR2: c_uint = 0x139;
 const ABS_HAT0X: c_uint = 0x10;
 const ABS_HAT0Y: c_uint = 0x11;
 const BTN_SOUTH: c_uint = 0x130;
@@ -69,11 +73,15 @@ extern "C" {
     fn libevdev_get_id_product(dev: *const c_void) -> c_int;
     fn libevdev_has_event_code(dev: *const c_void, kind: c_uint, code: c_uint) -> c_int;
     fn libevdev_get_event_value(dev: *const c_void, kind: c_uint, code: c_uint) -> c_int;
+    fn libevdev_get_abs_minimum(dev: *const c_void, code: c_uint) -> c_int;
+    fn libevdev_get_abs_maximum(dev: *const c_void, code: c_uint) -> c_int;
     fn libevdev_grab(dev: *mut c_void, mode: c_int) -> c_int;
     fn libevdev_next_event(dev: *mut c_void, flags: c_uint, event: *mut InputEvent) -> c_int;
 }
 
 struct Pad {
+    triggers: super::Triggers,
+    trigger_max: [i32; 2],
     dev: NonNull<c_void>,
     file: File,
     more_events: bool,
@@ -114,7 +122,17 @@ impl Pad {
             unsafe { libevdev_free(dev) };
             return None;
         }
+        // Prefer digital trigger events where available. Ignore signed stick axes.
+        let trigger_max = [(ABS_Z, BTN_TL2), (ABS_RZ, BTN_TR2)].map(|(axis, button)| {
+            if !gamepad || has(button) || unsafe { libevdev_has_event_code(dev, EV_ABS, axis) } == 0
+                || unsafe { libevdev_get_abs_minimum(dev, axis) } != 0 {
+                return 0;
+            }
+            unsafe { libevdev_get_abs_maximum(dev, axis) }
+        });
         Some(Self {
+            triggers: super::Triggers::default(),
+            trigger_max,
             dev: NonNull::new(dev)?,
             hardware, gamepad, capture_keys,
             file,
@@ -207,6 +225,15 @@ impl Pad {
                         send(action);
                     }
                 }
+                (EV_ABS, code @ (ABS_Z | ABS_RZ), value) => {
+                    let index = usize::from(code == ABS_RZ);
+                    let max = self.trigger_max[index];
+                    if max > 0 {
+                        if let Some(key) = self.triggers.motion(index, value, max) {
+                            if self.grabbed && mode == MENU { send(PadAction::Key(key)); }
+                        }
+                    }
+                }
                 (EV_ABS, ABS_HAT0X | ABS_HAT0Y, -1 | 1)
                     if self.grabbed && matches!(mode, MENU | RED) =>
                 {
@@ -274,6 +301,8 @@ fn key(code: c_uint) -> Option<Keysym> {
         0x133 => Keysym::F6, // BTN_NORTH
         0x13d => Keysym::F9, // BTN_THUMBL
         0x13e => Keysym::F10, // BTN_THUMBR
+        BTN_TL2 => Keysym::F23,
+        BTN_TR2 => Keysym::F24,
         BTN_TL => Keysym::ISO_Left_Tab,
         BTN_TR => Keysym::Tab,
         BTN_START => Keysym::Menu,

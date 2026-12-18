@@ -22,7 +22,7 @@ mode=${1:---nested}
 if [ "$#" -gt 0 ]; then shift; fi
 case "$mode" in
     --help|-h)
-        printf '%s\n' 'Usage: start [--nested | --tty | --session-picker | --render-home PATH [welcome|games|apps|header|library|app-library|search|settings|sound|control|control-live|create|hub|collections|gallery|welcome-hub|welcome-open|welcome-edit|showcase|displays] | --version | --build-revision]'
+        printf '%s\n' 'Usage: start [--nested | --tty | --session-picker | --render-home PATH [welcome|games|apps|header|library|app-library|search|keyboard|settings|sound|control|control-live|create|hub|collections|gallery|welcome-hub|welcome-open|welcome-edit|showcase|displays] | --version | --build-revision]'
         exit 0 ;;
     --render-home|--version|--build-revision)
         [ -x "$compositor" ] || die 'Build PS5-WC first with ./build-rust --locked.'

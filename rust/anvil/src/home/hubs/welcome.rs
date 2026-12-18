@@ -433,6 +433,7 @@ impl Home {
             match key {
                 Keysym::Left => self.hubs.welcome.tool = Some(tool.saturating_sub(1)),
                 Keysym::Right => self.hubs.welcome.tool = Some((tool + 1).min(3)),
+                Keysym::Up => self.focus_welcome(None),
                 Keysym::Down | Keysym::Escape | Keysym::F6 => self.hubs.welcome.tool = None,
                 _ if confirm => self.activate_tool(tool),
                 _ => return Some(HomeAction::None),
@@ -440,9 +441,9 @@ impl Home {
             self.changed();
         } else if confirm {
             return Some(self.activate_welcome_card(index));
-        } else if key == Keysym::Escape {
+        } else if key == Keysym::Escape || (key == Keysym::Up && (index < 3 || index == LIBRARY_CARD)) {
             self.focus_welcome(None);
-        } else if key == Keysym::F6 || (key == Keysym::Up && (index < 3 || index == LIBRARY_CARD)) {
+        } else if key == Keysym::F6 {
             self.hubs.welcome.tool = Some(0);
             self.changed();
         } else if index == LIBRARY_CARD && key == Keysym::Left {
@@ -1008,6 +1009,25 @@ mod tests {
     }
 
     #[test]
+    fn up_returns_to_carousel_from_top_cards_toolbar_and_library() {
+        let mut home = home();
+        for top in 0..3 {
+            home.focus_welcome(Some(top + 3));
+            home.press_inner(Keysym::Up);
+            assert_eq!(home.hubs.welcome_focus, Some(top));
+            home.press_inner(Keysym::Up);
+            assert!(home.carousel_focused());
+        }
+        home.focus_welcome(Some(LIBRARY_CARD));
+        home.press_inner(Keysym::Up);
+        assert!(home.carousel_focused());
+        home.press_inner(Keysym::F6);
+        assert!(home.welcome_toolbar_active());
+        home.press_inner(Keysym::Up);
+        assert!(home.carousel_focused());
+    }
+
+    #[test]
     fn back_from_library_restores_the_panned_hub() {
         let mut home = home();
         home.focus_welcome(Some(5));
@@ -1038,9 +1058,7 @@ mod tests {
             home.press_inner(Keysym::Return),
             HomeAction::SteamPage(_)
         ));
-        for key in [Keysym::Up, Keysym::Escape, Keysym::Escape] {
-            home.press_inner(key);
-        }
+        home.press_inner(Keysym::Up);
         assert!(home.carousel_focused());
         home.press_inner(Keysym::Down);
         assert_eq!(home.hubs.welcome_focus, Some(1));

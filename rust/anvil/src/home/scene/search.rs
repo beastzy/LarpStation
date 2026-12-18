@@ -2,7 +2,10 @@
 use super::{
     CustomRenderElements, Home, ImportAll, ImportMem, Layer, Layout, Output, Rect, Renderer, Revision,
 };
-use crate::home::{search_cell, GRID_CAPACITY};
+use crate::home::{
+    search_keyboard::{PANEL, RESULTS_SHIFT},
+    GRID_CAPACITY, SEARCH_COLUMNS,
+};
 use std::path::PathBuf;
 
 #[derive(Debug, Default)]
@@ -13,8 +16,23 @@ struct ResultTile {
     layer: Option<Layer>,
 }
 
+#[derive(Debug, PartialEq)]
+struct KeyboardContent {
+    layout: (usize, bool),
+    suggestions: Vec<String>,
+    query: String,
+    tab: crate::home::SearchTab,
+    selection: usize,
+    count: usize,
+    high_contrast: bool,
+    art: u64,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct SearchLayers {
+    focus: Option<Layer>,
+    keyboard_content: Option<KeyboardContent>,
+    content_version: u64,
     header: Option<Layer>,
     keys: Option<Layer>,
     tiles: [ResultTile; GRID_CAPACITY],
@@ -54,33 +72,64 @@ impl SearchLayers {
                     tile.revision = tile.revision.wrapping_add(1);
                 }
             }
+            // Moving the D-pad across the keys only changes the small focus texture.
+            let content = home.search_keyboard.map(|cursor| KeyboardContent {
+                layout: cursor.layout(),
+                suggestions: home.suggestions(),
+                query: home.query_with_caret(),
+                tab: home.search_page,
+                selection: home.search_selection,
+                count: self.count,
+                high_contrast: home.high_contrast,
+                art: home.header_art_revision,
+            });
+            if content.is_none() || content != self.keyboard_content {
+                self.content_version = home.version;
+                self.keyboard_content = content;
+            }
             self.version = Some(home.version);
         }
         let (left, top, scale) = layout.content_fit();
         let x_pos = |x: f64| left + x * scale;
         let y_pos = |y: f64| top + y * scale;
         let keyboard = home.search_keyboard.is_some();
-        let bounds = if keyboard {
-            output.region(x_pos(697.), y_pos(143.), x_pos(1215.), y_pos(479.))
-        } else {
-            output.region(x_pos(1114.), y_pos(72.), x_pos(1169.), y_pos(133.))
-        };
-        output.add(
-            elements,
-            renderer,
-            &mut self.keys,
-            bounds,
-            1,
-            false,
-            Revision::fixed(if keyboard { home.version } else { 0 }, u64::from(keyboard)),
-            1.,
-            0.,
-            |cr| {
-                layout.content_transform(cr);
-                home.paint_search_keys(cr)
-            },
-        );
-        let bottom = if self.count == 0 { 275. } else { 172. };
+        if let (Some(cursor), Some(content)) = (home.search_keyboard, &self.keyboard_content) {
+            let Rect(x, y, w, h) = cursor.focused_rect(PANEL);
+            let focus = output.region(x_pos(x - 1.), y_pos(y - 1.), x_pos(x + w + 1.), y_pos(y + h + 1.));
+            output.add(
+                elements,
+                renderer,
+                &mut self.focus,
+                focus,
+                1,
+                false,
+                Revision::fixed(x.to_bits(), y.to_bits()),
+                1.,
+                0.,
+                |cr| {
+                    layout.content_transform(cr);
+                    cursor.paint_focus(cr, PANEL)
+                },
+            );
+            let Rect(x, y, w, h) = PANEL;
+            let bounds = output.region(x_pos(x - 1.), y_pos(y - 1.), x_pos(x + w + 1.), y_pos(y + h + 1.));
+            output.add(
+                elements,
+                renderer,
+                &mut self.keys,
+                bounds,
+                1,
+                false,
+                Revision::fixed(self.content_version, 0),
+                1.,
+                0.,
+                |cr| {
+                    layout.content_transform(cr);
+                    home.paint_key_grid(cr, &content.suggestions)
+                },
+            );
+        }
+        let bottom = if self.count == 0 { 275. } else { 172. } + if keyboard { RESULTS_SHIFT } else { 0. };
         output.add(
             elements,
             renderer,
@@ -88,7 +137,7 @@ impl SearchLayers {
             output.band(y_pos(18.), y_pos(bottom)),
             1,
             false,
-            Revision::fixed(home.version, 0),
+            Revision::fixed(self.content_version, 0),
             1.,
             0.,
             |cr| {
@@ -98,15 +147,14 @@ impl SearchLayers {
         );
         for (i, tile) in self.tiles.iter_mut().enumerate() {
             let Some((title, path)) = &tile.content else { break };
-            let focused = !keyboard && home.search_selection == first + i;
-            let rect @ Rect(x, y, w, h) = search_cell(i);
-            let bounds = output.region(
-                x_pos(x - 8.),
-                y_pos(y - 8.),
-                x_pos(x + w + 8.),
-                y_pos(y + h + 8.),
-            );
-            let flags = u64::from(focused) | ((home.search_page as u64) << 1) | (u64::from(home.high_contrast) << 3);
+            if keyboard && i >= SEARCH_COLUMNS {
+                break;
+            }
+            let focused = !home.search_field && !keyboard && home.search_selection == first + i;
+            let rect @ Rect(x, y, w, h) = home.result_rect(i);
+            let bounds = output.region(x_pos(x - 8.), y_pos(y - 8.), x_pos(x + w + 8.), y_pos(y + h + 8.));
+            let flags =
+                u64::from(focused) | ((home.search_page as u64) << 1) | (u64::from(home.high_contrast) << 3);
             output.add(
                 elements,
                 renderer,

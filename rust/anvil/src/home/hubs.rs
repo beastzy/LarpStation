@@ -1026,7 +1026,7 @@ impl Home {
                 self.search_keyboard = None;
                 self.hub_back();
             } else if self.search_keyboard.is_some() && self.press_search_keyboard(sym).is_some() {
-                if self.search_keyboard.is_none() && sym == Keysym::Return {
+                if self.search_keyboard.is_none() && matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::F24 | Keysym::Menu) {
                     self.save_collection(entry);
                 }
             } else if matches!(sym, Keysym::Return | Keysym::KP_Enter) {
@@ -1332,13 +1332,14 @@ impl Home {
             return cr.restore();
         }
         if matches!(view, View::Name(_)) {
+            let query = self.query_with_caret();
             pill(
                 cr,
                 Rect(72.0, 235.0, 565.0, 55.0),
                 if self.search.is_empty() {
                     "Collection name"
                 } else {
-                    &self.search
+                    &query
                 },
                 "",
                 true,
