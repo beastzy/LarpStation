@@ -969,8 +969,12 @@ impl Scene {
             moving,
             carousel_alpha,
         );
+        let library_selected = home.library_tile_selected();
         if let Some(previous) = &self.outgoing_tile {
-            if home.page == Page::Games || blend == 0.0 {
+            // Ordinary apps share one wallpaper. Fade on both sides of the library tile.
+            if home.page == Page::Games || blend == 0.0 || library_selected
+                || previous.selection.1 == home.carousel_count()
+            {
                 output.add_element(
                     &mut elements, renderer, &previous.backdrop, (0.0, 0.0),
                     (f64::from(whole.width), f64::from(whole.height)),
@@ -981,7 +985,10 @@ impl Scene {
                 return elements;
             }
         }
-        let backdrop = if home.welcome_selected() {
+        let backdrop = if library_selected {
+            self.render_library_backdrop(home, renderer, &mut elements, output, layout, whole);
+            self.library_background.as_ref()
+        } else if home.welcome_selected() {
             let wallpaper = home.welcome_wallpaper();
             let divisor = wallpaper.as_ref().map_or(2.0, |art| output.backdrop_divisor(Some(art)));
             output.add(
@@ -1259,7 +1266,22 @@ impl Scene {
                 place(layer);
             }
         }
-        // Share one retained texture across both libraries, independent of grid changes.
+        self.render_library_backdrop(home, renderer, elements, output, layout, whole);
+    }
+
+    // Keep the same texture on screen when entering or leaving either library.
+    fn render_library_backdrop<R>(
+        &mut self,
+        home: &mut Home,
+        renderer: &mut R,
+        elements: &mut Vec<CustomRenderElements<R>>,
+        output: Output<'_>,
+        layout: Layout,
+        whole: Region,
+    ) where
+        R: Renderer + ImportAll + ImportMem,
+        R::TextureId: Clone + Send + 'static,
+    {
         let wave = home.library_background();
         let divisor = if wave.is_some() {
             output.backdrop_divisor(wave.as_ref())
@@ -1663,13 +1685,21 @@ mod tests {
         home.open_page(Page::Settings);
         let settings = frame(&mut home);
         home.open_page(Page::Games);
+        home.set_selected(home.carousel_count());
+        let game_tile = frame(&mut home);
         home.library.open = true;
         home.refresh_library_view();
         let games = frame(&mut home);
+        assert_eq!(game_tile.last(), games.last());
         assert_ne!(settings.last(), games.last());
         home.open_page(Page::Apps);
+        let ordinary_app = frame(&mut home);
+        home.set_selected(home.carousel_count());
+        let app_tile = frame(&mut home);
+        assert_ne!(ordinary_app.last(), app_tile.last());
         home.open_library();
         let before = frame(&mut home);
+        assert_eq!(app_tile.last(), before.last());
         assert_eq!(games.last(), before.last());
         assert_eq!(before.last().unwrap().2.size, (1280, 720).into());
         home.press_inner(Keysym::Right);
@@ -1688,6 +1718,42 @@ mod tests {
         let wave = scene.library_background.as_ref().unwrap();
         assert_eq!(wave.raster, (1280, 720));
         assert!(wave.opaque);
+    }
+
+    #[test]
+    fn app_library_wave_waits_for_focus_and_fades_in_both_directions() {
+        let mut home = Home::new_before_catalog();
+        home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        home.intro.done = true;
+        home.intro.notices = false;
+        home.reduced_motion = false;
+        home.install_catalog(vec![], vec![super::super::Entry {
+            id: "1".into(), label: "App".into(), image: None,
+            hero: None, logo: None, description: None,
+        }]);
+        home.open_page(Page::Apps);
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let start = Instant::now();
+        let mut backgrounds = |home: &mut Home, ms| {
+            let layers = scene.render(home, &mut renderer, (1280, 720), 1.,
+                start + Duration::from_millis(ms), "12:34", 0);
+            layers.iter().filter(|e| e.geometry(1.0.into()).size == (1280, 720).into())
+                .map(|e| e.id().clone()).collect::<Vec<_>>()
+        };
+        let apps = backgrounds(&mut home, 0);
+        assert_eq!(apps.len(), 1);
+        home.select_tile(1, start);
+        assert_eq!(backgrounds(&mut home, 200), apps);
+        let entering = backgrounds(&mut home, 475);
+        let wave = backgrounds(&mut home, 750);
+        assert_eq!(wave.len(), 1);
+        assert_ne!(apps, wave);
+        assert_eq!(entering, [apps[0].clone(), wave[0].clone()]);
+        home.select_tile(0, start + Duration::from_millis(800));
+        assert_eq!(backgrounds(&mut home, 1000), wave);
+        assert_eq!(backgrounds(&mut home, 1275), [wave[0].clone(), apps[0].clone()]);
+        assert_eq!(backgrounds(&mut home, 1550), apps);
     }
 
     #[test]

@@ -17,6 +17,7 @@ Each name in the first column works with `--render-home`. A preview uses the loc
 | welcome-edit | [Widget customization](https://www.playstation.com/en-us/support/account/welcome-hub/) | The selected widget keeps its location and the footer changes to editing controls. Exact editor frames unavailable. |
 | showcase | [Showcase](https://www.youtube.com/watch?v=zIocbQh4fk4) | Clock and wallpaper remain after the widgets leave. |
 | library | [Game Library](https://www.youtube.com/watch?v=baCpOEqBMSA&t=351s) | Five columns, left sort control, 304 square cells, 326 pitch. The first cell begins at 174,280 with a 4 px art inset. The selected title and Steam badge sit on the cover. |
+| library-tile, app-library-tile | Home library shortcuts | The icon keeps the grey Hub gradient. After focus settles, the wallpaper fades to the same black wave visible inside the library. |
 | app-library | [All apps](https://www.youtube.com/watch?v=baCpOEqBMSA&t=200s) | Shared black wave background, with a grey gradient behind local icons. This deliberately keeps the two libraries consistent. |
 | collections | Game Library | The same background and list focus style. Local collection management has no directly matched frame. |
 | settings | [Screen and Video](https://www.youtube.com/watch?v=baCpOEqBMSA&t=150s) | The [Settings directory](https://www.tomsguide.com/how-to/how-to-change-your-psn-name) uses a centered list of eight local categories and a white focus outline. Details retain the sidebar and 99 px row spacing. |

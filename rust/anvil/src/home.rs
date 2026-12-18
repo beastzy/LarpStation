@@ -1810,12 +1810,12 @@ impl Home {
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
             "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
-            | "displays" | "create" | "search" | "keyboard" | "library" | "header" => Page::Games,
-            "apps" | "app-library" => Page::Apps,
+            | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
+            "apps" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, search, keyboard, settings, sound, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1847,6 +1847,7 @@ impl Home {
                 self.settings_options = true;
             }
             "library" | "app-library" => self.open_library(),
+            "library-tile" | "app-library-tile" => self.set_selected(self.carousel_count()),
             "search" => self.open_search(),
             "keyboard" => {
                 self.open_search();

@@ -750,6 +750,12 @@ impl Home {
         self.focus_ring(cr, Rect(left + 2., top + 2., side - 4., side - 4.), 6., 3., 1.)
     }
 
+    pub(super) fn library_tile_selected(&self) -> bool {
+        matches!(self.page, Page::Games | Page::Apps)
+            && self.overlay != Overlay::Search
+            && self.selected() == self.carousel_count()
+    }
+
     pub(super) fn library_background(&mut self) -> Option<cairo::ImageSurface> {
         self.art(&self.asset(LIBRARY_WAVE))
     }

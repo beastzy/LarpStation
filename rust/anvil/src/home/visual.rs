@@ -20,7 +20,6 @@ pub(super) const WELCOME_DURATION: f64 = 6.0;
 pub(super) const ENTRANCE_DURATION: f64 = 2.66;
 const TRAVEL_END: f64 = 1.70;
 const EXPAND_START: f64 = 1.16;
-const LIBRARY_BLACK: (f64, f64, f64, f64) = (3. / 255., 4. / 255., 8. / 255., 1.);
 const WHITE: (f64, f64, f64) = (1.0, 1.0, 1.0);
 const GREY: (f64, f64, f64) = (0.60, 0.60, 0.60);
 const TAB_GREY: (f64, f64, f64) = (0.55, 0.58, 0.61);
@@ -527,6 +526,9 @@ impl Home {
             let wallpaper = self.welcome_wallpaper();
             return self.paint_welcome_backdrop(cr, layout, wallpaper.as_ref());
         }
+        if self.library_tile_selected() {
+            return Self::paint_library_background(cr, layout, self.library_background().as_ref());
+        }
         let (art, shade) = self.background_art();
         self.paint_background_art(cr, layout, art.as_ref(), shade)
     }
@@ -634,7 +636,7 @@ impl HeaderContent {
             let side = layout.font(134.);
             let cy = layout.y(146.);
             let tile = Rect(130. - side / 2., cy - side / 2., side, side);
-            tile.fill(cr, 18., LIBRARY_BLACK)?;
+            paint_hub_panel(cr, tile, 18.)?;
             if let Some(icon) = load(&self.search.with_file_name("game-library.png")) {
                 let size = side * 1.52;
                 image(cr, &icon, (130. - size / 2., cy - size / 2., size, size), false)?;
@@ -802,8 +804,7 @@ impl Home {
                 )?;
             }
         } else {
-            let (r, g, b, _) = LIBRARY_BLACK;
-            cr.set_source_rgb(r, g, b);
+            hub_panel_gradient(cr, rect)?;
             cr.paint()?;
             let icon_size = size * (1.70 + 0.06 * ring);
             let inset = (size - icon_size) / 2.0;
@@ -1344,7 +1345,7 @@ mod carousel_motion_tests {
     use super::*;
 
     #[test]
-    fn both_library_tiles_use_the_same_black_behind_the_glyph() {
+    fn both_library_tiles_use_the_hub_gradient_behind_the_glyph() {
         use cairo::{Format, ImageSurface};
 
         let mut home = Home::new();
@@ -1359,7 +1360,7 @@ mod carousel_motion_tests {
             let pixels = surface.data().unwrap().to_vec();
             pixels
         };
-        let black = render(&mut |cr| tile.fill(cr, 34., LIBRARY_BLACK));
+        let gradient = render(&mut |cr| paint_hub_panel(cr, tile, 34.));
         let pixel = |pixels: &[u8], x: usize, y: usize| {
             let offset = (y * 320 + x) * 4;
             u32::from_ne_bytes(pixels[offset..offset + 4].try_into().unwrap())
@@ -1369,7 +1370,7 @@ mod carousel_motion_tests {
             for growth in [0., 1.] {
                 let actual = render(&mut |cr| home.paint_tile_body(cr, tile, None, growth));
                 for point in [(0, 0), (40, 40), (275, 270)] {
-                    assert_eq!(pixel(&actual, point.0, point.1), pixel(&black, point.0, point.1));
+                    assert_eq!(pixel(&actual, point.0, point.1), pixel(&gradient, point.0, point.1));
                 }
                 assert!(actual.chunks_exact(4).any(|pixel| pixel == [255; 4]));
             }
