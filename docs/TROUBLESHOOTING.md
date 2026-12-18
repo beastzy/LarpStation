@@ -16,8 +16,11 @@ the entry.
 
 A native SDDM handoff writes `state/login-timing.log` in the installed PS5-WC
 directory after the Home entrance. Each login replaces the previous sample.
-The wallpaper and entrance start times are milliseconds from compositor entry.
-The remaining timings are in microseconds. Compare the longest render time
+The wallpaper, display device setup, catalog and entrance start times are
+milliseconds from compositor entry. `deferred_cards` counts secondary GPUs
+whose display ports were all disconnected. PS5-WC waits for a hotplug event
+before opening their display devices. The remaining timings are in
+microseconds. Compare the longest render time
 with the refresh period. Long gaps count primary display presentations more
 than 1.5 refresh periods apart, excluding the initial wallpaper hold. A gap
 can also mean nothing changed on screen. Skipping the animation shortens

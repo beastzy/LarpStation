@@ -51,6 +51,16 @@ impl Cue {
         Self::Typing,
     ];
 
+    // A fresh PipeWire session can still be negotiating the output when
+    // the carousel enters. Keep the stinger through that initial wait only.
+    fn max_delay(self) -> Duration {
+        match self {
+            Self::Home => Duration::from_millis(2200),
+            Self::Peripherals => Duration::from_millis(450),
+            _ => Duration::from_millis(250),
+        }
+    }
+
     fn asset(self) -> (&'static str, f32) {
         match self {
             Self::Home => ("PS5_Home.mp3", 4.0),
@@ -511,8 +521,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             continue;
         };
         for (cue, requested_at) in pending.drain(..) {
-            // Never replay stale input after a device or session becomes available.
-            if effects_level == 0.0 || requested_at.elapsed() > Duration::from_millis(250) {
+            if effects_level == 0.0 || requested_at.elapsed() > cue.max_delay() {
                 continue;
             }
             let Some(effect) = effects.get(&cue) else {
@@ -592,6 +601,39 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_login_queues_both_cues_once_in_sync_with_home() {
+        let (sender, receiver) = mpsc::channel();
+        let mut home = crate::home::Home::new_before_catalog();
+        home.do_not_disturb = true;
+        home.audio = Some(Audio { sender });
+        home.audio_active = true;
+        home.intro = Default::default();
+        home.intro.greeter_entrance = true;
+        let start = Instant::now();
+        home.begin_greeter_entrance(start);
+        let frame = |ms| start + Duration::from_millis(ms);
+        home.advance_intro(frame(50));
+        assert!(receiver.try_recv().is_err());
+        home.advance_intro(frame(80));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Home, _))));
+        home.advance_intro(frame(2700));
+        assert!(receiver.try_recv().is_err());
+        home.advance_intro(frame(2740));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Peripherals, _))));
+        assert!(home.status.opacity(frame(2800), true).is_some());
+        home.advance_intro(frame(3600));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn login_cues_survive_initial_output_negotiation_without_queuing_old_input() {
+        assert!(Cue::Home.max_delay() > Duration::from_secs(2));
+        assert!(Cue::Home.max_delay() < Duration::from_millis(2660));
+        assert!(Cue::Peripherals.max_delay() >= Duration::from_millis(450));
+        assert_eq!(Cue::Move.max_delay(), Duration::from_millis(250));
+    }
 
     #[test]
     fn greeter_music_advances_through_login_and_wraps_at_song_end() {

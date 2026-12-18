@@ -395,12 +395,24 @@ pub fn run_udev() -> Result<(), String> {
         state.render_outputs(node);
     }
 
+    let mut deferred_devices = HashMap::new();
     let primary_device_id = primary_device.map(|(device_id, _)| device_id);
     for (device_id, path) in udev_backend.device_list() {
         if Some(device_id) == primary_device_id {
             continue;
         }
 
+        // Opening an unused discrete GPU wakes it and blocks the event loop
+        // during driver and EGL initialization. Leave it available for PRIME
+        // clients and register its display backend on the first hotplug.
+        if greeter_handoff && state.space.outputs().next().is_some()
+            && path.file_name().is_some_and(|card| {
+                login::all_disconnected(&Path::new("/sys/class/drm").join(card))
+            })
+        {
+            deferred_devices.insert(device_id, path.to_owned());
+            continue;
+        }
         match DrmNode::from_dev_id(device_id).map_err(DeviceAddError::DrmNode).and_then(|node| {
             state.device_added(node, path)?;
             Ok(node)
@@ -410,8 +422,15 @@ pub fn run_udev() -> Result<(), String> {
         }
     }
     state.backend_data.starting = false;
+    if let Some(login) = &mut state.backend_data.login {
+        login.devices_ready = login.elapsed(state.clock.now());
+        login.deferred_cards = deferred_devices.len();
+    }
     if let Some(install_catalog) = catalog {
         install_catalog(&mut state.home);
+        if let Some(login) = &mut state.backend_data.login {
+            login.catalog_ready = login.elapsed(state.clock.now());
+        }
     }
 
     /*
@@ -634,10 +653,20 @@ pub fn run_udev() -> Result<(), String> {
             }
             UdevEvent::Changed { device_id } => {
                 if let Ok(node) = DrmNode::from_dev_id(device_id) {
-                    data.device_changed(node)
+                    if let Some(path) = deferred_devices.get(&device_id) {
+                        match data.device_added(node, path) {
+                            Ok(()) => {
+                                deferred_devices.remove(&device_id);
+                            }
+                            Err(err) => warn!("Cannot activate display device {device_id}: {err}"),
+                        }
+                    } else {
+                        data.device_changed(node);
+                    }
                 }
             }
             UdevEvent::Removed { device_id } => {
+                deferred_devices.remove(&device_id);
                 if let Ok(node) = DrmNode::from_dev_id(device_id) {
                     data.device_removed(node)
                 }
@@ -650,8 +679,8 @@ pub fn run_udev() -> Result<(), String> {
      */
     #[cfg(feature = "xwayland")]
     state.start_xwayland();
-    if let (Some(login), Some(start)) = (&mut state.backend_data.login, login_started) {
-        login.ready = Time::elapsed(&start, state.clock.now());
+    if let Some(login) = &mut state.backend_data.login {
+        login.ready = login.elapsed(state.clock.now());
         state.home.begin_greeter_entrance(Instant::now());
     }
 
@@ -664,9 +693,6 @@ pub fn run_udev() -> Result<(), String> {
         let timeout = state.backend_data.session.is_active().then_some(Duration::from_millis(16));
         let result = event_loop.dispatch(timeout, &mut state);
         result.map_err(|err| format!("Native session event loop failed: {err}"))?;
-        if let Some(steam) = &mut state.steam {
-            steam.warm_if_ready(state.home.greeter_entrance_active());
-        }
         state.space.refresh();
         state.popups.cleanup();
         display_handle.flush_clients().map_err(|err| format!("Could not flush Wayland clients: {err}"))?;

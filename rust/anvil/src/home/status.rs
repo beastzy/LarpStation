@@ -149,8 +149,16 @@ pub(super) struct Status {
     volume: Option<(VolumeNotice, Instant)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Peripheral {
+    Login,
+    Controller,
+    Microphone,
+}
+
 #[derive(Debug)]
 struct Popup {
+    login: bool,
     started: Instant,
     controller: bool,
     microphone: bool,
@@ -178,7 +186,7 @@ impl Status {
         (t < 2.8).then(|| (notice, (t / 0.12).min((2.8 - t) / 0.20).min(1.0)))
     }
 
-    pub(super) fn show(&mut self, controller: bool, microphone: bool, now: Instant) {
+    pub(super) fn show(&mut self, kind: Peripheral, now: Instant) {
         // Preserve the other status card if the two updates arrived together.
         let recent = self
             .popup
@@ -187,14 +195,17 @@ impl Status {
         self.revision = self.revision.wrapping_add(1);
         self.popup = Some(Popup {
             started: now,
-            controller: controller || recent.is_some_and(|popup| popup.controller),
-            microphone: microphone || recent.is_some_and(|popup| popup.microphone),
+            login: kind == Peripheral::Login,
+            // The renderer also checks the live connection, so a controller
+            // discovered during the login popup can appear alongside the mic.
+            controller: kind != Peripheral::Microphone || recent.is_some_and(|popup| popup.controller),
+            microphone: kind != Peripheral::Controller || recent.is_some_and(|popup| popup.microphone),
             id: self.revision,
         });
     }
 
-    pub(super) fn opacity(&self, now: Instant) -> Option<(f64, u64)> {
-        let popup = self.popup.as_ref()?;
+    pub(super) fn opacity(&self, now: Instant, quiet: bool) -> Option<(f64, u64)> {
+        let popup = self.popup.as_ref().filter(|popup| popup.login || !quiet)?;
         let elapsed = now.saturating_duration_since(popup.started).as_secs_f64();
         if elapsed >= END {
             return None;
@@ -317,4 +328,19 @@ pub(super) fn monitor<B: Backend + 'static>(state: &AnvilState<B>) {
         }
         thread::sleep(Duration::from_secs(2));
     });
+}
+
+#[test]
+fn login_status_is_visible_in_quiet_mode_but_later_alerts_are_muted() {
+    let mut status = Status::default();
+    let start = Instant::now();
+    status.show(Peripheral::Login, start);
+    let popup = status.popup.as_ref().unwrap();
+    assert!(popup.controller && popup.microphone);
+    assert_eq!(status.opacity(start + Duration::from_secs(1), true).unwrap().0, 1.0);
+    let later = start + Duration::from_secs(5);
+    assert!(status.opacity(later, true).is_none());
+    status.show(Peripheral::Controller, later);
+    assert!(status.opacity(later, true).is_none());
+    assert!(status.opacity(later, false).is_some());
 }

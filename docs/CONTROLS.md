@@ -193,7 +193,8 @@ Opening another panel or closing the dock cancels an unfinished move.
 - **Profile** opens Steam Friends, Notifications, or the logout and power menu.
 - **Notifications** keeps up to 20 recent entries in memory. Use Options on
   a notification to remove it. Do Not Disturb silences background alerts
-  and hides their banners. Capture confirmations and volume feedback remain.
+  and hides their banners. You’ll still hear the sign-in sounds and see
+  microphone and controller status, capture confirmations and volume changes.
 - During a Steam game, Control Center can show cached achievement counts.
   Steam controls when these become available.
 

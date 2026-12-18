@@ -45,7 +45,7 @@ use control::{VignetteEdge, CONTROL};
 use intro::{Intro, Phase};
 use native::{load_art, IconTheme};
 use scene::Scene;
-use status::{CaptureNotice, Status};
+use status::{CaptureNotice, Peripheral, Status};
 use visual::{CarouselMotion, Layout, Particle, DESIGN_WIDTH, WELCOME_DURATION};
 
 const WIDTH: f64 = 1280.0;
@@ -1111,11 +1111,12 @@ impl Home {
         }
     }
 
-    fn show_peripherals(&mut self, controller: bool, microphone: bool, now: Instant) {
-        if self.do_not_disturb {
+    fn show_peripherals(&mut self, kind: Peripheral, now: Instant) {
+        // The sign-in status and its cue are part of Home's entrance.
+        if self.do_not_disturb && kind != Peripheral::Login {
             return;
         }
-        self.status.show(controller, microphone, now);
+        self.status.show(kind, now);
         self.cue(Cue::Peripherals);
     }
 
@@ -1138,7 +1139,7 @@ impl Home {
             self.notify("Controller battery low", Cue::Notification);
         } else if just_connected && self.intro.notices {
             self.record_notification("Controller connected");
-            self.show_peripherals(true, false, Instant::now());
+            self.show_peripherals(Peripheral::Controller, Instant::now());
         }
     }
 
@@ -1148,7 +1149,7 @@ impl Home {
             self.status.revision = self.status.revision.wrapping_add(1);
             if previous.is_some() && self.intro.notices {
                 self.record_notification(if enabled { "Microphone on" } else { "Microphone muted" });
-                self.show_peripherals(false, true, Instant::now());
+                self.show_peripherals(Peripheral::Microphone, Instant::now());
             }
         }
     }
@@ -1166,7 +1167,7 @@ impl Home {
         if self.intro.done {
             if !self.intro.notices {
                 self.intro.notices = true;
-                self.show_peripherals(self.status.controller, true, now);
+                self.show_peripherals(Peripheral::Login, now);
             }
             return;
         }
@@ -1177,7 +1178,7 @@ impl Home {
         }
         if !self.intro.notices && elapsed >= self.intro.notices_start() {
             self.intro.notices = true;
-            self.show_peripherals(self.status.controller, true, now);
+            self.show_peripherals(Peripheral::Login, now);
         }
         self.intro.done = elapsed >= self.intro.end();
     }

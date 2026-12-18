@@ -547,7 +547,7 @@ impl Scene {
             self.launch_cover = None;
         }
 
-        if let Some((alpha, id)) = home.status.opacity(now).filter(|_| !home.do_not_disturb && home.banner_alpha(now).is_none()) {
+        if let Some((alpha, id)) = home.status.opacity(now, home.do_not_disturb).filter(|_| home.banner_alpha(now).is_none()) {
             let alpha = if home.reduced_motion { 1.0 } else { alpha };
             let bounds = output.region(2585.0, layout.y(207.0) - 2.0, 2840.0, layout.y(220.0) + 265.0);
             output.add(
@@ -1767,7 +1767,8 @@ mod tests {
         let mut home = Home::new_before_catalog();
         home.intro.done = false;
         home.intro.greeter_entrance = true;
-        home.do_not_disturb = false;
+        home.do_not_disturb = true;
+        home.status.controller = true;
         let output = Output::new("test".into(), PhysicalProperties {
             size: (300, 190).into(), subpixel: Subpixel::Unknown, make: String::new(), model: String::new(),
         });
