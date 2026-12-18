@@ -834,6 +834,53 @@ mod tests {
     }
 
     #[test]
+    fn library_shortcuts_open_the_full_catalog_and_search_the_current_tab() {
+        for page in [Page::Games, Page::Apps] {
+            for size in [0, 20] {
+                let mut home = library(page, size);
+                home.library.open = false;
+                home.swap_confirm = false;
+                let (requests, _jobs) = std::sync::mpsc::channel();
+                home.game_catalog_requests = Some(requests);
+                home.set_selected(home.carousel_count());
+                home.press_gamepad(Keysym::Down);
+                assert_eq!(home.action_focus, 1);
+                home.press_gamepad(Keysym::Return);
+                assert!(home.library.open);
+                home.press_gamepad(Keysym::Escape);
+                assert!(!home.library.open);
+                home.press_gamepad(Keysym::Down);
+                home.press_gamepad(Keysym::Right);
+                assert_eq!(home.action_focus, 2);
+                home.press_gamepad(Keysym::Escape);
+                assert_eq!(home.action_focus, 0);
+                home.saved_search = Some("old query".into());
+                for key in [Keysym::Down, Keysym::Right, Keysym::Return] {
+                    home.press_gamepad(key);
+                }
+                assert_eq!(home.overlay, Overlay::Search);
+                assert_eq!(home.results_page(), page);
+                assert!(home.search_field && home.search.is_empty());
+                assert_eq!(home.search_indices().len(), size);
+                home.press_gamepad(Keysym::Escape);
+                assert!(home.library_tile_selected());
+
+                let layout = Layout { height: home.view_height };
+                let (open, search) = layout.buttons();
+                let click = |home: &mut Home, Rect(x, y, w, h): Rect| {
+                    home.click((x + w / 2.) / DESIGN_WIDTH, (y + h / 2.) / layout.height);
+                };
+                click(&mut home, search);
+                assert_eq!(home.overlay, Overlay::Search);
+                assert_eq!(home.results_page(), page);
+                home.press(Keysym::Escape);
+                click(&mut home, open);
+                assert!(home.library.open);
+            }
+        }
+    }
+
+    #[test]
     fn library_wave_keeps_the_left_clear_and_the_crest_in_view() {
         let mut home = library(Page::Games, 1);
         home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

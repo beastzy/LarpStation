@@ -95,6 +95,7 @@ pub(super) struct Scene {
     library_focus: Option<Layer>,
     library_heading: Option<Layer>,
     library_background: Option<Layer>,
+    library_preview: [Option<Layer>; 2],
 }
 
 // Keep the exact textures shown on the previous tile. Rapid input only moves
@@ -395,6 +396,7 @@ impl Scene {
     pub(super) fn invalidate_games(&mut self) {
         self.invalidate_welcome_cards();
         self.carousel_tiles[0].clear();
+        self.library_preview[0] = None;
         self.carousel_title = None;
         self.details_cache.retain(|(key, _)| key.page != Page::Games);
         self.hero_cache.clear();
@@ -404,6 +406,7 @@ impl Scene {
 
     pub(super) fn invalidate_apps(&mut self) {
         self.carousel_tiles[1].clear();
+        self.library_preview[1] = None;
         self.carousel_title = None;
         self.details_cache.retain(|(key, _)| key.page != Page::Apps);
         self.current_tile = None;
@@ -929,6 +932,16 @@ impl Scene {
                     },
                 );
                 details[2] = cards.clone().map(|layer| (layer, bounds));
+            } else if home.library_tile_selected() && !home.entries().is_empty() {
+                let Rect(x, y, w, h) = layout.preview_bounds();
+                let bounds = output.region(x, y, x + w, y + h);
+                let slot = &mut self.library_preview[usize::from(home.page == Page::Apps)];
+                output.add(
+                    &mut elements, renderer, slot, bounds, 1, false,
+                    Revision::fixed(home.preview_ready_mask(), 0), opacity, offset,
+                    |cr| home.paint_library_preview(cr, layout),
+                );
+                details[1] = slot.clone().map(|layer| (layer, bounds));
             } else if let Some(achievements) = home.carousel_achievement_progress() {
                 let Rect(x, y, w, h) = Home::carousel_achievement_rect(layout);
                 let bounds = output.region(x, y, x + w, y + h);
@@ -1697,6 +1710,17 @@ mod tests {
         home.set_selected(home.carousel_count());
         let app_tile = frame(&mut home);
         assert_ne!(ordinary_app.last(), app_tile.last());
+        // The cover stack has its own texture independent of the button highlights.
+        let output = Output { width: 1280, height: 720, scale: 1., focus: None };
+        let Rect(x, y, w, h) = Layout { height: 1620. }.preview_bounds();
+        let bounds = output.region(x, y, x + w, y + h);
+        let preview = app_tile.iter().find(|(_, _, rect)| {
+            rect.size == (bounds.width, bounds.height).into() && rect.loc.x == bounds.x
+        }).expect("app preview");
+        for key in [Keysym::Down, Keysym::Right, Keysym::Escape] {
+            home.press_inner(key);
+            assert!(frame(&mut home).contains(preview));
+        }
         home.open_library();
         let before = frame(&mut home);
         assert_eq!(app_tile.last(), before.last());

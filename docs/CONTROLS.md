@@ -45,6 +45,11 @@ Use Options → Pin to Home to keep up to five favorites per carousel.
 Older pins that don't fit on Home stay in Library → Favorites. New pins
 become available when the count drops below five.
 
+Highlight a Library tile to see the installed and favorite counts and a
+preview of up to three games or apps. Confirm opens the full Library.
+Press Down to focus Open Library, then Right and Confirm to search that
+catalog. Back returns focus to the carousel.
+
 Inside either Library, use RB and LB or Tab and Shift+Tab to switch between
 Installed and Favorites. Game Library also has a Collections tab. To browse
 another collection, move Up from the first row to the sort button, then

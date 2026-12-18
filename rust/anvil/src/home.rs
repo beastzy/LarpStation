@@ -7,6 +7,7 @@ mod hubs;
 mod steam_achievements;
 mod intro;
 mod library;
+mod library_preview;
 mod launch;
 mod native;
 mod notifications;
@@ -751,6 +752,14 @@ impl Home {
         self.restore_search_position();
     }
 
+    fn open_library_search(&mut self) {
+        // A library shortcut always starts in its own catalog, even after a capture search.
+        self.saved_search = None;
+        self.action_focus = 0;
+        self.open_search();
+        self.search_field = true;
+    }
+
     fn restore_search_position(&mut self) {
         let count = self.search_indices().len();
         self.search_selection = self.search_positions[self.search_page as usize].min(count.saturating_sub(1));
@@ -1484,6 +1493,9 @@ impl Home {
             Keysym::Escape => {
                 if self.overlay != Overlay::None {
                     self.close_overlay();
+                } else if self.library_tile_selected() && self.action_focus > 0 {
+                    self.action_focus = 0;
+                    self.changed();
                 } else {
                     self.hide();
                     return HomeAction::Resume;
@@ -1502,7 +1514,7 @@ impl Home {
             }
             Keysym::Menu if self.overlay == Overlay::None => self.action_menu(),
             Keysym::Down if self.overlay == Overlay::None => {
-                if self.action_focus == 0 && self.selected() < self.carousel_count() {
+                if self.action_focus == 0 && !self.welcome_selected() {
                     self.action_focus = 1;
                     self.changed();
                 }
@@ -1538,7 +1550,11 @@ impl Home {
             Keysym::Return | Keysym::KP_Enter | Keysym::space
                 if self.action_focus == 2 && self.overlay == Overlay::None =>
             {
-                self.action_menu()
+                if self.library_tile_selected() {
+                    self.open_library_search();
+                } else {
+                    self.action_menu();
+                }
             }
             Keysym::Return | Keysym::KP_Enter | Keysym::space => return self.activate(),
             _ => {}
@@ -1674,13 +1690,17 @@ impl Home {
                     return self.activate();
                 }
             }
-            if !self.welcome_selected() && self.carousel_entry(selected).is_some() {
+            if !self.welcome_selected() {
                 let (action, more) = layout.buttons();
                 if action.contains(x, y) {
                     return self.activate();
                 }
                 if more.contains(x, y) {
-                    self.action_menu();
+                    if self.library_tile_selected() {
+                        self.open_library_search();
+                    } else {
+                        self.action_menu();
+                    }
                 }
             }
         }

@@ -253,7 +253,7 @@ impl Layout {
         ((x * DESIGN_WIDTH - left) / scale, (y * self.height - top) / scale)
     }
 
-    fn font(self, size: f64) -> f64 {
+    pub(super) fn font(self, size: f64) -> f64 {
         size * (self.height / DESIGN_HEIGHT).min(1.0)
     }
 
@@ -391,7 +391,9 @@ impl Home {
             return cr.restore();
         }
         self.paint_info(cr, layout)?;
-        if let Some(progress) = self.carousel_achievement_progress() {
+        if self.library_tile_selected() {
+            self.paint_library_preview(cr, layout)?;
+        } else if let Some(progress) = self.carousel_achievement_progress() {
             self.paint_carousel_achievements(cr, layout, progress)?;
         }
         Ok(())
@@ -425,6 +427,9 @@ impl Home {
     }
 
     pub(super) fn info_bounds(&mut self, layout: Layout) -> Option<(f64, f64, f64, bool)> {
+        if self.library_tile_selected() {
+            return Some((FIRST - 6., layout.y(900.), FIRST + 1160., false));
+        }
         let entry = self.carousel_entry(self.selected()).filter(|entry| !entry.id.is_empty())?;
         let logo = entry.logo.clone();
         let ready = logo.as_deref().and_then(|path| self.art(path)).is_some();
@@ -447,10 +452,13 @@ impl Home {
     pub(super) fn paint_info(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
         let selected = self.selected();
         let Some(item) = self.carousel_entry(selected).cloned() else {
+            if self.library_tile_selected() {
+                self.paint_library_summary(cr, layout)?;
+                self.paint_home_actions(cr, layout, "Open Library")?;
+            }
             return Ok(());
         };
         if item.id.is_empty() { return Ok(()); }
-        let (action, more) = layout.buttons();
         let game = self.page == Page::Games;
         let running = game && self.running_games.contains(&item.id);
         let bottom = layout.y(1118.);
@@ -472,6 +480,11 @@ impl Home {
         let (r, g, b) = if self.high_contrast { WHITE } else { (0.90, 0.92, 0.97) };
         cr.set_source_rgb(r, g, b);
         super::native::game_summary(cr, summary, (FIRST, layout.y(1163.)), 1140., layout.font(50.));
+        self.paint_home_actions(cr, layout, if running { "Continue" } else if game { "Play" } else { "Open" })
+    }
+
+    fn paint_home_actions(&self, cr: &Context, layout: Layout, title: &str) -> Result<(), cairo::Error> {
+        let (action, more) = layout.buttons();
         let action_focused = self.action_focus == 1;
         let more_focused = self.action_focus == 2;
         if self.overlay == super::Overlay::None {
@@ -499,7 +512,7 @@ impl Home {
         let baseline = action.1 + action.3 * 0.64;
         label(
             cr,
-            if running { "Continue" } else if game { "Play" } else { "Open" },
+            title,
             (action.0 + action.2 / 2.0, baseline),
             layout.font(48.0),
             700,
@@ -508,6 +521,19 @@ impl Home {
         );
         let ink = if more_focused { 0. } else { 1. };
         cr.set_source_rgb(ink, ink, ink);
+        if self.library_tile_selected() {
+            cr.save()?;
+            cr.translate(more.0 + more.2 * 0.5, more.1 + more.3 * 0.5);
+            cr.scale(more.2, more.3);
+            cr.set_line_width(0.038);
+            cr.set_line_cap(cairo::LineCap::Round);
+            cr.new_path();
+            cr.arc(-0.035, -0.035, 0.124, 0., TAU);
+            cr.move_to(0.055, 0.055);
+            cr.line_to(0.162, 0.162);
+            cr.stroke()?;
+            return cr.restore();
+        }
         for i in -1..=1 {
             cr.arc(more.0 + more.2 * (0.5 + f64::from(i) * 0.185), more.1 + more.3 / 2.,
                 more.2 * 0.046, 0., TAU);
