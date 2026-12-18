@@ -4,6 +4,8 @@ use std::f64::consts::{PI, TAU};
 
 pub(super) fn paint(cr: &Context, category: usize, x: f64, y: f64, side: f64) -> Result<(), cairo::Error> {
     cr.save()?;
+    // Cairo arcs otherwise connect to the previous label's text origin.
+    cr.new_path();
     cr.translate(x, y);
     cr.scale(side / 24., side / 24.);
     cr.set_source_rgb(1., 1., 1.);
@@ -91,4 +93,18 @@ pub(super) fn paint(cr: &Context, category: usize, x: f64, y: f64, side: f64) ->
         _ => (),
     }
     cr.restore()
+}
+
+#[test]
+fn icons_do_not_join_the_previous_text_position() {
+    for category in 0..super::SETTINGS.len() {
+        let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 64, 128).unwrap();
+        {
+            let cr = Context::new(&surface).unwrap();
+            cr.move_to(60., 8.);
+            paint(&cr, category, 32., 96., 48.).unwrap();
+        }
+        let stride = surface.stride() as usize;
+        assert!(surface.data().unwrap()[..64 * stride].iter().all(|&v| v == 0));
+    }
 }

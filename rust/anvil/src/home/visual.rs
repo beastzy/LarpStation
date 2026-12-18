@@ -301,20 +301,18 @@ impl Layout {
         self.y(1514.)
     }
 
+    pub(super) fn settings_back(self) -> Rect {
+        Rect(45., self.y(105.), 100., self.y(108.))
+    }
+
     pub(super) fn settings_row(self, index: usize) -> Rect {
         Rect(444., self.y(308. + 164. * index as f64), 1992., self.y(164.))
     }
 
-    pub(super) fn category(self, index: usize) -> Rect {
-        Rect(253.5, self.y(308. + 181. * index as f64), 610.5, self.y(180.))
-    }
-
-    pub(super) fn setting(self, index: usize) -> Rect {
-        Rect(978., self.y(316. + 165. * index as f64), 1710., self.y(152.))
-    }
-
     pub(super) fn scale_choice(self, index: usize) -> Rect {
-        Rect(2295., self.y(468. + 94. * index as f64), 393., self.y(94.))
+        let Rect(x, y, width, _) = self.settings_row(1);
+        let height = self.y(94.);
+        Rect(x + width - 393., y + height * index as f64, 393., height)
     }
 }
 
@@ -589,7 +587,7 @@ impl Home {
 
     pub(super) fn header_content(&self) -> HeaderContent {
         HeaderContent {
-            settings_title: if self.settings_options { SETTINGS[self.category].0 } else { "Settings" },
+            settings_title: self.settings_options.then_some(SETTINGS[self.category].0),
             page: self.page,
             header_page: self.header_page(),
             library_open: self.library.open,
@@ -609,7 +607,7 @@ impl Home {
 }
 
 pub(super) struct HeaderContent {
-    settings_title: &'static str,
+    settings_title: Option<&'static str>,
     page: Page,
     header_page: Page,
     library_open: bool,
@@ -628,7 +626,12 @@ impl HeaderContent {
         mut load: impl FnMut(&std::path::Path) -> Option<cairo::ImageSurface>,
     ) -> Result<(), cairo::Error> {
         if self.page == Page::Settings && self.header_focus.is_none() {
-            label(cr, self.settings_title, (145., layout.y(193.)), layout.font(73.), 350, WHITE, Align::Left);
+            if self.settings_title.is_some() {
+                let Rect(x, y, w, h) = layout.settings_back();
+                label(cr, "‹", (x + w / 2., y + h * 0.78), layout.font(92.), 350, WHITE, Align::Center);
+            }
+            label(cr, self.settings_title.unwrap_or("Settings"), (145., layout.y(193.)),
+                layout.font(73.), 350, WHITE, Align::Left);
             return Ok(());
         }
         let menu_scale = self.menu_size / 1.3;
@@ -846,16 +849,17 @@ impl Home {
         if let Some(rect) = self.settings_focus_rect(layout) {
             settings_highlight(cr, rect, self.high_contrast)?;
         }
-        self.paint_settings_groups(cr, layout)?;
-        if !self.settings_options { return Ok(()); }
-        self.paint_settings_help(cr, layout)?;
+        if !self.settings_options {
+            return self.paint_settings_groups(cr, layout);
+        }
+        if self.scale_menu.is_none() { self.paint_settings_help(cr, layout)?; }
         self.paint_settings_options(cr, layout, &self.settings_values())?;
         self.paint_scale_menu(cr, layout)
     }
 
     pub(super) fn settings_focus_rect(&self, layout: Layout) -> Option<Rect> {
         self.header_focus.is_none().then(|| {
-            if self.settings_options { layout.setting(self.setting) } else { layout.settings_row(self.category) }
+            layout.settings_row(if self.settings_options { self.setting } else { self.category })
         })
     }
 
@@ -864,81 +868,56 @@ impl Home {
     }
 
     pub(super) fn paint_settings_groups(&self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
-        if !self.settings_options {
-            for (index, (group, _)) in SETTINGS.iter().enumerate() {
-                let Rect(x, y, w, h) = layout.settings_row(index);
-                if index > 0 {
-                    cr.set_source_rgba(1., 1., 1., 0.115);
-                    cr.rectangle(x + 43., y, w - 86., 1.5);
-                    cr.fill()?;
-                }
-                super::settings_icons::paint(cr, index, x + 74., y + h / 2., layout.font(62.))?;
-                label(cr, group, (x + 146., y + h / 2. + layout.y(18.)),
-                    layout.font(49.), 350, WHITE, Align::Left);
-            }
-            return Ok(());
-        }
-        {
-            let Rect(x,y,w,h) = layout.category(self.category);
-            rounded(cr,x,y,w,h,6.);
-            cr.set_source_rgba(1.,1.,1., if self.high_contrast { 0.22 } else { 0.08 });
-            cr.fill()?;
-        }
         for (index, (group, _)) in SETTINGS.iter().enumerate() {
-            label(
-                cr,
-                group,
-                (layout.category(index).0 + 42., layout.category(index).1 + layout.y(107.)),
-                layout.font(50.0),
-                350,
-                WHITE,
-                Align::Left,
-            );
+            let row = layout.settings_row(index);
+            super::settings_icons::paint(cr, index, row.0 + 74., row.1 + row.3 / 2., layout.font(62.))?;
+            Self::paint_settings_label(cr, layout, index, group)?;
         }
         Ok(())
     }
 
+    fn paint_settings_label(cr: &Context, layout: Layout, index: usize, name: &str) -> Result<(), cairo::Error> {
+        let Rect(x, y, w, h) = layout.settings_row(index);
+        if index > 0 {
+            cr.set_source_rgba(1., 1., 1., 0.115);
+            cr.rectangle(x + 43., y, w - 86., 1.5);
+            cr.fill()?;
+        }
+        label(cr, name, (x + 146., y + h / 2. + layout.y(18.)),
+            layout.font(49.), 350, WHITE, Align::Left);
+        Ok(())
+    }
+
     pub(super) fn paint_settings_help(&self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+        let Rect(x, _, width, _) = layout.settings_row(0);
         let text = self.setting_help();
         cr.set_source_rgba(1.,1.,1.,0.17);
-        cr.rectangle(1023., layout.y(1390.), 1623., 2.);
+        cr.rectangle(x + 43., layout.y(1390.), width - 86., 2.);
         cr.fill()?;
-        label(cr, text, (1023., layout.y(1480.)), layout.font(36.), 400,
+        label(cr, text, (x + 146., layout.y(1480.)), layout.font(36.), 400,
             if self.high_contrast { WHITE } else { (0.78,0.80,0.85) }, Align::Left);
         Ok(())
     }
 
     pub(super) fn paint_settings_options(&self, cr: &Context, layout: Layout, values: &[String]) -> Result<(), cairo::Error> {
         for (index, name) in SETTINGS[self.category].1.iter().enumerate() {
-            let row = layout.setting(index);
-            let baseline = row.1 + layout.y(94.);
-            if index + 1 < values.len() {
-                cr.set_source_rgba(1., 1., 1., 0.115);
-                cr.rectangle(1023., row.1 + row.3 + layout.y(6.), 1623., 1.5);
-                cr.fill()?;
-            }
-            label(
-                cr,
-                name,
-                (1023., baseline),
-                layout.font(49.0),
-                350,
-                WHITE,
-                Align::Left,
-            );
+            Self::paint_settings_label(cr, layout, index, name)?;
+            let Rect(left, top, width, height) = layout.settings_row(index);
+            let right = left + width - 43.;
+            let center = top + height / 2.;
+            let baseline = center + layout.y(18.);
             if matches!((self.category, index), (4 | 7, 0..=1)) {
                 let on = values[index] == "On";
-                let y = row.1 + row.3 / 2.;
-                rounded(cr, 2546., y - 19., 100., 38., 19.);
+                rounded(cr, right - 100., center - 19., 100., 38., 19.);
                 cr.set_source_rgba(1., 1., 1., if on { 0.64 } else { 0.21 });
                 cr.fill()?;
-                cr.arc(if on { 2627. } else { 2565. }, y, 24., 0., TAU);
+                cr.arc(right - if on { 19. } else { 81. }, center, 24., 0., TAU);
                 cr.set_source_rgb(1., 1., 1.);
                 cr.fill()?;
                 continue;
             }
             if self.category == 6 {
-                let x = 1710.;
+                let x = right - 936.;
                 let y = baseline - layout.y(22.);
                 let level = f64::from(self.mix[index]) / 100.;
                 for (fraction, alpha) in [(1., 0.20), (level, 0.95)] {
@@ -955,20 +934,20 @@ impl Home {
             label(
                 cr,
                 &values[index],
-                (2646., baseline),
+                (right, baseline),
                 layout.font(42.0),
                 350,
                 if self.high_contrast { WHITE } else { GREY },
                 Align::Right,
             );
             if matches!((self.category, index), (0, 4) | (1, 4) | (5, _)) {
-                label(cr, "›", (2670., baseline), layout.font(52.), 400, WHITE, Align::Center);
+                label(cr, "›", (right + 24., baseline), layout.font(52.), 400, WHITE, Align::Center);
             }
             if self.category == 0 && index == 0 {
                 label(
                     cr,
                     "▾",
-                    (2670., baseline),
+                    (right + 24., baseline),
                     layout.font(48.0),
                     400,
                     GREY,

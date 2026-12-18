@@ -9,7 +9,7 @@ use std::time::Instant;
 use crate::home::{
     updates::{paint_progress_sheen, progress_bar},
     visual::{settings_highlight, Rect},
-    DESIGN_WIDTH, SCALES,
+    DESIGN_WIDTH, SCALES, SETTINGS,
 };
 
 #[derive(Debug, Default)]
@@ -100,48 +100,28 @@ impl Scene {
                 |cr| home.paint_scale_menu(cr, layout),
             );
         }
-        let group_bounds = if home.settings_options {
-            output.region(246., layout.y(300.), 925., layout.height)
-        } else {
-            output.region(435., layout.y(300.), 2455., layout.y(1630.))
-        };
-        output.add(
-            elements,
-            renderer,
-            &mut layers.groups,
-            group_bounds,
-            1,
-            false,
-            Revision::fixed(if home.settings_options { home.category as u64 } else { u64::MAX },
-                u64::from(home.high_contrast)),
-            1.,
-            0.,
-            |cr| home.paint_settings_groups(cr, layout),
-        );
-
-        if home.settings_options && home.scale_menu.is_none() {
-            let help = output.region(1018., layout.y(1380.), 2695., layout.y(1545.));
-            let key = home.category * 32 + home.setting + 1;
-            output.add(
-                elements, renderer, &mut layers.help, help, 1, false,
-                Revision::fixed(key as u64, u64::from(home.high_contrast)), 1., 0.,
-                |cr| home.paint_settings_help(cr, layout),
-            );
-        }
+        let Rect(x, top, width, row) = layout.settings_row(0);
+        let rows = |count: usize| output.region(x, top, x + width, top + row * count as f64);
         if home.settings_options {
-            let Rect(_, y, _, row) = layout.setting(layers.values.len().saturating_sub(1));
-            let option_bounds = output.region(974., layout.y(306.), 2695., y + row + 4.);
+            if home.scale_menu.is_none() {
+                let help = output.region(x, layout.y(1380.), x + width, layout.y(1545.));
+                let key = home.category * 32 + home.setting + 1;
+                output.add(
+                    elements, renderer, &mut layers.help, help, 1, false,
+                    Revision::fixed(key as u64, u64::from(home.high_contrast)), 1., 0.,
+                    |cr| home.paint_settings_help(cr, layout),
+                );
+            }
             output.add(
-                elements,
-                renderer,
-                &mut layers.options,
-                option_bounds,
-                1,
-                false,
-                Revision::fixed(layers.revision, u64::from(home.high_contrast)),
-                1.,
-                0.,
+                elements, renderer, &mut layers.options, rows(layers.values.len()), 1, false,
+                Revision::fixed(layers.revision, u64::from(home.high_contrast)), 1., 0.,
                 |cr| home.paint_settings_options(cr, layout, &layers.values),
+            );
+        } else {
+            output.add(
+                elements, renderer, &mut layers.groups, rows(SETTINGS.len()), 1, false,
+                Revision::fixed(0, 0), 1., 0.,
+                |cr| home.paint_settings_groups(cr, layout),
             );
         }
         if let Some(rect @ Rect(x, y, width, height)) = home.settings_focus_rect(layout) {

@@ -1629,22 +1629,18 @@ impl Home {
             return self.click_library(layout, x, y);
         }
         if self.page == Page::Settings {
-            if !self.settings_options {
-                if let Some(index) = (0..SETTINGS.len()).find(|i| layout.settings_row(*i).contains(x, y)) {
-                    self.select_category(index);
-                    self.settings_options = true;
-                    self.changed();
+            if self.settings_options && layout.settings_back().contains(x, y) {
+                return self.press_settings(Keysym::Escape);
+            }
+            let count = if self.settings_options { SETTINGS[self.category].1.len() } else { SETTINGS.len() };
+            if let Some(index) = (0..count).find(|i| layout.settings_row(*i).contains(x, y)) {
+                if self.settings_options {
+                    self.setting = index;
+                    return self.activate_setting(1);
                 }
-            } else if let Some(index) = (0..SETTINGS.len()).find(|index| layout.category(*index).contains(x, y)) {
                 self.select_category(index);
                 self.settings_options = true;
                 self.changed();
-            } else if let Some(index) =
-                (0..SETTINGS[self.category].1.len()).find(|index| layout.setting(*index).contains(x, y))
-            {
-                self.setting = index;
-                self.settings_options = true;
-                return self.activate_setting(1);
             }
         } else {
             if let Some(action) = self.click_welcome(layout, x, y) { return action; }
@@ -2223,6 +2219,27 @@ fn settings_directory_opens_details_without_activating_actions() {
     }
     home.press(Keysym::Escape);
     assert_eq!(home.page, Page::Games);
+}
+
+#[test]
+fn settings_details_use_directory_hit_targets_without_a_sidebar() {
+    let mut home = Home::new_before_catalog();
+    home.intro.done = true;
+    home.open_page(Page::Settings);
+    let layout = Layout { height: home.view_height };
+    let click = |home: &mut Home, visual::Rect(x, y, w, h)| {
+        home.click((x + w / 2.) / DESIGN_WIDTH, (y + h / 2.) / layout.height)
+    };
+    click(&mut home, layout.settings_row(0));
+    // The left margin used to select the System category.
+    home.click(350. / DESIGN_WIDTH, 0.31);
+    assert!(home.settings_options && home.category == 0);
+    assert!(matches!(click(&mut home, layout.settings_row(4)), HomeAction::OpenDisplays));
+    click(&mut home, layout.settings_row(0));
+    assert!(home.scale_menu.is_some());
+    home.press(Keysym::Escape);
+    click(&mut home, layout.settings_back());
+    assert!(!home.settings_options && home.page == Page::Settings);
 }
 
 #[test]
