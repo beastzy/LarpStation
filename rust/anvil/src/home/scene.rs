@@ -1209,10 +1209,17 @@ impl Scene {
                 place(layer);
             }
         }
-        // A single opaque black texel covers the output at any resolution.
+        // Share one retained texture across both libraries, independent of grid changes.
+        let wave = home.library_background();
+        let divisor = if wave.is_some() {
+            output.backdrop_divisor(wave.as_ref())
+        } else {
+            f64::from(whole.width.max(whole.height))
+        };
         output.add(
-            elements, renderer, &mut self.library_background, whole, whole.width.max(whole.height), true,
-            Revision::fixed(0, 0), 1., 0., Home::paint_library_background,
+            elements, renderer, &mut self.library_background, whole, divisor, true,
+            Revision::fixed(0, u64::from(wave.is_some())), 1., 0.,
+            |cr| Home::paint_library_background(cr, layout, wave.as_ref()),
         );
     }
 
@@ -1490,8 +1497,10 @@ mod tests {
     }
 
     #[test]
-    fn libraries_share_a_black_backdrop_and_move_only_the_app_ring() {
+    fn libraries_share_the_wave_backdrop_and_move_only_the_app_ring() {
         let mut home = Home::new_before_catalog();
+        home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        assert!(home.library_background().is_some());
         home.intro.done = true;
         home.intro.notices = false;
         home.reduced_motion = true;
@@ -1530,9 +1539,9 @@ mod tests {
             moved += usize::from(geometry != position);
         }
         assert_eq!(moved, 1);
-        let black = scene.library_background.as_ref().unwrap();
-        assert_eq!(black.raster, (1, 1));
-        assert!(black.opaque);
+        let wave = scene.library_background.as_ref().unwrap();
+        assert_eq!(wave.raster, (1280, 720));
+        assert!(wave.opaque);
     }
 
     #[test]

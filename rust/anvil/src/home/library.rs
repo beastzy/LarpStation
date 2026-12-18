@@ -11,6 +11,7 @@ use super::{
 };
 use std::{collections::HashMap, fs, time::Instant};
 
+pub(super) const LIBRARY_WAVE: &str = "ui/library-wave.png";
 const COLUMNS: usize = 5;
 const STAGGER: f64 = 0.018;
 const APP_FADE: f64 = 0.24;
@@ -790,9 +791,26 @@ impl Home {
         )
     }
 
-    pub(super) fn paint_library_background(cr: &Context) -> Result<(), cairo::Error> {
-        cr.set_source_rgb(0., 0., 0.);
-        cr.paint()
+    pub(super) fn library_background(&mut self) -> Option<cairo::ImageSurface> {
+        self.art(&self.asset(LIBRARY_WAVE))
+    }
+
+    pub(super) fn paint_library_background(
+        cr: &Context,
+        layout: Layout,
+        wave: Option<&cairo::ImageSurface>,
+    ) -> Result<(), cairo::Error> {
+        let Some(wave) = wave else {
+            cr.set_source_rgb(3. / 255., 4. / 255., 8. / 255.);
+            return cr.paint();
+        };
+        // Keep the crest above the fourth column, even on ultrawide outputs.
+        cr.save()?;
+        cr.scale(DESIGN_WIDTH / f64::from(wave.width()), layout.height / f64::from(wave.height()));
+        cr.set_source_surface(wave, 0., 0.)?;
+        cr.source().set_extend(cairo::Extend::Pad);
+        cr.paint()?;
+        cr.restore()
     }
 
     pub(super) fn paint_library_page(
@@ -801,7 +819,7 @@ impl Home {
         layout: Layout,
         time: &str,
     ) -> Result<(), cairo::Error> {
-        Self::paint_library_background(cr)?;
+        Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
         self.paint_header(cr, layout, time)?;
         let grid = Grid::new(layout, self.page);
         self.paint_library_heading(cr, grid)?;
@@ -848,6 +866,31 @@ mod tests {
         home.library.open = true;
         home.install_catalog(entries.clone(), entries);
         home
+    }
+
+    #[test]
+    fn library_wave_keeps_the_left_clear_and_the_crest_in_view() {
+        let mut home = library(Page::Games, 1);
+        home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let wave = home.library_background().unwrap();
+        for height in [270, 360, 400] {
+            let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 640, height).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            let scale = 640. / DESIGN_WIDTH;
+            cr.scale(scale, scale);
+            let layout = Layout { height: f64::from(height) / scale };
+            Home::paint_library_background(&cr, layout, Some(&wave)).unwrap();
+            drop(cr);
+            let pixels = surface.data().unwrap();
+            let peak = |left: usize, right: usize| {
+                pixels.chunks_exact(640 * 4).take(height as usize / 5)
+                    .flat_map(|row| row[left * 4..right * 4].chunks_exact(4))
+                    .map(|p| (u32::from_ne_bytes(p.try_into().unwrap()) >> 8) & 255)
+                    .max().unwrap()
+            };
+            assert!(peak(0, 300) <= 6);
+            assert!((26..80).contains(&peak(414, 490)));
+        }
     }
 
     #[test]

@@ -2210,6 +2210,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
                 .cloned(),
         );
     }
+    files.push(home.asset(library::LIBRARY_WAVE));
     let (requests, jobs) = mpsc::channel::<PathBuf>();
     home.art_requests = Some(requests);
     for path in files {

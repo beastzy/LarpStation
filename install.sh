@@ -54,7 +54,7 @@ done
 
 # Fail before installing packages if the checkout is missing its UI assets.
 for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.png \
-    assets/ui/welcome-hub-wallpaper.png assets/sfx/PS5_Home_Menu.mp3 \
+    assets/ui/welcome-hub-wallpaper.png assets/ui/library-wave.png assets/sfx/PS5_Home_Menu.mp3 \
     "assets/sfx/Open Control Center.mp3" "assets/sfx/Close Control Center.mp3" \
     "assets/sfx/Take Screenshot.mp3" assets/sfx/achievement.wav assets/sfx/notification.wav \
     assets/sfx/record-start.wav assets/sfx/record-saved.wav assets/sfx/error.wav; do
