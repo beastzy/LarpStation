@@ -107,7 +107,7 @@ const CREATE_ORDER: [usize; 5] = [4, 3, 0, 1, 2];
 
 fn create_rect(layout: Layout, slot: usize) -> Rect {
     let (x, w) = [(526., 386.), (965., 310.), (1305., 270.), (1605., 310.), (1968., 338.)][slot];
-    Rect(x, layout.y(1272.), w, layout.y(216.))
+    Rect(x, layout.y(1340.), w, layout.y(216.))
 }
 
 const VISIBLE_ROWS: usize = 5;
@@ -148,10 +148,10 @@ impl Card {
 }
 
 const POWER_ACTIONS: [&str; 4] = ["Log Out", "Shut Down", "Suspend", "Cancel"];
-const CONTROL_CENTER_Y: f64 = 1732.5;
+const CONTROL_CENTER_Y: f64 = 1685.;
 const CONTROL_ICON_SCALE: f64 = 0.75;
-const CONTROL_FOCUS_RADIUS: f64 = 53.4 * CONTROL_ICON_SCALE;
-const CONTROL_SCRIM_HEIGHT: f64 = 110.0 * 1.15;
+const CONTROL_FOCUS_RADIUS: f64 = 50.;
+const CONTROL_SCRIM_HEIGHT: f64 = 244.;
 
 #[derive(Clone, Copy)]
 pub(super) enum VignetteEdge {
@@ -295,7 +295,7 @@ impl Home {
         }
         if let Some(index) = (0..CONTROL.len()).find(|&i| layout.control_cell(i).contains(x, y)) {
             self.control = index;
-            self.live_card = None;
+            self.select_live(None);
             self.changed();
             return self.activate_control();
         }
@@ -315,7 +315,7 @@ impl Home {
             return self.press_panel(sym);
         }
         if self.live_card.is_some() && self.live_focus().is_none() {
-            self.live_card = None;
+            self.select_live(None);
             self.changed();
             if matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::space) {
                 return HomeAction::None;
@@ -341,7 +341,7 @@ impl Home {
                     if self.live_focus().is_none() {
                         return HomeAction::ToggleControl;
                     }
-                    self.live_card = None;
+                    self.select_live(None);
                 }
                 Keysym::Menu if self.live_focus().is_none() => {
                     let previous = (self.dock, self.control);
@@ -349,7 +349,7 @@ impl Home {
                     self.editing_dock = Some(previous);
                 }
                 Keysym::Up => self.focus_nearest(),
-                Keysym::Down => self.live_card = None,
+                Keysym::Down => self.select_live(None),
                 Keysym::Left | Keysym::Right if self.live_focus().is_some() => {
                     self.step_live(sym == Keysym::Left);
                 }
@@ -411,7 +411,7 @@ impl Home {
     ) -> Result<(), cairo::Error> {
         let top = layout.control_scrim_top();
         let height = layout.height - top;
-        let dock = layout.y(21.0) / height;
+        let dock = layout.y(76.) / height;
         let gradient = LinearGradient::new(0.0, top, 0.0, layout.height);
         gradient.add_color_stop_rgba(0.0, 0.0, 0.0, 0.0, 0.0);
         gradient.add_color_stop_rgba(dock * 0.22, 0.0, 0.0, 0.0, 0.12);
@@ -428,6 +428,9 @@ impl Home {
         cr: &Context,
         layout: Layout,
     ) -> Result<(), cairo::Error> {
+        if self.control_panel == Some(Panel::Create) {
+            return Ok(());
+        }
         let side = layout.y(82.5 * CONTROL_ICON_SCALE);
         let radius = layout.y(CONTROL_FOCUS_RADIUS);
         for (index, item) in self.dock.into_iter().enumerate() {
@@ -436,7 +439,7 @@ impl Home {
             if selected {
                 if self.control_power.is_none() {
                     if self.control_panel.is_none() && self.editing_dock.is_none() {
-                        label(cr, item.caption(), (x, y - radius - layout.y(14.)), layout.y(30.),
+                        label(cr, item.caption(), (x, y - radius - layout.y(19.)), layout.y(36.),
                             400, ON_PANEL, Align::Center);
                     }
                     super::focus_sheen::mark(cr, Rect(x - radius, y - radius, 2. * radius, 2. * radius), radius);
@@ -461,6 +464,10 @@ impl Home {
             if let Some(art) = art {
                 let width = side * f64::from(art.width()) / f64::from(art.height());
                 cr.save()?;
+                if item == Control::Profile {
+                    cr.arc(x, y, side * 0.5, 0., std::f64::consts::TAU);
+                    cr.clip();
+                }
                 cr.translate(x - width / 2.0, y - side / 2.0);
                 cr.scale(
                     width / f64::from(art.width()),
@@ -528,7 +535,7 @@ impl Home {
     }
 
     pub(super) fn panel_progress(&self, now: Instant) -> f64 {
-        if self.reduced_motion || (self.control_panel.is_none() && self.live_focus().is_none()) {
+        if self.reduced_motion || self.control_panel.is_none() {
             return 1.;
         }
         self.panel_opened.map_or(1., |start| {
@@ -898,6 +905,9 @@ impl Home {
                     cr.set_source_rgba(0., 0., 0., 0.65);
                     cr.rectangle(x, y + h * 0.71, w, h * 0.29);
                     cr.fill()?;
+                } else {
+                    cr.set_source_rgb(ON_PANEL.0, ON_PANEL.1, ON_PANEL.2);
+                    super::hubs::paint_gallery_icon(cr, x + w / 2., y + h * 0.40, h * 0.46)?;
                 }
             } else {
                 if focused {

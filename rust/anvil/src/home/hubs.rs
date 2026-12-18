@@ -1237,12 +1237,18 @@ impl Home {
         let Some(view) = self.hubs.view().cloned() else {
             return Ok(());
         };
-        self.paint_warm_gradient(cr, layout)?;
+        match &view {
+            View::Gallery(_) | View::Collections(_) | View::Collection(_) => {
+                Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
+            }
+            View::Game(entry, _) => {
+                let hero = entry.hero.as_deref().and_then(|path| self.art(path));
+                self.paint_background_art(cr, layout, hero.as_ref(), true)?;
+            }
+            _ => self.paint_warm_gradient(cr, layout)?,
+        }
         cr.save()?;
-        cr.scale(
-            super::visual::DESIGN_WIDTH / super::WIDTH,
-            layout.height / super::HEIGHT,
-        );
+        layout.content_transform(cr);
         if matches!(view, View::Customize) && self.hubs.theme != 0 {
             let color = if self.hubs.theme == 1 {
                 (0.06, 0.19, 0.4)
@@ -1262,12 +1268,8 @@ impl Home {
                     Some(None) => "Steam playtime unavailable".into(),
                     None => "Reading Steam playtime…".into(),
                 };
-                if let Some(art) = entry.hero.as_deref().and_then(|path| self.art(path)) {
-                    cr.save()?;
-                    super::rounded(cr, 710.0, 230.0, 500.0, 340.0, 20.0);
-                    cr.clip();
-                    image(cr, &art, (710.0, 230.0, 500.0, 340.0), true)?;
-                    cr.restore()?;
+                if let Some(art) = entry.logo.as_deref().and_then(|path| self.art(path)) {
+                    image(cr, &art, (733., 220., 432., 256.), false)?;
                 }
                 (entry.label.clone(), stats)
             }
@@ -1294,32 +1296,35 @@ impl Home {
             ),
         };
         label(cr, "‹ Back", (72.0, 76.0), 22.0, 500, GREY, Align::Left);
-        clip_label(cr, &title, Rect(72.0, 108.0, 1136.0, 65.0), 43.0, WHITE)?;
-        label(cr, &subtitle, (72.0, 198.0), 21.0, 400, GREY, Align::Left);
         if let View::Gallery(group) = &view {
+            label(cr, &title, (188., 76.), 31., 350, WHITE, Align::Left);
             for (i, title) in MEDIA_FILTERS.iter().enumerate() {
-                let Rect(x, y, w, h) = filter_tab(i);
+                let Rect(x, y, _, _) = filter_tab(i);
                 let active = self.hubs.gallery_filter == i;
-                if active { super::pill(cr, x, y, w, h, (0.95, 0.96, 1., 1.))?; }
-                label(cr, title, (x + w / 2., y + 33.), 19., 500,
-                    if active { (0.06, 0.07, 0.08) } else { WHITE }, Align::Center);
+                label(cr, title, (x + 10., y + 32.), 21., if active { 600 } else { 350 },
+                    if active { WHITE } else { GREY }, Align::Left);
             }
             let count = self.row_count(&view);
             let active = self.hubs.row.min(count.saturating_sub(1));
             let first = active / 6 * 6;
-            let items: Vec<_> = self.hubs.filtered_media(group.as_deref()).skip(first).take(6).cloned().collect();
             if count == 0 {
-                label(cr, "No captures yet", (72., 278.), 23., 400, GREY, Align::Left);
+                cr.set_source_rgb(0.72, 0.74, 0.77);
+                paint_gallery_icon(cr, 640., 346., 72.)?;
+                label(cr, "No captures yet", (640., 431.), 25., 350, WHITE, Align::Center);
             } else {
-                label(cr, &format!("{} / {count}", active + 1), (1208., 198.), 20., 400, GREY, Align::Right);
+                let status = format!("Newest first     {} / {count}", active + 1);
+                label(cr, &status, (1168., 200.), 17., 400, GREY, Align::Right);
             }
+            let items: Vec<_> = self.hubs.filtered_media(group.as_deref()).skip(first).take(6).cloned().collect();
             for (i, item) in items.iter().enumerate() {
                 let title = self.media_label(item);
                 let title = if item.video { format!("▶  {title}") } else { title };
-                self.paint_thumbnail(cr, gallery_cell(i), item.preview().as_deref(), &title, false, active == first + i)?;
+                self.paint_thumbnail(cr, gallery_cell(i), item.preview().as_deref(), &title, active == first + i)?;
             }
             return cr.restore();
         }
+        clip_label(cr, &title, Rect(72.0, 108.0, 1136.0, 65.0), 43.0, WHITE)?;
+        label(cr, &subtitle, (72.0, 198.0), 21.0, 400, GREY, Align::Left);
         if let View::Image(item) = &view {
             if let Some(art) = self.art(&item.path) {
                 image(cr, &art, (72.0, 218.0, 1136.0, 460.0), false)?;
@@ -1377,11 +1382,12 @@ impl Home {
 const MEDIA_FILTERS: [&str; 3] = ["All", "Screenshots", "Recordings"];
 
 fn filter_tab(index: usize) -> Rect {
-    Rect(670. + index as f64 * 182., 113., 174., 52.)
+    let (x, w) = [(102., 78.), (180., 175.), (355., 161.)][index];
+    Rect(x, 106., w, 52.)
 }
 
 fn gallery_cell(index: usize) -> Rect {
-    Rect(72. + (index % 3) as f64 * 386., 230. + (index / 3) as f64 * 233., 364., 186.)
+    Rect(112. + (index % 3) as f64 * 356., 232. + (index / 3) as f64 * 211., 344., 193.5)
 }
 
 fn row_rect(index: usize) -> Rect {
@@ -1433,17 +1439,19 @@ fn paint_pill(
 ) -> Result<(), cairo::Error> {
     let Rect(x, y, w, h) = rect;
     if active {
-        super::focus_sheen::mark(cr, rect, 14.);
-    }
-    let foreground = if active { (0.07, 0.10, 0.15) } else { WHITE };
-    let color = if active {
-        (0.93, 0.95, 1.0, 1.0)
+        super::focus_sheen::mark(cr, rect, 4.);
+        super::rounded(cr, x, y, w, h, 4.);
+        cr.set_source_rgba(1., 1., 1., 0.10);
+        cr.fill_preserve()?;
+        cr.set_line_width(1.5);
+        cr.set_source_rgba(1., 1., 1., 0.93);
+        cr.stroke()?;
     } else {
-        (0.13, 0.17, 0.22, 0.93)
-    };
-    super::rounded(cr, x, y, w, h, 14.0);
-    cr.set_source_rgba(color.0, color.1, color.2, color.3);
-    cr.fill()?;
+        cr.rectangle(x, y + h + 3., w, 0.75);
+        cr.set_source_rgba(1., 1., 1., 0.18);
+        cr.fill()?;
+    }
+    let foreground = WHITE;
     let mut inset = 18.0;
     if let Some(icon) = icon {
         let (r, g, b) = if active { foreground } else { icon.accent() };
@@ -1573,6 +1581,13 @@ mod tests {
                 assert_eq!(home.hubs.filtered_media(None).next().unwrap().video, video);
             }
         }
+        let Rect(x, y, w, h) = filter_tab(1);
+        home.click_hubs(x + w / 2., y + h / 2.);
+        assert_eq!(home.hubs.gallery_filter, 1);
+        let Rect(x, y, w, h) = gallery_cell(0);
+        assert_eq!(w / h, 16. / 9.);
+        home.click_hubs(x + w / 2., y + h / 2.);
+        assert!(matches!(home.hubs.view(), Some(View::Image(_))));
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1825,6 +1840,10 @@ impl WelcomeCard {
 const LIBRARY_CARD: usize = 6;
 const HUB_PAN: f64 = (1782.0 - 1252.0) * 1.5;
 const PAN_DURATION: f64 = 0.32;
+
+pub(super) fn paint_gallery_icon(cr: &Context, cx: f64, cy: f64, size: f64) -> Result<(), cairo::Error> {
+    paint_card_icon(cr, WelcomeCard::Captures, cx - size / 2., cy - size / 2., size)
+}
 
 fn paint_card_icon(
     cr: &Context,

@@ -68,6 +68,7 @@ pub(super) struct Scene {
     volume_notice: Option<Layer>,
     control: Option<Layer>,
     control_panel: Option<Layer>,
+    live_cards: [Option<Layer>; 3],
     control_scrim: Option<Layer>,
     control_vignette: [Option<Layer>; VignetteEdge::ALL.len()],
     launch_cover: Option<Layer>,
@@ -558,7 +559,37 @@ impl Scene {
         let control_open = home.overlay == Overlay::Control;
         if control_open {
             let progress = home.control_progress(now);
-            if home.has_control_panel() {
+            if home.showing_live_cards() {
+                // Paint each card at its destination size once. The renderer interpolates
+                // its extent and position without rerasterizing artwork during focus changes.
+                let factor = f64::from(output.width) / DESIGN_WIDTH;
+                let cards: Vec<_> = home.live_rects(layout, None)
+                    .zip(home.live_rects(layout, Some(now))).collect();
+                for ((card, Rect(_, _, w, h)), (_, Rect(x, y, width, height))) in cards {
+                    let pad = 12.;
+                    let raster = (((w + 2. * pad) * factor).ceil() as i32,
+                                  ((h + 2. * pad) * factor).ceil() as i32);
+                    let slot = &mut self.live_cards[card as usize];
+                    if slot.as_ref().is_none_or(|layer| layer.raster != raster) {
+                        *slot = Some(Layer::new(raster, false));
+                    }
+                    let layer = slot.as_mut().unwrap();
+                    let seconds = if card == super::control::LiveCard::Recording { home.live_second() } else { 0 };
+                    if let Err(error) = layer.upload(Revision::fixed(version, seconds), |cr| {
+                        cr.scale(factor, factor);
+                        home.paint_live_card(cr, layout, card, Rect(pad, pad, w, h))
+                    }) {
+                        tracing::warn!(%error, "Could not draw Control Center card");
+                        continue;
+                    }
+                    let sx = width / w;
+                    let sy = height / h;
+                    let dy = layout.y(34.) * (1. - progress);
+                    output.add_element(&mut elements, renderer, layer,
+                        ((x - pad * sx) * factor, (y - pad * sy + dy) * factor),
+                        (f64::from(raster.0) * sx, f64::from(raster.1) * sy), progress, false, None);
+                }
+            } else if home.has_control_panel() {
                 let progress = progress.min(home.panel_progress(now));
                 let panel = output.region(480.0, home.panel_top(layout), 2340.0, layout.y(1577.0));
                 output.add(
@@ -734,7 +765,9 @@ impl Scene {
         let carousel_alpha = (1.0 - hub.entered * 1.4).max(0.0);
         let header = intro.map_or(1.0, |phase| phase.header) * carousel_alpha;
         let mut info = intro.map_or(1.0, |phase| phase.info);
-        if control_open && (home.control_panel == Some(super::control::Panel::Create) || home.live_focus().is_some()) {
+        if control_open && home.showing_live_cards() {
+            info *= 1. - home.control_progress(now);
+        } else if control_open && home.control_panel == Some(super::control::Panel::Create) {
             info *= 1.0 - home.panel_progress(now);
         }
         let entrance = intro.and_then(|phase| phase.entrance);
@@ -1140,13 +1173,13 @@ impl Scene {
         let viewport = Rectangle::new((0, crop_top).into(), (output.width, output.height - crop_top).into());
 
         output.add(
-            elements, renderer, &mut self.header, output.band(0.0, layout.y(201.)), 1, false,
+            elements, renderer, &mut self.header, output.band(0.0, layout.y(220.)), 1, false,
             Revision::fixed(home.header_revision(), minute), 1.0, 0.0,
             |cr| home.paint_header(cr, layout, time),
         );
         output.add(
             elements, renderer, &mut self.library_heading,
-            output.band(layout.y(194.), if count == 0 { layout.height * 0.62 } else { grid.top }), 1, false,
+            output.band(layout.y(198.), if count == 0 { layout.height * 0.62 } else { grid.sort().1 + grid.sort().3 + 12. }), 1, false,
             Revision::fixed(home.version, library_revision), 1.0, 0.0,
             |cr| home.paint_library_heading(cr, grid),
         );
@@ -1184,7 +1217,12 @@ impl Scene {
             };
             if focused {
                 let ring = self.library_focus.get_or_insert_with(|| Layer::new((side, side), false));
-                match ring.upload(Revision::fixed(u64::from(home.high_contrast), u64::from(games)), |cr| {
+                let revision = if games {
+                    Revision::fixed(library_revision, 2 + 2 * index as u64 + u64::from(home.high_contrast))
+                } else {
+                    Revision::fixed(0, u64::from(home.high_contrast))
+                };
+                match ring.upload(revision, |cr| {
                     cr.scale(f64::from(side) / grid.size(), f64::from(side) / grid.size());
                     home.paint_library_focus(cr, grid, cell)
                 }) {
@@ -1396,6 +1434,62 @@ mod tests {
     use super::*;
     use smithay::{backend::renderer::{element::Element, pixman::PixmanRenderer}, input::keyboard::Keysym};
     use std::time::Duration;
+
+    // Rasterize the retained layers as well as checking the timing model. Set
+    // PS5_WC_FRAME_DIR to keep an ordered sequence for side-by-side review.
+    #[test]
+    #[ignore = "requires surfaceless EGL and the local catalog"]
+    fn greeter_entrance_frames_keep_a_complete_backdrop() {
+        use smithay::backend::renderer::{
+            utils::draw_render_elements, Bind, ExportMem, Frame, Offscreen,
+        };
+        use smithay::backend::{
+            egl::{native::EGLSurfacelessDisplay, EGLContext, EGLDisplay},
+            renderer::gles::{GlesRenderbuffer, GlesRenderer},
+        };
+        let display = unsafe { EGLDisplay::new(EGLSurfacelessDisplay) }.unwrap();
+        let context = EGLContext::new(&display).unwrap();
+        let mut renderer = unsafe { GlesRenderer::new(context) }.unwrap();
+        let size = (960, 540);
+        let format = Fourcc::Abgr8888;
+        let mut buffer: GlesRenderbuffer = renderer.create_buffer(format, size.into()).unwrap();
+        let mut target = renderer.bind(&mut buffer).unwrap();
+        let mut home = Home::new();
+        home.load_welcome_preview();
+        home.intro.done = false;
+        home.intro.greeter_entrance = true;
+        home.reduced_motion = false;
+        home.do_not_disturb = false;
+        let start = Instant::now();
+        home.begin_greeter_entrance(start);
+        let mut scene = Scene::default();
+        let dir = std::env::var_os("PS5_WC_FRAME_DIR").map(std::path::PathBuf::from);
+        for n in 0..=112 {
+            let now = start + Duration::from_secs_f64(0.07 + n as f64 / 60.);
+            home.advance_intro(now);
+            let layers = scene.render(&mut home, &mut renderer, size, 1., now, "10:24", 0);
+            let damage = [Rectangle::from_size(size.into())];
+            let mut frame = renderer.render(&mut target, size.into(), Transform::Normal).unwrap();
+            frame.clear([0., 0., 0., 0.].into(), &damage).unwrap();
+            draw_render_elements::<GlesRenderer, _, _>(&mut frame, 1., &layers, &damage).unwrap();
+            let _ = frame.finish().unwrap();
+            let map = renderer.copy_framebuffer(&target, Rectangle::from_size(size.into()), format).unwrap();
+            let pixels = renderer.map_texture(&map).unwrap();
+            assert!(pixels.chunks_exact(4).all(|p| p[3] == 255), "gap at frame {n}");
+            assert!(pixels.chunks_exact(4).any(|p| p[0] > 32), "black frame {n}");
+            if let Some(dir) = &dir {
+                let mut bgra = pixels.to_vec();
+                for pixel in bgra.chunks_exact_mut(4) {
+                    pixel.swap(0, 2);
+                }
+                let image = ImageSurface::create_for_data(
+                    bgra, Format::ARgb32, size.0, size.1, size.0 * 4,
+                ).unwrap();
+                let mut file = std::fs::File::create(dir.join(format!("entry-{n:03}.png"))).unwrap();
+                image.write_to_png(&mut file).unwrap();
+            }
+        }
+    }
 
     #[test]
     #[ignore = "measure login texture preparation with surfaceless EGL and the local catalog"]
@@ -1645,13 +1739,13 @@ mod tests {
         assert!(carousel.len() > 1);
         assert_eq!(carousel.last().unwrap().id(), wallpaper_only[0].id());
         assert!(home.intro.home_cue);
-        let header = at(&mut home, ready + Duration::from_millis(2250));
+        let header = at(&mut home, ready + Duration::from_millis(1230));
         assert!(!home.intro.notices, "the peripheral cue must wait for the header fade");
-        at(&mut home, ready + Duration::from_millis(2740));
+        at(&mut home, ready + Duration::from_millis(1440));
         assert!(home.intro.notices);
-        let notices = at(&mut home, ready + Duration::from_millis(2900));
+        let notices = at(&mut home, ready + Duration::from_millis(1500));
         assert!(notices.len() > header.len());
-        let with_cards = at(&mut home, ready + Duration::from_millis(3400));
+        let with_cards = at(&mut home, ready + Duration::from_millis(1800));
         assert!(with_cards.len() > notices.len());
         assert_eq!(with_cards.last().unwrap().id(), wallpaper_only[0].id());
     }

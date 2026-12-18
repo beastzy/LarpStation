@@ -455,7 +455,7 @@ Rectangle {
             }
             Row {
                 id: profiles
-                y: picker.height * 0.368
+                y: picker.height * 0.348
                 spacing: 34 * root.u
                 x: picker.width / 2 - other.width / 2 - root.selection * (other.width + spacing)
                 Behavior on x {
@@ -506,6 +506,7 @@ Rectangle {
                 other: !root.loginName
                 chosen: true
                 enabled: false
+                compact: true
                 unit: root.u * 0.65
             }
             TextField {

@@ -4,6 +4,7 @@ Item {
     id: card
     property string label
     property string portrait
+    property bool compact: false
     property bool chosen
     property bool highlighted: chosen
     property bool animateChanges: true
@@ -11,14 +12,14 @@ Item {
     property real unit: 1
     signal picked()
     width: 226 * unit
-    height: 266 * unit
+    height: (compact ? 266 : 302) * unit
     Accessible.role: Accessible.Button
     Accessible.name: label
     Accessible.onPressAction: picked()
     Rectangle {
         id: face
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 14 * unit
+        y: (card.compact ? 14 : 32) * unit
         width: 190 * unit
         height: width
         radius: width / 2
@@ -26,7 +27,8 @@ Item {
             GradientStop { position: 0; color: card.other ? "#33363c" : "#547286" }
             GradientStop { position: 1; color: card.other ? "#222429" : "#273648" }
         }
-        scale: card.chosen ? 1.06 : 0.90
+        // At 1080p the selected portrait is 295 px across and its peers are 216 px.
+        scale: card.compact ? 1.06 : (card.chosen ? 295 / 228 : 216 / 228)
         Behavior on scale {
             enabled: card.animateChanges
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
@@ -83,7 +85,7 @@ Item {
     }
     Text {
         anchors.horizontalCenter: parent.horizontalCenter
-        y: 232 * card.unit
+        y: (card.compact ? 232 : 268) * card.unit
         width: parent.width
         text: card.label
         elide: Text.ElideRight

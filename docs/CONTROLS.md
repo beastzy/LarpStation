@@ -48,7 +48,7 @@ another collection, move Up from the first row to the sort button, then
 Right to the collection name. Press Select to cycle through your collections.
 Move Up from the sort button to focus the tabs.
 
-Square, X or F8 cycles the sort order. You can also select the sort button.
+Square, X or F8 cycles the sort order. Press Left from the first column to reach the sort button beside the grid.
 Both libraries offer alphabetical order in either direction and recently
 opened items. Games also offers Most played using locally cached Steam
 playtime. Games without known playtime sort after those with recorded hours.

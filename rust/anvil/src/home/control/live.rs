@@ -27,46 +27,76 @@ impl Home {
             .filter(|&card| self.sources().any(|source| source == card))
     }
 
-    fn live_rects(&self, layout: Layout) -> impl Iterator<Item = (LiveCard, Rect)> {
-        let active = self.live_focus();
-        let sources = self.sources();
-        let n = sources.clone().count() as f64;
-        let expanded = active.is_some();
-        // Leave ten pixels for the outer focus ring within the cached panel.
-        let pitch = 560.;
-        let mut left = (DESIGN_WIDTH - n * pitch) / 2. + 16.;
-        if expanded {
-            left -= 62.;
+    pub(in crate::home) fn showing_live_cards(&self) -> bool {
+        self.control_power.is_none()
+            && self.control_panel.is_none()
+            && self.editing_dock.is_none()
+            && self.sources().next().is_some()
+    }
+
+    fn live_growth(&self, now: Instant) -> [f64; 3] {
+        let mut target = [0.; 3];
+        if let Some(card) = self.live_focus() {
+            target[card as usize] = 1.;
         }
-        sources.map(move |source| {
-            let focused = active == Some(source);
-            let width = pitch - 32. + if focused { 124. } else { 0. };
-            let height = if focused {
-                640.
-            } else if expanded {
-                480.
-            } else {
-                133.
-            };
-            let rect = Rect(left, layout.y(1560. - height), width, layout.y(height));
-            left += width + 32.;
-            (source, rect)
+        if let Some((start, from)) = self.live_motion.filter(|_| !self.reduced_motion) {
+            let t = (now.saturating_duration_since(start).as_secs_f64() / 0.22).min(1.);
+            for (growth, old) in target.iter_mut().zip(from) {
+                *growth += (old - *growth) * (1. - t).powi(3);
+            }
+        }
+        target
+    }
+
+    pub(in crate::home) fn live_moving(&self, now: Instant) -> bool {
+        !self.reduced_motion
+            && self.showing_live_cards()
+            && self
+                .live_motion
+                .is_some_and(|(start, _)| now.saturating_duration_since(start).as_millis() < 220)
+    }
+
+    pub(super) fn select_live(&mut self, target: Option<LiveCard>) {
+        if self.live_card != target {
+            let now = Instant::now();
+            self.live_motion = Some((now, self.live_growth(now)));
+            self.live_card = target;
+        }
+    }
+
+    pub(in crate::home) fn live_rects(
+        &self,
+        layout: Layout,
+        now: Option<Instant>,
+    ) -> impl Iterator<Item = (LiveCard, Rect)> {
+        // Keep a common baseline. Only the selected card grows, displacing later cards.
+        let growth = now.map(|t| self.live_growth(t));
+        let active = self.live_focus();
+        let mut left = 126.;
+        self.sources().map(move |card| {
+            let t = growth.map_or_else(|| f64::from(active == Some(card)), |g| g[card as usize]);
+            let width = 547.5 + 121.5 * t;
+            let height = layout.y(675. + 130. * (5. / 3.) * t);
+            let rect = Rect(left, layout.y(1512.) - height, width, height);
+            left += width + 27.;
+            (card, rect)
         })
     }
 
     pub(super) fn live_top(&self, layout: Layout) -> f64 {
-        self.live_rects(layout)
+        self.live_rects(layout, None)
             .map(|(_, r)| r.1 - 14.)
             .fold(layout.height, f64::min)
     }
 
     pub(super) fn click_live(&mut self, layout: Layout, x: f64, y: f64) -> Option<HomeAction> {
-        let (card, _) = self.live_rects(layout).find(|(_, rect)| rect.contains(x, y))?;
+        let (card, _) = self
+            .live_rects(layout, Some(Instant::now()))
+            .find(|(_, rect)| rect.contains(x, y))?;
         if self.live_focus() == Some(card) {
             return Some(self.activate_live(card));
         }
-        self.live_card = Some(card);
-        self.panel_opened = Some(Instant::now());
+        self.select_live(Some(card));
         self.changed();
         Some(HomeAction::None)
     }
@@ -79,13 +109,11 @@ impl Home {
             height: self.view_height,
         };
         let x = layout.control_center(self.control).0;
-        self.live_card = self
-            .live_rects(layout)
+        let next = self
+            .live_rects(layout, None)
             .min_by_key(|(_, r)| (x - (r.0 + r.2 * 0.5)).abs() as u32)
             .map(|(card, _)| card);
-        if self.live_card.is_some() {
-            self.panel_opened = Some(Instant::now());
-        }
+        self.select_live(next);
     }
 
     pub(super) fn step_live(&mut self, previous: bool) {
@@ -100,7 +128,7 @@ impl Home {
         };
         let next = self.sources().nth(target);
         if next.is_some() {
-            self.live_card = next;
+            self.select_live(next);
         }
     }
 
@@ -123,160 +151,157 @@ impl Home {
     }
 
     pub(super) fn paint_live(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+        let cards: Vec<_> = self.live_rects(layout, None).collect();
+        for (card, rect) in cards {
+            self.paint_live_card(cr, layout, card, rect)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::home) fn paint_live_card(
+        &mut self,
+        cr: &Context,
+        layout: Layout,
+        card: LiveCard,
+        rect @ Rect(x, y, w, h): Rect,
+    ) -> Result<(), cairo::Error> {
         let active = self.live_focus();
         let u = (layout.height / 1800.).min(1.);
-        for (card, rect @ Rect(x, y, w, h)) in self.live_rects(layout) {
-            let focused = active == Some(card);
-            let expanded = active.is_some();
-            let (heading, title, detail, action, icon) = match card {
-                Game => {
-                    let game = self
-                        .games
-                        .iter()
-                        .find(|e| Some(&e.id) == self.control_game.as_ref());
-                    let name = game.map_or("Current game", |g| g.label.as_str());
-                    let progress = self.control_achievements();
-                    (
-                        "Playing",
-                        name.to_owned(),
-                        progress.unwrap_or_default(),
-                        "Return to game",
-                        Control::Controller,
-                    )
-                }
-                Music => {
-                    let Some(media) = &self.services.media else {
-                        continue;
-                    };
-                    (
-                        if media.playing { "Now Playing" } else { "Paused" },
-                        media.title.clone(),
-                        media.artist.clone(),
-                        "Playback controls",
-                        Control::Music,
-                    )
-                }
-                Recording => {
-                    let t = self.live_second();
-                    (
-                        "Recording",
-                        format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
-                        "Screen capture".into(),
-                        "Stop and save",
-                        Control::Create,
-                    )
-                }
-            };
-            self.paint_card(cr, x, y, w, h)?;
-            cr.save()?;
-            super::super::rounded(cr, x, y, w, h, 30.);
-            cr.clip();
-            let mut artwork = false;
-            if card == Game && expanded {
-                let hero = self
+        let focused = active == Some(card);
+        let (heading, title, detail, action, icon) = match card {
+            Game => {
+                let game = self
                     .games
                     .iter()
-                    .find(|e| Some(&e.id) == self.control_game.as_ref())
-                    .and_then(|g| g.hero.clone().or_else(|| g.image.clone()));
-                if let Some(art) = hero.and_then(|path| self.art(&path)) {
-                    super::super::image(cr, &art, (x, y, w, h), true)?;
-                    artwork = true;
-                }
+                    .find(|e| Some(&e.id) == self.control_game.as_ref());
+                let name = game.map_or("Current game", |g| g.label.as_str());
+                let progress = self.control_achievements();
+                (
+                    "Playing",
+                    name.to_owned(),
+                    progress.unwrap_or_default(),
+                    "Return to game",
+                    Control::Controller,
+                )
             }
-            if expanded {
-                let gradient = LinearGradient::new(x, y, x, y + h);
-                let tint = match card {
-                    Game => (0.1, 0.32, 0.28),
-                    Recording => (0.43, 0.08, 0.13),
-                    Music => (0.18, 0.2, 0.47),
+            Music => {
+                let Some(media) = &self.services.media else {
+                    return Ok(());
                 };
-                if artwork {
-                    gradient.add_color_stop_rgba(0., 0., 0., 0., 0.7);
-                    gradient.add_color_stop_rgba(0.29, 0., 0., 0., 0.08);
-                } else {
-                    gradient.add_color_stop_rgb(0., tint.0, tint.1, tint.2);
-                }
-                gradient.add_color_stop_rgba(0.63, 0.03, 0.04, 0.057, 0.87);
-                gradient.add_color_stop_rgb(1., 0.03, 0.04, 0.057);
-                cr.set_source(gradient)?;
-                cr.paint()?;
-                if !artwork {
-                    if let Some(art) = self.art(&self.asset(icon.icon())) {
-                        let side = h * 0.26;
-                        super::super::image(
-                            cr,
-                            &art,
-                            (x + (w - side) * 0.5, y + h * 0.23, side, side),
-                            false,
-                        )?;
-                    }
+                (
+                    if media.playing { "Now Playing" } else { "Paused" },
+                    media.title.clone(),
+                    media.artist.clone(),
+                    "Playback controls",
+                    Control::Music,
+                )
+            }
+            Recording => {
+                let t = self.live_second();
+                (
+                    "Recording",
+                    format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
+                    "Screen capture".into(),
+                    "Stop and save",
+                    Control::Create,
+                )
+            }
+        };
+        self.paint_card(cr, x, y, w, h)?;
+        cr.save()?;
+        super::super::rounded(cr, x, y, w, h, 30.);
+        cr.clip();
+        let mut artwork = false;
+        if card == Game {
+            let hero = self
+                .games
+                .iter()
+                .find(|e| Some(&e.id) == self.control_game.as_ref())
+                .and_then(|g| g.hero.clone().or_else(|| g.image.clone()));
+            if let Some(art) = hero.and_then(|path| self.art(&path)) {
+                super::super::image(cr, &art, (x, y, w, h), true)?;
+                artwork = true;
+            }
+        }
+        {
+            let gradient = LinearGradient::new(x, y, x, y + h);
+            let tint = match card {
+                Game => (0.1, 0.32, 0.28),
+                Recording => (0.43, 0.08, 0.13),
+                Music => (0.18, 0.2, 0.47),
+            };
+            if artwork {
+                gradient.add_color_stop_rgba(0., 0., 0., 0., 0.7);
+                gradient.add_color_stop_rgba(0.29, 0., 0., 0., 0.08);
+            } else {
+                gradient.add_color_stop_rgb(0., tint.0, tint.1, tint.2);
+            }
+            gradient.add_color_stop_rgba(0.63, 0.03, 0.04, 0.057, 0.87);
+            gradient.add_color_stop_rgb(1., 0.03, 0.04, 0.057);
+            cr.set_source(gradient)?;
+            cr.paint()?;
+            if !artwork {
+                if let Some(art) = self.art(&self.asset(icon.icon())) {
+                    let side = h * 0.26;
+                    super::super::image(cr, &art, (x + (w - side) * 0.5, y + h * 0.23, side, side), false)?;
                 }
             }
-            let inset = 32.;
-            let text_y = if expanded { y + h * 0.66 } else { y + h * 0.76 };
-            let heading_y = y + layout.y(if expanded { 64. } else { 49. });
-            let extra = if card == Recording {
-                cr.arc(
-                    x + inset + 10. * u,
-                    heading_y - 10. * u,
-                    10. * u,
-                    0.,
-                    std::f64::consts::TAU,
-                );
-                cr.set_source_rgb(1., 0.16, 0.24);
-                cr.fill()?;
-                34. * u
-            } else {
-                0.
-            };
-            label(
-                cr,
-                heading,
-                (x + inset + extra, heading_y),
-                30. * u,
-                500,
-                ON_PANEL,
-                Align::Left,
+        }
+        let inset = 32.;
+        let text_y = y + h * if focused { 0.68 } else { 0.93 };
+        let heading_y = text_y - layout.y(70.);
+        let extra = if card == Recording {
+            cr.arc(
+                x + inset + 10. * u,
+                heading_y - 10. * u,
+                10. * u,
+                0.,
+                std::f64::consts::TAU,
             );
+            cr.set_source_rgb(1., 0.16, 0.24);
+            cr.fill()?;
+            34. * u
+        } else {
+            0.
+        };
+        label(
+            cr,
+            heading,
+            (x + inset + extra, heading_y),
+            30. * u,
+            500,
+            ON_PANEL,
+            Align::Left,
+        );
+        super::super::native::short_label(cr, &title, (x + inset, text_y), w - inset * 2., 43. * u, 600);
+        if focused {
             super::super::native::short_label(
                 cr,
-                &title,
-                (x + inset, text_y),
+                &detail,
+                (x + inset, text_y + layout.y(52.)),
                 w - inset * 2.,
-                if expanded { 41. * u } else { 35. * u },
-                600,
+                29. * u,
+                400,
             );
-            if expanded {
-                super::super::native::short_label(
-                    cr,
-                    &detail,
-                    (x + inset, text_y + layout.y(52.)),
-                    w - inset * 2.,
-                    29. * u,
-                    400,
-                );
-            }
-            if focused {
-                let button_h = layout.y(84.);
-                let top = y + h - button_h - layout.y(34.);
-                super::super::rounded(cr, x + inset, top, w - 2. * inset, button_h, button_h * 0.5);
-                cr.set_source_rgb(0.94, 0.95, 0.98);
-                cr.fill()?;
-                label(
-                    cr,
-                    action,
-                    (x + w / 2., top + button_h / 2. + 11. * u),
-                    32. * u,
-                    600,
-                    ON_WHITE,
-                    Align::Center,
-                );
-            }
-            cr.restore()?;
-            if focused {
-                super::super::focus_sheen::mark(cr, rect, 30.);
-                self.focus_ring(cr, Rect(x - 7., y - 7., w + 14., h + 14.), 37., 4., 1.)?;
-            }
+            let button_h = layout.y(84.);
+            let top = y + h - button_h - layout.y(34.);
+            super::super::rounded(cr, x + inset, top, w - 2. * inset, button_h, button_h * 0.5);
+            cr.set_source_rgb(0.94, 0.95, 0.98);
+            cr.fill()?;
+            label(
+                cr,
+                action,
+                (x + w / 2., top + button_h / 2. + 11. * u),
+                32. * u,
+                600,
+                ON_WHITE,
+                Align::Center,
+            );
+        }
+        cr.restore()?;
+        if focused {
+            super::super::focus_sheen::mark(cr, rect, 30.);
+            self.focus_ring(cr, Rect(x - 7., y - 7., w + 14., h + 14.), 37., 4., 1.)?;
         }
         Ok(())
     }
@@ -294,6 +319,9 @@ mod tests {
         home.services.media = Some(Default::default());
         home.recording_manual = true;
         home.press_control(Keysym::Up);
+        // The second dock control is closest to the second card on the left-aligned row.
+        assert_eq!(home.live_focus(), Some(Music));
+        home.press_control(Keysym::Left);
         assert_eq!(home.live_focus(), Some(Game));
         home.press_control(Keysym::Left);
         assert_eq!(home.live_focus(), Some(Game));
@@ -333,6 +361,31 @@ mod tests {
     }
 
     #[test]
+    fn focus_animation_keeps_the_card_bottom_fixed_at_every_refresh() {
+        let mut home = Home::new_before_catalog();
+        home.control_game = Some("123".into());
+        home.services.media = Some(Default::default());
+        home.reduced_motion = false;
+        home.select_live(Some(Game));
+        let start = home.live_motion.unwrap().0;
+        let layout = Layout { height: 1620. };
+        for hz in [60, 90, 120, 144, 240] {
+            let mut last = 0.;
+            for i in 0..=hz / 4 {
+                let now = start + std::time::Duration::from_secs_f64(i as f64 / hz as f64);
+                let mut row = home.live_rects(layout, Some(now));
+                let Rect(x, y, w, h) = row.next().unwrap().1;
+                let peer = row.next().unwrap().1;
+                assert!(h >= last);
+                assert!((y + h - 1360.8).abs() < 0.01);
+                assert!((peer.0 - x - w - 27.).abs() < 0.01);
+                last = h;
+            }
+            assert!((last / 1.5 - 535.).abs() < 0.01);
+        }
+    }
+
+    #[test]
     fn expanded_cards_fit_the_compositor_strip_and_share_a_baseline() {
         let mut home = Home::new_before_catalog();
         home.control_game = Some("123".into());
@@ -342,11 +395,11 @@ mod tests {
             let layout = Layout { height };
             for focus in [None, Some(Game), Some(Music), Some(Recording)] {
                 home.live_card = focus;
-                let mut last = 480.;
-                for (_, Rect(x, y, w, h)) in home.live_rects(layout) {
+                let mut last = 0.;
+                for (_, Rect(x, y, w, h)) in home.live_rects(layout, None) {
                     assert!(x - 10. >= last && x + w + 10. <= 2340.);
                     assert!(y - 10. >= home.live_top(layout));
-                    assert!((y + h - layout.y(1560.)).abs() < 0.01);
+                    assert!((y + h - layout.y(1512.)).abs() < 0.01);
                     last = x + w;
                 }
             }

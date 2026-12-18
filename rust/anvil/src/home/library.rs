@@ -113,9 +113,9 @@ impl Grid {
         let games = page == Page::Games;
         let font_scale = (layout.height / super::visual::DESIGN_HEIGHT).min(1.0);
         Self {
-            top: layout.y(447.),
+            top: layout.y(438.),
             bottom: layout.height,
-            first: layout.y(473.),
+            first: layout.y(466.),
             size: 456.,
             gap: 33.,
             font_scale,
@@ -142,20 +142,17 @@ impl Grid {
     }
 
     fn tab(self, index: usize) -> Rect {
-        Rect(
-            261. + 365. * index as f64,
-            self.top * 0.46,
-            343.,
-            self.top * 0.205,
-        )
+        let (x, w) = [(237., 236.), (502., 260.), (786., 314.)][index];
+        Rect(x, self.bottom * 0.119, w, self.bottom * 0.064)
     }
 
-    fn sort(self) -> Rect {
-        Rect(261., self.top * 0.74, 460., self.top * 0.20)
+    pub(super) fn sort(self) -> Rect {
+        let d = self.font_scale * 120.;
+        Rect(130. - d / 2., self.first + 84. * self.font_scale, d, d)
     }
 
     fn collection(self) -> Rect {
-        Rect(746., self.top * 0.74, 580., self.top * 0.20)
+        Rect(261., self.bottom * 0.185, 640., self.bottom * 0.049)
     }
 
     fn max_offset(self, count: usize) -> f64 {
@@ -423,6 +420,11 @@ impl Home {
             (Focus::Sort | Focus::Collection, Keysym::Up) => self.library.focus = Focus::Tabs,
             (Focus::Sort, Keysym::Right) if in_collections => self.library.focus = Focus::Collection,
             (Focus::Collection, Keysym::Left) => self.library.focus = Focus::Sort,
+            (Focus::Sort, Keysym::Right) => {
+                self.library.focus = Focus::Grid;
+                self.select_library(selected);
+            }
+            (Focus::Grid, Keysym::Left) if selected % COLUMNS == 0 => self.library.focus = Focus::Sort,
             (Focus::Sort, _) if confirm => self.cycle_library_sort(),
             (Focus::Collection, _) if confirm => self.next_collection(),
             (Focus::Grid, Keysym::Up) if selected < COLUMNS => self.library.focus = Focus::Sort,
@@ -577,99 +579,56 @@ impl Home {
         };
         let scale = grid.font_scale;
         let focused = |focus| self.header_focus.is_none() && self.library.focus == focus;
-        let chip = |rect: Rect, focus: Focus, active: bool| -> Result<(), cairo::Error> {
-            let Rect(x, y, w, h) = rect;
-            rounded(cr, x, y, w, h, h / 2.);
-            cr.set_source_rgba(1., 1., 1., if active { 0.97 } else { 0.10 });
-            cr.fill()?;
-            if focused(focus) {
-                super::focus_sheen::mark(cr, rect, h / 2.);
-                self.focus_ring(cr, Rect(x - 7., y - 7., w + 14., h + 14.), h / 2. + 7., 3., 1.)?;
-            }
-            Ok(())
+        let outline = |rect: Rect, radius: f64| {
+            super::focus_sheen::mark(cr, rect, radius);
+            self.focus_ring(cr, rect, radius, 3., 1.)
         };
         for (i, title) in TABS.iter().take(if grid.games { 3 } else { 2 }).enumerate() {
-            let rect @ Rect(x, y, w, h) = grid.tab(i);
+            let rect @ Rect(x, y, _, h) = grid.tab(i);
             let active = i == browse.tab;
-            if active {
-                chip(rect, Focus::Tabs, true)?;
+            if active && focused(Focus::Tabs) {
+                outline(rect, 6.)?;
             }
-            label(
-                cr,
-                title,
-                (x + w / 2., y + h * 0.66),
-                39. * scale,
-                if active { 600 } else { 400 },
-                if active { (0.06, 0.07, 0.09) } else { white },
-                Align::Center,
-            );
+            label(cr, title, (x + 24., y + h * 0.68), 50. * scale, 350,
+                if active || self.high_contrast { white } else { (0.49, 0.50, 0.54) }, Align::Left);
         }
-        let sort @ Rect(x, y, _, h) = grid.sort();
-        chip(sort, Focus::Sort, false)?;
-        cr.set_source_rgb(1., 1., 1.);
-        cr.set_line_width(4. * scale);
+        let sort @ Rect(x, y, d, _) = grid.sort();
+        sort.fill(cr, d / 2., (0.12, 0.13, 0.15, 0.78))?;
+        if focused(Focus::Sort) {
+            outline(sort, d / 2.)?;
+        }
+        cr.set_source_rgb(0.87, 0.88, 0.91);
+        cr.set_line_width(6. * scale);
         for i in 0..3 {
-            let cy = y + h * (0.36 + 0.14 * i as f64);
-            cr.move_to(x + 36., cy);
-            cr.line_to(x + 80. - 12. * i as f64, cy);
+            let cy = y + d * (0.32 + 0.14 * i as f64);
+            cr.move_to(x + d * 0.46, cy);
+            cr.line_to(x + d * (0.76 - 0.055 * i as f64), cy);
         }
+        cr.move_to(x + d * 0.34, y + d * 0.30);
+        cr.line_to(x + d * 0.34, y + d * 0.68);
+        cr.move_to(x + d * 0.24, y + d * 0.56);
+        cr.line_to(x + d * 0.34, y + d * 0.70);
+        cr.line_to(x + d * 0.44, y + d * 0.56);
         cr.stroke()?;
-        label(
-            cr,
-            SORTS[browse.sort],
-            (x + 105., y + h * 0.65),
-            35. * scale,
-            450,
-            white,
-            Align::Left,
-        );
-        let mut left = 762.;
+        let baseline = grid.bottom * 0.222;
         if browse.tab == 2 {
-            let rect @ Rect(x, y, w, h) = grid.collection();
-            chip(rect, Focus::Collection, false)?;
-            let name = self.hubs.collections.keys().nth(self.library.collection);
-            super::native::short_label(
-                cr,
-                name.map_or("No collections", String::as_str),
-                (x + 36., y + h * 0.65),
-                w - 118.,
-                35. * scale,
-                450,
-            );
-            if self.hubs.collections.len() > 1 {
-                label(
-                    cr,
-                    "›",
-                    (x + w - 44., y + h * 0.68),
-                    51. * scale,
-                    400,
-                    white,
-                    Align::Center,
-                );
+            let rect @ Rect(x, _, w, _) = grid.collection();
+            if focused(Focus::Collection) {
+                outline(rect, 6.)?;
             }
-            left = x + w + 36.;
+            let name = self.hubs.collections.keys().nth(self.library.collection);
+            super::native::short_label(cr, name.map_or("No collections", String::as_str),
+                (x + 18., baseline), w - 90., 38. * scale, 400);
+            if self.hubs.collections.len() > 1 {
+                label(cr, "›", (x + w - 36., baseline), 44. * scale, 400, white, Align::Center);
+            }
         }
-        let end = grid.cell(COLUMNS - 1, 0.).0 + grid.size;
-        let baseline = y + h * 0.65;
-        if let Some(item) = self.library_entry(self.library.selected) {
-            super::native::short_label(
-                cr,
-                &item.label,
-                (left, baseline),
-                end - left - 355.,
-                37. * scale,
-                450,
-            );
-            label(
-                cr,
-                &format!("{}  /  {count}", self.library.selected + 1),
-                (end, baseline),
-                35. * scale,
-                400,
-                muted,
-                Align::Right,
-            );
-        } else {
+        if focused(Focus::Sort) || browse.sort != 0 {
+            let end = grid.cell(COLUMNS - 1, 0.).0 + grid.size;
+            label(cr, &format!("Sort by: {}", SORTS[browse.sort]), (end, baseline),
+                37. * scale, 350, muted, Align::Right);
+        }
+        if count == 0 {
             let message = match browse.tab {
                 1 => "Pin items to Home from Options to see them here.",
                 2 if self.hubs.collections.is_empty() => "Create a collection from a Game Hub.",
@@ -701,13 +660,12 @@ impl Home {
         let scale = grid.font_scale;
         let center = left + side / 2.0;
         if grid.games {
-            let ring_offset = DESIGN_WIDTH * 0.003;
-            let pad = ring_offset + 9.0 * scale;
+            let pad = 6.;
             let tile = side - 2.0 * pad;
             let x = left + pad;
             let y = top + pad;
             cr.save()?;
-            rounded(cr, x, y, tile, tile, 42.0 * scale);
+            rounded(cr, x, y, tile, tile, 3.);
             cr.clip();
             cr.set_source_rgb(0.11, 0.13, 0.16);
             cr.paint()?;
@@ -768,27 +726,26 @@ impl Home {
                 1.,
             );
         }
-        let inset = 9.0 * grid.font_scale;
-        let ring_side = side - 2.0 * inset;
-        let offset = DESIGN_WIDTH * 0.003;
-        let radius = 42.0 * grid.font_scale;
-        super::focus_sheen::mark(
-            cr,
-            Rect(
-                left + inset + offset,
-                top + inset + offset,
-                ring_side - 2.0 * offset,
-                ring_side - 2.0 * offset,
-            ),
-            radius,
-        );
-        self.focus_ring(
-            cr,
-            Rect(left + inset, top + inset, ring_side, ring_side),
-            radius,
-            DESIGN_WIDTH * 0.002 * 1.12,
-            1.0,
-        )
+        let inner = Rect(left + 6., top + 6., side - 12., side - 12.);
+        super::focus_sheen::mark(cr, inner, 3.);
+        if let Some(entry) = self.library_entry(self.library.selected) {
+            let shade = cairo::LinearGradient::new(0., top + side * 0.49, 0., top + side);
+            shade.add_color_stop_rgba(0., 0., 0., 0., 0.);
+            shade.add_color_stop_rgba(0.53, 0., 0., 0., 0.75);
+            shade.add_color_stop_rgba(1., 0., 0., 0., 0.96);
+            cr.rectangle(inner.0, top + side * 0.49, inner.2, side * 0.51 - 6.);
+            cr.set_source(&shade)?;
+            cr.fill()?;
+            let badge = Rect(left + 30., top + side - 132., 112., 42.);
+            rounded(cr, badge.0, badge.1, badge.2, badge.3, 3.);
+            cr.set_line_width(2.);
+            cr.set_source_rgba(1., 1., 1., 0.85);
+            cr.stroke()?;
+            label(cr, "Steam", (left + 86., top + side - 102.), 26., 450, (1., 1., 1.), Align::Center);
+            super::native::short_label(cr, &entry.label, (left + 30., top + side - 40.),
+                side - 60., 34., 350);
+        }
+        self.focus_ring(cr, Rect(left + 2., top + 2., side - 4., side - 4.), 6., 3., 1.)
     }
 
     pub(super) fn library_background(&mut self) -> Option<cairo::ImageSurface> {
@@ -965,6 +922,9 @@ mod tests {
     fn app_grid_reverses_from_visible_position_and_stays_inside_rows() {
         let mut home = library(Page::Apps, 32);
         home.press_inner(Keysym::Left);
+        assert_eq!(home.library.focus, Focus::Sort);
+        home.press_inner(Keysym::Right);
+        assert_eq!(home.library.focus, Focus::Grid);
         assert_eq!(home.library.selected, 0);
         home.select_library(4);
         home.press_inner(Keysym::Right);

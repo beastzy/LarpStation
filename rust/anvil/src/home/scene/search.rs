@@ -2,7 +2,7 @@
 use super::{
     CustomRenderElements, Home, ImportAll, ImportMem, Layer, Layout, Output, Rect, Renderer, Revision,
 };
-use crate::home::{search_cell, SearchTab, DESIGN_WIDTH, GRID_CAPACITY, HEIGHT, WIDTH};
+use crate::home::{search_cell, GRID_CAPACITY};
 use std::path::PathBuf;
 
 #[derive(Debug, Default)]
@@ -56,13 +56,14 @@ impl SearchLayers {
             }
             self.version = Some(home.version);
         }
-        let sx = DESIGN_WIDTH / WIDTH;
-        let sy = layout.height / HEIGHT;
+        let (left, top, scale) = layout.content_fit();
+        let x_pos = |x: f64| left + x * scale;
+        let y_pos = |y: f64| top + y * scale;
         let keyboard = home.search_keyboard.is_some();
         let bounds = if keyboard {
-            output.region(697. * sx, 143. * sy, 1215. * sx, 479. * sy)
+            output.region(x_pos(697.), y_pos(143.), x_pos(1215.), y_pos(479.))
         } else {
-            output.region(1084. * sx, 92. * sy, 1170. * sx, 132. * sy)
+            output.region(x_pos(1114.), y_pos(72.), x_pos(1169.), y_pos(133.))
         };
         output.add(
             elements,
@@ -75,38 +76,37 @@ impl SearchLayers {
             1.,
             0.,
             |cr| {
-                cr.scale(sx, sy);
+                layout.content_transform(cr);
                 home.paint_search_keys(cr)
             },
         );
-        let bottom = if self.count == 0 { 275. } else { 145. };
+        let bottom = if self.count == 0 { 275. } else { 172. };
         output.add(
             elements,
             renderer,
             &mut self.header,
-            output.band(25. * sy, bottom * sy),
+            output.band(y_pos(18.), y_pos(bottom)),
             1,
             false,
             Revision::fixed(home.version, 0),
             1.,
             0.,
             |cr| {
-                cr.scale(sx, sy);
+                layout.content_transform(cr);
                 home.paint_search_header(cr, self.count)
             },
         );
-        let apps = home.search_page == SearchTab::Apps;
         for (i, tile) in self.tiles.iter_mut().enumerate() {
             let Some((title, path)) = &tile.content else { break };
             let focused = !keyboard && home.search_selection == first + i;
             let rect @ Rect(x, y, w, h) = search_cell(i);
             let bounds = output.region(
-                (x - 8.) * sx,
-                (y - 8.) * sy,
-                (x + w + 8.) * sx,
-                (y + h + 40.) * sy,
+                x_pos(x - 8.),
+                y_pos(y - 8.),
+                x_pos(x + w + 8.),
+                y_pos(y + h + 8.),
             );
-            let flags = u64::from(focused) | (u64::from(apps) << 1) | (u64::from(home.high_contrast) << 2);
+            let flags = u64::from(focused) | ((home.search_page as u64) << 1) | (u64::from(home.high_contrast) << 3);
             output.add(
                 elements,
                 renderer,
@@ -118,8 +118,8 @@ impl SearchLayers {
                 1.,
                 0.,
                 |cr| {
-                    cr.scale(sx, sy);
-                    home.paint_thumbnail(cr, rect, path.as_deref(), title, apps, focused)
+                    layout.content_transform(cr);
+                    home.paint_search_tile(cr, rect, path.as_deref(), title, focused)
                 },
             );
         }

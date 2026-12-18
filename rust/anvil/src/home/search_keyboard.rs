@@ -105,7 +105,7 @@ impl Home {
 
     pub(super) fn click_search_keyboard(&mut self, x: f64, y: f64) -> bool {
         if self.search_keyboard.is_none() {
-            if Rect(1087.0, 95.0, 80.0, 33.0).contains(x, y) {
+            if Rect(113., 75., 1054., 54.).contains(x, y) {
                 self.search_keyboard = Some(SearchKeyboard::default());
                 self.changed();
                 return true;
@@ -130,16 +130,18 @@ impl Home {
 
     pub(super) fn paint_search_keyboard(&self, cr: &Context) -> Result<(), cairo::Error> {
         let Some(cursor) = self.search_keyboard else {
-            super::pill(cr, 1087.0, 95.0, 80.0, 33.0, (0.15, 0.20, 0.28, 1.0))?;
-            label(
-                cr,
-                "Keyboard",
-                (1127.0, 116.0),
-                12.0,
-                600,
-                (1.0, 1.0, 1.0),
-                Align::Center,
-            );
+            // Local input uses a keyboard in the reference's voice shortcut slot.
+            cr.set_source_rgb(0.95, 0.96, 1.);
+            cr.set_line_width(1.6);
+            super::rounded(cr, 1126., 93., 31., 20., 2.);
+            cr.stroke()?;
+            for row in 0..2 {
+                for col in 0..5 {
+                    cr.rectangle(1130. + 5. * f64::from(col), 97. + 4. * f64::from(row), 2.5, 2.);
+                }
+            }
+            cr.rectangle(1134., 106., 15., 2.);
+            cr.fill()?;
             return Ok(());
         };
         for (row, keys) in ROWS.iter().enumerate() {

@@ -57,7 +57,7 @@ const SEARCH_COLUMNS: usize = 4;
 const GRID_CAPACITY: usize = SEARCH_COLUMNS * 2;
 
 fn search_cell(i: usize) -> visual::Rect {
-    visual::Rect(72. + (i % SEARCH_COLUMNS) as f64 * 289., 189. + (i / SEARCH_COLUMNS) as f64 * 229., 269., 164.)
+    visual::Rect(115. + (i % SEARCH_COLUMNS) as f64 * 267., 181. + (i / SEARCH_COLUMNS) as f64 * 267., 247., 247.)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,9 +65,9 @@ enum SearchTab { Games, Apps, Captures }
 
 fn search_tabs() -> [(SearchTab, &'static str, visual::Rect); 3] {
     [
-        (SearchTab::Games, "Games", visual::Rect(274., 33., 109., 46.)),
-        (SearchTab::Apps, "Apps", visual::Rect(395., 33., 94., 46.)),
-        (SearchTab::Captures, "Captures", visual::Rect(501., 33., 136., 46.)),
+        (SearchTab::Games, "Games", visual::Rect(106., 21., 99., 46.)),
+        (SearchTab::Apps, "Apps", visual::Rect(213., 21., 82., 46.)),
+        (SearchTab::Captures, "Captures", visual::Rect(305., 21., 136., 46.)),
     ]
 }
 const SCALES: [f64; 6] = [1.0, 1.25, 1.33, 1.5, 1.66, 2.0];
@@ -236,6 +236,7 @@ pub struct Home {
     confirming_close: bool,
     control_close_window: bool,
     live_card: Option<control::LiveCard>,
+    live_motion: Option<(Instant, [f64; 3])>,
     recording_since: Option<Instant>,
     control_parent: Option<control::Panel>,
     control_message: Option<String>,
@@ -378,6 +379,7 @@ impl Home {
             confirming_close: false,
             control_close_window: false,
             live_card: None,
+            live_motion: None,
             recording_since: None,
             control_parent: None,
             control_message: None,
@@ -501,6 +503,7 @@ impl Home {
         self.control_panel = None;
         self.control_power = None;
         self.live_card = None;
+        self.live_motion = None;
         self.control_parent = None;
         self.control_message = None;
     }
@@ -1199,7 +1202,7 @@ impl Home {
             || (!self.reduced_motion && self.status.capture_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (!self.reduced_motion && self.status.volume_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (self.overlay == Overlay::Hubs && self.hub_progress(now) < 1.0)
-            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0))
+            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0 || self.live_moving(now)))
             || self.focus_sheen_phase(now).is_some()
             || (self.visible
                 && (!self.intro.done
@@ -1533,7 +1536,8 @@ impl Home {
             return self.click_update(x, y);
         }
         if self.overlay == Overlay::Hubs {
-            return self.click_hubs(x * WIDTH, y * HEIGHT);
+            let (x, y) = Layout { height: self.view_height }.content_point(x, y);
+            return self.click_hubs(x, y);
         }
         let entrance = self.intro_at(now).and_then(|phase| phase.entrance);
         if self.overlay == Overlay::Control {
@@ -1543,14 +1547,14 @@ impl Home {
             return self.click_control(layout, x * DESIGN_WIDTH, y * layout.height);
         }
         if self.overlay == Overlay::Search {
-            let (x, y) = (x * WIDTH, y * HEIGHT);
+            let (x, y) = Layout { height: self.view_height }.content_point(x, y);
             for (page, _, rect) in search_tabs() {
                 if rect.contains(x, y) {
                     self.switch_search_tab(page);
                     return HomeAction::None;
                 }
             }
-            if visual::Rect(1000., 86., 82., 54.).contains(x, y) && !self.search.is_empty() {
+            if visual::Rect(1000., 75., 82., 54.).contains(x, y) && !self.search.is_empty() {
                 self.search.clear();
                 self.query_changed();
                 return HomeAction::None;
@@ -1595,7 +1599,7 @@ impl Home {
         if let Some(item) = HEADER
             .into_iter()
             .filter(|_| self.page != Page::Settings || self.header_focus.is_some())
-            .filter(|item| !self.library.open || !matches!(item, HeaderItem::Games | HeaderItem::Apps))
+            .filter(|item| !self.library.open || (self.header_focus.is_some() && !matches!(item, HeaderItem::Games | HeaderItem::Apps)))
             .find(|item| layout.header_hit(*item, self.header_page()).contains(x, y))
         {
             return self.activate_header(item);
@@ -1849,7 +1853,7 @@ impl Home {
             _ => (),
         }
         let time = Local::now().format("%H:%M").to_string();
-        let (width, height) = if matches!(view, "games" | "apps" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "control" | "control-live" | "create" | "header" | "library" | "app-library" | "search" | "settings" | "sound" | "gallery") { (1920, 1080) } else { (2880, 1800) };
+        let (width, height) = (1920, 1080);
         let surface = ImageSurface::create(Format::ARgb32, width, height)?;
         let cr = Context::new(&surface)?;
         let scale = f64::from(width) / DESIGN_WIDTH;
@@ -1930,7 +1934,11 @@ impl Home {
             }
         }
         cr.save()?;
-        cr.scale(DESIGN_WIDTH / WIDTH, layout.height / HEIGHT);
+        if self.overlay == Overlay::Search {
+            layout.content_transform(cr);
+        } else {
+            cr.scale(DESIGN_WIDTH / WIDTH, layout.height / HEIGHT);
+        }
         match self.overlay {
             Overlay::Search => self.paint_search(cr)?,
             Overlay::More => self.paint_more(cr)?,
@@ -1943,28 +1951,70 @@ impl Home {
         cr.restore()
     }
 
-    // Both grids use the same artwork crop, caption and focus treatment.
-    fn paint_thumbnail(
+    fn paint_search_tile(
         &mut self, cr: &Context, rect @ visual::Rect(x, y, w, h): visual::Rect,
-        path: Option<&Path>, title: &str, contain: bool, focused: bool,
+        path: Option<&Path>, title: &str, focused: bool,
     ) -> Result<(), cairo::Error> {
+        use native::{label, Align};
         cr.save()?;
-        rounded(cr, x, y, w, h, 13.);
+        cr.rectangle(x, y, w, h);
         cr.clip();
         visual::hub_panel_gradient(cr, rect)?;
         cr.paint()?;
         if let Some(art) = path.and_then(|path| self.art(path)) {
-            let pad = if contain { h * 0.18 } else { 0. };
-            image(cr, &art, (x + pad, y + pad, w - 2. * pad, h - 2. * pad), !contain)?;
-        } else {
-            native::short_label(cr, title, (x + 16., y + h * 0.55), w - 32., 20., 600);
+            match self.search_page {
+                SearchTab::Games => image(cr, &art, (x, y, w, h), true)?,
+                SearchTab::Apps => image(cr, &art, (x + 71., y + 18., w - 142., 105.), false)?,
+                SearchTab::Captures => image(cr, &art, (x, y, w, w * 9. / 16.), true)?,
+            }
+        }
+        let shade = cairo::LinearGradient::new(x, y + h * 0.35, x, y + h);
+        shade.add_color_stop_rgba(0., 0., 0., 0., 0.);
+        shade.add_color_stop_rgba(0.49, 0., 0., 0., 0.78);
+        shade.add_color_stop_rgba(1., 0., 0., 0., 0.96);
+        cr.set_source(&shade)?;
+        cr.paint()?;
+        native::short_label(cr, title, (x + 16., y + 185.), w - 32., 16., 400);
+        let source = match self.search_page {
+            SearchTab::Games => "Steam",
+            SearchTab::Apps => "Installed",
+            SearchTab::Captures => "Media Gallery",
+        };
+        label(cr, source, (x + 16., y + 224.), 13., 450, (0.84, 0.85, 0.88), Align::Left);
+        cr.restore()?;
+        if focused {
+            focus_sheen::mark(cr, rect, 3.);
+            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 5., 2., 1.)?;
+        }
+        Ok(())
+    }
+
+    fn paint_thumbnail(
+        &mut self, cr: &Context, rect @ visual::Rect(x, y, w, h): visual::Rect,
+        path: Option<&Path>, title: &str, focused: bool,
+    ) -> Result<(), cairo::Error> {
+        cr.save()?;
+        rounded(cr, x, y, w, h, 4.);
+        cr.clip();
+        visual::hub_panel_gradient(cr, rect)?;
+        cr.paint()?;
+        let art = path.and_then(|path| self.art(path));
+        if let Some(art) = &art {
+            image(cr, art, (x, y, w, h), true)?;
+        }
+        if focused || art.is_none() {
+            let shade = cairo::LinearGradient::new(0., y + h - 64., 0., y + h);
+            shade.add_color_stop_rgba(0., 0., 0., 0., 0.);
+            shade.add_color_stop_rgba(1., 0., 0., 0., 0.82);
+            cr.set_source(&shade)?;
+            cr.paint()?;
+            native::short_label(cr, title, (x + 12., y + h - 13.), w - 24., 17., 400);
         }
         cr.restore()?;
         if focused {
-            focus_sheen::mark(cr, rect, 13.);
-            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 17., 2., 1.)?;
+            focus_sheen::mark(cr, rect, 4.);
+            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 8., 2., 1.)?;
         }
-        native::short_label(cr, title, (x + 1., y + h + 30.), w - 2., 18., if focused { 600 } else { 350 });
         Ok(())
     }
 
@@ -2028,7 +2078,7 @@ impl Home {
         self.paint_search_header(cr, indices.len())?;
         for (i, &index) in indices.iter().skip(start).take(GRID_CAPACITY).enumerate() {
             let (title, art) = self.search_result(index);
-            self.paint_thumbnail(cr, search_cell(i), art.as_deref(), &title, self.search_page == SearchTab::Apps,
+            self.paint_search_tile(cr, search_cell(i), art.as_deref(), &title,
                 start + i == self.search_selection && self.search_keyboard.is_none())?;
         }
         self.paint_search_keys(cr)
@@ -2041,27 +2091,34 @@ impl Home {
             return (if item.video { format!("▶  {title}") } else { title }, item.preview());
         }
         let entry = &self.entries()[index];
-        (entry.label.clone(), entry.hero.clone().or_else(|| entry.image.clone()))
+        (entry.label.clone(), entry.image.clone().or_else(|| entry.hero.clone()))
     }
 
     fn paint_search_header(&mut self, cr: &Context, count: usize) -> Result<(), cairo::Error> {
         use native::{label, Align};
         let white = (1., 1., 1.);
-        label(cr, "Search", (72., 71.), 40., 500, white, Align::Left);
-        for (page, title, visual::Rect(x, y, w, h)) in search_tabs() {
+        for (page, title, visual::Rect(x, y, _, _)) in search_tabs() {
             let active = self.search_page == page;
-            if active {
-                pill(cr, x, y, w, h, (0.95, 0.96, 1., 1.))?;
-            }
-            label(cr, title, (x + w / 2., y + 30.), 19., 500,
-                if active { (0.06, 0.07, 0.08) } else { white }, Align::Center);
+            label(cr, title, (x + 9., y + 30.), 21., 350,
+                if active || self.high_contrast { white } else { (0.63, 0.64, 0.67) }, Align::Left);
         }
-        visual::paint_hub_panel(cr, visual::Rect(72., 86., 1136., 54.), 27.)?;
-        self.icon(cr, "icons/search.png", (89., 97., 32., 32.))?;
-        let query = if self.search.is_empty() { "Type to search" } else { &self.search };
-        native::short_label(cr, query, (135., 121.), 858., 22., 350);
-        if !self.search.is_empty() {
-            label(cr, "Clear", (1040., 119.), 16., 450, white, Align::Center);
+        rounded(cr, 113., 75., 999., 54., 3.);
+        cr.set_source_rgba(0., 0., 0., 0.16);
+        cr.fill_preserve()?;
+        cr.set_line_width(1.5);
+        cr.set_source_rgba(1., 1., 1., if self.search_keyboard.is_some() { 1. } else { 0.42 });
+        cr.stroke()?;
+        self.icon(cr, "icons/search.png", (125., 85., 34., 34.))?;
+        if self.search.is_empty() {
+            let hint = match self.search_page {
+                SearchTab::Games => "Search your games",
+                SearchTab::Apps => "Search your apps",
+                SearchTab::Captures => "Search screenshots and recordings",
+            };
+            label(cr, hint, (164., 109.), 20., 350, (0.75, 0.76, 0.80), Align::Left);
+        } else {
+            native::short_label(cr, &self.search, (164., 109.), 825., 20., 350);
+            label(cr, "Clear", (1040., 109.), 16., 450, white, Align::Center);
         }
         if count == 0 {
             let message = match self.search_page {
@@ -2069,10 +2126,14 @@ impl Home {
                 SearchTab::Apps => "No apps found",
                 SearchTab::Captures => "No captures found",
             };
-            label(cr, message, (72., 221.), 26., 450, white, Align::Left);
-            label(cr, "Try another search or switch tabs.", (72., 258.), 19., 350, white, Align::Left);
+            label(cr, message, (115., 221.), 26., 450, white, Align::Left);
+            label(cr, "Try another search or switch tabs.", (115., 258.), 19., 350, white, Align::Left);
         } else {
-            label(cr, &format!("{} / {count}", self.search_selection + 1), (1206., 65.),
+            let heading = if !self.search.is_empty() { "Results" }
+                else if self.search_page == SearchTab::Captures { "Recent captures" }
+                else { "Installed" };
+            label(cr, heading, (115., 160.), 17., 350, white, Align::Left);
+            label(cr, &format!("{} / {count}", self.search_selection + 1), (1164., 160.),
                 18., 350, white, Align::Right);
         }
         Ok(())
