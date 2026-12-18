@@ -85,6 +85,17 @@ enum Page {
     Apps,
     Settings,
 }
+
+impl Page {
+    fn library_title(self) -> Option<&'static str> {
+        match self {
+            Self::Games => Some("Game Library"),
+            Self::Apps => Some("App Library"),
+            Self::Settings => None,
+        }
+    }
+}
+
 const PAGES: [Page; 3] = [Page::Games, Page::Apps, Page::Settings];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -584,6 +595,13 @@ impl Home {
         } else {
             self.entries().get(index)
         }
+    }
+
+    fn carousel_title(&self, index: usize) -> Option<&str> {
+        if index == self.carousel_count() {
+            return self.page.library_title();
+        }
+        self.carousel_entry(index).map(|entry| entry.label.as_str())
     }
 
     fn results_page(&self) -> Page {

@@ -412,10 +412,10 @@ impl Home {
             let entry = self.carousel_entry(index).cloned();
             self.paint_carousel_tile(cr, rect, entry.as_ref(), if can_draw_ring { grow } else { 0.0 }, phase)?;
             if index == self.selected() {
-                if let Some(game) = entry.as_ref().filter(|entry| !entry.id.is_empty()) {
+                if let Some(title) = self.carousel_title(index) {
                     let (x, y, alpha) = carousel_title_position(rect, grow);
                     if alpha > 0.0 {
-                        paint_carousel_title(cr, &game.label, (x, y), alpha);
+                        paint_carousel_title(cr, title, (x, y), alpha);
                     }
                 }
             }
@@ -635,7 +635,7 @@ impl HeaderContent {
             return Ok(());
         }
         let menu_scale = self.menu_size / 1.3;
-        if self.library_open {
+        if let Some(title) = self.page.library_title().filter(|_| self.library_open) {
             let side = layout.font(134.);
             let cy = layout.y(146.);
             let tile = Rect(130. - side / 2., cy - side / 2., side, side);
@@ -644,7 +644,6 @@ impl HeaderContent {
                 let size = side * 1.52;
                 image(cr, &icon, (130. - size / 2., cy - size / 2., size, size), false)?;
             }
-            let title = if self.page == Page::Games { "Game Library" } else { "App Library" };
             label(cr, title, (258., layout.y(166.)), layout.font(52.), 350, WHITE, Align::Left);
             if self.header_focus.is_none() {
                 return Ok(());

@@ -1001,6 +1001,25 @@ mod tests {
     }
 
     #[test]
+    fn carousel_shortcuts_have_titles_with_empty_and_full_catalogs() {
+        for size in [0, 30] {
+            for (page, title) in [(Page::Games, "Game Library"), (Page::Apps, "App Library")] {
+                let mut home = library(page, size);
+                home.library.open = false;
+                if page == Page::Games {
+                    assert_eq!(home.carousel_title(0), Some("Welcome Hub"));
+                }
+                let end = home.carousel_count();
+                assert_eq!(home.carousel_title(end), Some(title));
+                assert_eq!(home.carousel_title(end + 1), None);
+                if size > 0 {
+                    assert_eq!(home.carousel_title(usize::from(page == Page::Games)), Some("Title 000"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn full_home_preserves_welcome_recent_and_library() {
         let mut home = library(Page::Games, 30);
         home.library.open = false;

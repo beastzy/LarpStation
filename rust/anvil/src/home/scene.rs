@@ -1370,7 +1370,7 @@ impl Scene {
             }
             let entry = home.carousel_entry(index);
             if index == home.selected() {
-                if let Some(game) = entry.filter(|entry| !entry.id.is_empty()) {
+                if let Some(title) = home.carousel_title(index) {
                     let (x, y, alpha) = visual::carousel_title_position(rect, grow);
                     if alpha > 0.0 {
                         let width = (visual::CAROUSEL_TITLE_WIDTH * factor).ceil() as i32;
@@ -1378,7 +1378,7 @@ impl Scene {
                         let layer = self.carousel_title.get_or_insert_with(|| Layer::new((width, height), false));
                         match layer.upload(Revision::fixed(index as u64, page as u64), |cr| {
                             cr.scale(factor, factor);
-                            visual::paint_carousel_title(cr, &game.label, (0.0, 0.0), 1.0);
+                            visual::paint_carousel_title(cr, title, (0.0, 0.0), 1.0);
                             Ok(())
                         }) {
                             Ok(()) => output.add_element(
