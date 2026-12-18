@@ -228,6 +228,11 @@ Use Left and Right to change them in five-percent steps. Opening Control
 Center lowers Home music temporarily. These controls leave game audio and
 the system mixer unchanged.
 
+Settings → Sound → Game Theme Music controls carousel previews, crossfades
+and cache size. Open a game's Options → Change Theme Music to select a
+local track, switch to Home music or restore automatic matching.
+See [Game theme music](GAME-THEMES.md) for supported sources and setup.
+
 Settings → Notifications → App Alerts is off by default. Enable it and log
 back in to let native PS5-WC handle basic Linux desktop notifications when
 no other notification service owns the session bus name. Nested mode never

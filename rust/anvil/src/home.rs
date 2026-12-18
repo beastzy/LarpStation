@@ -1,10 +1,12 @@
 //! Console DE's compositor-owned launcher and desktop rendering.
 mod audio;
+mod themes;
 mod control;
 mod favorites;
 mod focus_sheen;
 mod hubs;
 mod steam_achievements;
+mod steamgrid;
 mod intro;
 mod library;
 mod library_preview;
@@ -232,6 +234,7 @@ pub struct Home {
     intro: Intro,
     pub(crate) launch: Option<launch::Launch>,
     audio: Option<Audio>,
+    themes: themes::Themes,
     audio_active: bool,
     mix: [u8; 2],
     status: Status,
@@ -329,6 +332,7 @@ impl Home {
             description: None,
         };
         Self {
+            themes: themes::Themes::new(&root),
             root,
             visible: true,
             scale,
@@ -476,6 +480,7 @@ impl Home {
     }
 
     pub fn changed(&mut self) {
+        self.sync_theme(false);
         self.version = self.version.wrapping_add(1);
     }
 
@@ -560,6 +565,8 @@ impl Home {
 
     pub fn refresh(&mut self) {
         self.refresh_libraries();
+        self.scan_themes();
+        self.sync_theme(true);
         self.game = self.game.min(self.games.len().min(GAME_LIMIT) + 1);
         self.app = self.app.min(self.apps.len().min(APP_LIMIT));
         self.search_selection = self
@@ -797,6 +804,7 @@ impl Home {
 
     fn action_menu(&mut self) {
         if self.favorite_entry().is_some() {
+            self.themes.reset_menu();
             self.more = 0;
             self.overlay = Overlay::More;
             self.changed();
@@ -883,6 +891,7 @@ impl Home {
                 self.desktop_notifications = !self.desktop_notifications;
                 self.persist_toggle("desktop_notifications", self.desktop_notifications);
             }
+            (6, 2) => self.open_theme_settings(),
             (6, index @ 0..=1) => {
                 let level = (self.mix[index] as isize + direction * 5).clamp(0, 100) as u8;
                 if level != self.mix[index] {
@@ -955,6 +964,7 @@ impl Home {
                 .unwrap_or_default(),
             (7, 0) => if self.do_not_disturb { "On" } else { "Off" }.into(),
             (7, 1) => if self.desktop_notifications { "On" } else { "Off" }.into(),
+            (6, 2) => self.themes.setting_value().into(),
             (6, 0..=1) => format!("{} %", self.mix[index]),
             (3, 3) => std::process::id().to_string(),
             (4, 0) => if self.reduced_motion { "On" } else { "Off" }.into(),
@@ -1053,6 +1063,7 @@ impl Home {
             (5, Some(1)) => "Choose which cards appear on your Welcome Hub.",
             (5, Some(3)) => "Browse saved screenshots and recordings by game.",
             (5, _) => "Customize your Welcome Hub and browse collections and captures.",
+            (6, Some(2)) => "Choose music for games on the Home carousel.",
             (6, _) => "Use Left and Right to change Home audio without changing game volume.",
             (7, Some(0)) => "Silence notification banners while keeping notification history.",
             (7, _) => "Choose which alerts appear during your session.",
@@ -1085,7 +1096,7 @@ impl Home {
             }
             Keysym::Left
                 if self.settings_options
-                    && (matches!(self.category, 4 | 6 | 7)
+                    && (matches!(self.category, 4 | 7) || (self.category == 6 && self.setting < 2)
                         || (self.category == 0 && (1..=3).contains(&self.setting))) =>
             {
                 return self.activate_setting(-1)
@@ -1119,6 +1130,7 @@ impl Home {
     }
 
     fn sync_music(&mut self) {
+        self.sync_theme(false);
         if let Some(audio) = &self.audio {
             let factor = if !self.audio_active || !self.visible || self.launch.is_some() {
                 0.0
@@ -1373,6 +1385,10 @@ impl Home {
             self.changed();
             return HomeAction::None;
         }
+        if self.theme_menu_open() {
+            self.press_theme(sym);
+            return HomeAction::None;
+        }
         if self.overlay == Overlay::More {
             match sym {
                 Keysym::Escape => self.close_overlay(),
@@ -1623,6 +1639,10 @@ impl Home {
             }
             return HomeAction::None;
         }
+        if self.theme_menu_open() {
+            self.click_theme(x, y);
+            return HomeAction::None;
+        }
         if self.overlay == Overlay::More {
             let (x, y) = (x * WIDTH, y * HEIGHT);
             let bottom = 346.0 + self.more_labels().len() as f64 * 58.0;
@@ -1709,6 +1729,10 @@ impl Home {
 
     fn activate_more(&mut self) -> HomeAction {
         let option = self.more;
+        if option == 4 && self.page == Page::Games {
+            self.choose_game_theme();
+            return HomeAction::None;
+        }
         self.close_overlay();
         match option {
             0 if self.library.open => self.activate_library(),
@@ -1846,10 +1870,10 @@ impl Home {
             "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "app-library" | "app-library-tile" => Page::Apps,
-            "settings" | "sound" => Page::Settings,
+            "settings" | "sound" | "themes" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1876,6 +1900,7 @@ impl Home {
                 self.load_welcome_preview();
                 self.open_create();
             }
+            "themes" => self.open_theme_settings(),
             "sound" => {
                 self.select_category(6);
                 self.settings_options = true;
@@ -1985,6 +2010,10 @@ impl Home {
         time: &str,
         now: Instant,
     ) -> Result<(), cairo::Error> {
+        if self.theme_menu_open() {
+            self.paint_warm_gradient(cr, layout)?;
+            return self.paint_themes(cr, layout);
+        }
         if self.visible && self.overlay == Overlay::Hubs {
             return self.paint_hubs(cr, layout);
         }
@@ -2106,7 +2135,7 @@ impl Home {
         } else { "Pin to Home" };
         let mut labels = vec![action, pin];
         if self.page == Page::Games {
-            labels.extend(["Game Hub", "Collections"]);
+            labels.extend(["Game Hub", "Collections", "Change Theme Music"]);
         }
         if !self.library.open {
             labels.push("Open Library");
@@ -2308,6 +2337,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
         state.home.audio = Some(Audio::start(&state.home.root, reset_volume));
     }
     state.home.set_audio_active(active);
+    themes::install(state);
     status::monitor(state);
     updates::install(state);
     notifications::install(state);
@@ -2337,6 +2367,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
         });
     }
 
+    steamgrid::install(state);
     let (send, receive) = channel::<(PathBuf, Option<cairo::ImageSurfaceDataOwned>)>();
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg((path, image)) = event {
@@ -2461,7 +2492,7 @@ const SETTINGS: [(&str, &[&str]); 8] = [
             "Media Gallery",
         ],
     ),
-    ("Sound", &["Home Music", "Sound Effects"]),
+    ("Sound", &["Home Music", "Sound Effects", "Game Theme Music"]),
     ("Notifications", &["Do Not Disturb", "App Alerts (next login)"]),
 ];
 
@@ -2648,6 +2679,8 @@ fn steam_games(root: &Path) -> Vec<Entry> {
         );
     }
     let cache = steam.join("appcache/librarycache");
+    let extra = steamgrid::cache();
+    let extra = extra.is_dir().then_some(extra);
     let mut games = HashMap::new();
     for library in libraries {
         for file in fs::read_dir(library.join("steamapps"))
@@ -2698,9 +2731,15 @@ fn steam_games(root: &Path) -> Vec<Entry> {
                         flat.is_file().then_some(flat)
                     })
             };
-            let capsule = art("library_capsule.jpg");
-            let hero = art("library_hero.jpg");
+            let fallback = |name: &str| {
+                let file = extra.as_ref()?.join(id).join(name);
+                file.is_file().then_some(file)
+            };
             let legacy_capsule = art("library_600x900.jpg");
+            let capsule = art("library_capsule.jpg").or_else(|| {
+                if legacy_capsule.is_none() { fallback("library_capsule.jpg") } else { None }
+            });
+            let hero = art("library_hero.jpg").or_else(|| fallback("library_hero.jpg"));
             let header = art("header.jpg").or_else(|| art("library_header.jpg"));
             games.insert(
                 id.to_owned(),
@@ -2713,7 +2752,7 @@ fn steam_games(root: &Path) -> Vec<Entry> {
                         .or_else(|| legacy_capsule.clone())
                         .or_else(|| header.clone()),
                     hero: hero.or(legacy_capsule).or(header).or(capsule),
-                    logo: art("logo.png"),
+                    logo: art("logo.png").or_else(|| fallback("logo.png")),
                     description: None,
                 },
             );

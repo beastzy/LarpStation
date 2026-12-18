@@ -932,16 +932,10 @@ impl Home {
             let center = top + height / 2.;
             let baseline = center + layout.y(18.);
             if matches!((self.category, index), (4 | 7, 0..=1)) {
-                let on = values[index] == "On";
-                rounded(cr, right - 100., center - 19., 100., 38., 19.);
-                cr.set_source_rgba(1., 1., 1., if on { 0.64 } else { 0.21 });
-                cr.fill()?;
-                cr.arc(right - if on { 19. } else { 81. }, center, 24., 0., TAU);
-                cr.set_source_rgb(1., 1., 1.);
-                cr.fill()?;
+                settings_toggle(cr, right, center, values[index] == "On")?;
                 continue;
             }
-            if self.category == 6 {
+            if self.category == 6 && index < 2 {
                 let x = right - 936.;
                 let y = baseline - layout.y(22.);
                 let level = f64::from(self.mix[index]) / 100.;
@@ -965,7 +959,7 @@ impl Home {
                 if self.high_contrast { WHITE } else { GREY },
                 Align::Right,
             );
-            if matches!((self.category, index), (0, 4) | (1, 4) | (5, _)) {
+            if matches!((self.category, index), (0, 4) | (1, 4) | (5, _) | (6, 2)) {
                 label(cr, "›", (right + 24., baseline), layout.font(52.), 400, WHITE, Align::Center);
             }
             if self.category == 0 && index == 0 {
@@ -1005,6 +999,15 @@ impl Home {
         }
         Ok(())
     }
+}
+
+pub(super) fn settings_toggle(cr: &Context, right: f64, center: f64, on: bool) -> Result<(), cairo::Error> {
+    rounded(cr, right - 100., center - 19., 100., 38., 19.);
+    cr.set_source_rgba(1., 1., 1., if on { 0.64 } else { 0.21 });
+    cr.fill()?;
+    cr.arc(right - if on { 19. } else { 81. }, center, 24., 0., TAU);
+    cr.set_source_rgb(1., 1., 1.);
+    cr.fill()
 }
 
 pub(super) fn settings_highlight(cr: &Context, rect: Rect, contrast: bool) -> Result<(), cairo::Error> {

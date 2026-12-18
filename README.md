@@ -77,6 +77,8 @@ the changes.
   transition while games start.
 - Control Center with a window Switcher, audio and microphone controls,
   media playback controls, and screenshots.
+- [Game theme music](docs/GAME-THEMES.md) with local soundtrack discovery,
+  per-game track selection and adjustable crossfades.
 - Steam achievement progress on the Games carousel and in Game Hubs, with
   playtime, collections, and per-game display presets.
 - Create with screenshots, manual recording, an opt-in replay buffer, and

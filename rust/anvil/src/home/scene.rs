@@ -679,6 +679,19 @@ impl Scene {
             return elements;
         }
 
+        if home.visible && home.theme_menu_open() {
+            output.add(
+                &mut elements, renderer, &mut self.panels, whole, 1, false,
+                Revision::fixed(version, 0), 1., 0.,
+                |cr| home.paint_themes(cr, layout),
+            );
+            output.add(
+                &mut elements, renderer, &mut self.hub_background, whole, 1, true,
+                Revision::fixed(0, 0), 1., 0.,
+                |cr| home.paint_warm_gradient(cr, layout),
+            );
+            return elements;
+        }
         if home.visible && home.overlay == Overlay::Search && home.notice.is_none() {
             self.search.get_or_insert_with(Default::default).render(
                 home, renderer, &mut elements, output, layout,

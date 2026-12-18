@@ -93,6 +93,7 @@ enum Message {
     OutputReady,
     Cue(Cue, Instant),
     Mix(f32, f32),
+    Theme(super::themes::Command),
 }
 
 impl Audio {
@@ -101,6 +102,10 @@ impl Audio {
         let sfx = root.join("assets/sfx");
         thread::spawn(move || run(sfx, receive, native));
         Self { sender: send }
+    }
+
+    pub(super) fn theme(&self, command: super::themes::Command) {
+        let _ = self.sender.send(Message::Theme(command));
     }
 
     pub(super) fn output_ready(&self) {
@@ -410,6 +415,9 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     // Streams drop before the device. Decode/prebuffer on this worker, away from the renderer.
     let mut device = None;
     let mut music = None;
+    let mut schedule = super::themes::Schedule::default();
+    let mut previews = super::themes::Mixer::default();
+    let stereo = theme.as_ref().is_some_and(|t| t.info.channels == 2 && t.info.sample_rate == 44_100);
     let mut streams = HashMap::<Cue, Stream>::new();
     let mut playing = false;
     let mut handoff = native && std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
@@ -475,6 +483,11 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                     // had a real sink, reconnect to the now usable output.
                     reconnect = device.is_some();
                     continue;
+                }
+            }
+            Some(Message::Theme(command)) => {
+                if stereo {
+                    schedule.receive(command);
                 }
             }
             Some(Message::Mix(target, volume)) => {
@@ -573,7 +586,11 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                         continue;
                     }
                 } else {
-                    unsafe { SDL_UnbindAudioStream(music.0.as_ptr()) };
+                    unsafe {
+                        SDL_UnbindAudioStream(music.0.as_ptr());
+                        SDL_ClearAudioStream(music.0.as_ptr());
+                    }
+                    previews = super::themes::Mixer::default();
                     playing = false;
                 }
             }
@@ -592,6 +609,10 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                 if read == 0 && track.rewind() {
                     read = track.read(&mut samples);
                 }
+                // Account for audio already queued before the next block reaches the speakers.
+                let ahead = Duration::from_secs_f64(queued as f64 / (44_100. * 8.));
+                schedule.apply(&mut previews, Instant::now() + ahead);
+                previews.mix(&mut samples[..read]);
                 reconnect |= !music.append(&samples[..read]);
             }
         }
@@ -677,4 +698,14 @@ mod tests {
             assert!(peak > 0.0 && peak <= 1.0, "{file}: {peak}");
         }
     }
+}
+
+pub(super) fn preview_samples(path: &Path, rate: usize, seconds: usize) -> Option<Vec<f32>> {
+    let mut track = Track::open(path)?;
+    if track.info.channels != 2 || track.info.sample_rate != rate as i32 { return None; }
+    let frames = usize::try_from(track.info.frames).ok()?.min(rate * seconds);
+    let mut samples = vec![0.; frames * 2];
+    let got = track.read(&mut samples);
+    samples.truncate(got);
+    Some(samples)
 }

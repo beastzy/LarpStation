@@ -196,6 +196,7 @@ impl Home {
         self.library.games = catalog;
         let was_library_tile = self.game == self.games.len().min(GAME_LIMIT) + 1;
         self.games = games;
+        self.scan_themes();
         let end = self.games.len().min(GAME_LIMIT) + 1;
         self.game = if was_library_tile { end } else { self.game.min(end) };
         if self.library.open && self.page == Page::Games {

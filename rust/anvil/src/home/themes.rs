@@ -1,0 +1,510 @@
+//! Per-game music is optional. The compositor only sends changes in focus,
+//! the loader handles all discovery, transcoding and preview decoding.
+mod cache;
+mod menu;
+mod mixer;
+mod sources;
+
+use super::{audio::Audio, Home, Overlay, Page};
+pub(super) use mixer::{Command, Mixer, Schedule};
+use serde_json::{json, Value};
+use smithay::reexports::calloop::channel::{channel, Event};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc,
+    },
+    time::{Duration, Instant},
+};
+
+type Game = (String, String);
+const LIMITS: [u64; 4] = [64, 128, 256, 512];
+
+#[derive(Debug, Clone)]
+struct Options {
+    enabled: bool,
+    discover: bool,
+    online: bool,
+    volume: u8,
+    fade_ms: u64,
+    limit: usize,
+    // An empty path explicitly selects Home. Absent keys mean automatic.
+    choices: HashMap<String, PathBuf>,
+}
+
+impl Options {
+    fn read(path: &Path) -> Self {
+        let v: Value = fs::read(path)
+            .ok()
+            .and_then(|s| serde_json::from_slice(&s).ok())
+            .unwrap_or_default();
+        Self {
+            enabled: v["enabled"].as_bool().unwrap_or(true),
+            discover: v["discover"].as_bool().unwrap_or(true),
+            online: v["online"].as_bool().unwrap_or(false),
+            volume: v["volume"].as_u64().unwrap_or(100).min(100) as u8,
+            fade_ms: v["fade_ms"].as_u64().unwrap_or(1500).clamp(500, 3000),
+            limit: v["limit"].as_u64().unwrap_or(2).min(3) as usize,
+            choices: serde_json::from_value(v["choices"].clone()).unwrap_or_default(),
+        }
+    }
+    fn write(&self, path: &Path) -> std::io::Result<()> {
+        fs::create_dir_all(path.parent().unwrap())?;
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(&json!({
+            "enabled":self.enabled,"discover":self.discover,"online":self.online,
+            "volume":self.volume,"fade_ms":self.fade_ms,"limit":self.limit,"choices":self.choices
+        }))?;
+        fs::write(&tmp, bytes)?;
+        fs::rename(tmp, path)
+    }
+    fn bytes(&self) -> u64 {
+        LIMITS[self.limit] * 1024 * 1024
+    }
+}
+
+#[derive(Debug)]
+enum Job {
+    Scan(Vec<Game>),
+    Configure(Options),
+    Focus(u64, Option<Game>, bool),
+    Browse(Game),
+    Clear,
+}
+
+enum Reply {
+    Usage(u64),
+    Status(String, &'static str),
+    Tracks(String, Vec<PathBuf>),
+    Error(&'static str),
+}
+
+#[derive(Debug)]
+pub(super) struct Themes {
+    options: Options,
+    jobs: Option<mpsc::Sender<Job>>,
+    selected: Option<String>,
+    active: bool,
+    serial: Arc<AtomicU64>,
+    usage: u64,
+    status: HashMap<String, &'static str>,
+    menu: Option<menu::Menu>,
+    cursor: usize,
+    tracks: Vec<PathBuf>,
+    loading: bool,
+    error: Option<&'static str>,
+}
+
+impl Themes {
+    pub(super) fn new(root: &Path) -> Self {
+        Self {
+            options: Options::read(&root.join("state/game-themes.json")),
+            jobs: None,
+            selected: None,
+            active: false,
+            serial: Arc::default(),
+            usage: 0,
+            status: HashMap::new(),
+            menu: None,
+            cursor: 0,
+            tracks: vec![],
+            loading: false,
+            error: None,
+        }
+    }
+    pub(super) fn setting_value(&self) -> &'static str {
+        if self.options.enabled {
+            "On"
+        } else {
+            "Off"
+        }
+    }
+    pub(super) fn reset_menu(&mut self) {
+        self.menu = None;
+        self.tracks.clear();
+    }
+    fn send(&self, job: Job) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(job);
+        }
+    }
+}
+
+impl Home {
+    pub(super) fn scan_themes(&self) {
+        if self.themes.jobs.is_some() {
+            self.themes.send(Job::Scan(
+                self.games
+                    .iter()
+                    .map(|g| (g.id.clone(), g.label.clone()))
+                    .collect(),
+            ));
+        }
+    }
+
+    pub(super) fn sync_theme(&mut self, force: bool) {
+        let Some(audio) = &self.audio else { return };
+        if self.themes.jobs.is_none() {
+            return;
+        }
+        let options = &self.themes.options;
+        let active = self.audio_active
+            && self.visible
+            && self.launch.is_none()
+            && self.mix[0] > 0
+            && options.enabled
+            && options.volume > 0;
+        let entry = (active
+            && self.page == Page::Games
+            && !self.library.open
+            && matches!(self.overlay, Overlay::None | Overlay::More | Overlay::Control))
+        .then(|| self.carousel_entry(self.game))
+        .flatten()
+        .filter(|g| !g.id.is_empty());
+        if !force && self.themes.active == active && entry.map(|e| &e.id) == self.themes.selected.as_ref() {
+            return;
+        }
+        let game = entry.map(|e| (e.id.clone(), e.label.clone()));
+        self.themes.active = active;
+        self.themes.selected = game.as_ref().map(|g| g.0.clone());
+        let serial = self.themes.serial.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let delay = if !active {
+            0
+        } else if game.is_some() {
+            800
+        } else {
+            250
+        };
+        audio.theme(Command::Focus {
+            serial,
+            due: Instant::now() + Duration::from_millis(delay),
+            volume: f32::from(options.volume) / 100.,
+            fade: Duration::from_millis(options.fade_ms),
+        });
+        self.themes.send(Job::Focus(serial, game, active));
+    }
+}
+
+pub(super) fn install<B: crate::state::Backend + 'static>(state: &mut crate::AnvilState<B>) {
+    let (tx, rx) = channel();
+    let (jobs, requests) = mpsc::channel();
+    let Some(audio) = state.home.audio.clone() else {
+        return;
+    };
+    if state
+        .handle
+        .insert_source(rx, |event, _, state| {
+            let Event::Msg(reply) = event else { return };
+            let t = &mut state.home.themes;
+            match reply {
+                Reply::Usage(bytes) => t.usage = bytes,
+                Reply::Status(id, value) => {
+                    t.status.insert(id, value);
+                }
+                Reply::Tracks(id, tracks) => {
+                    if !matches!(&t.menu,Some(menu::Menu::Game((game,_))) if game == &id) {
+                        return;
+                    }
+                    t.loading = false;
+                    t.tracks = tracks;
+                }
+                Reply::Error(message) => t.error = Some(message),
+            }
+            if t.menu.is_some() {
+                state.home.changed();
+            }
+        })
+        .is_err()
+    {
+        return;
+    }
+    let opts = state.home.themes.options.clone();
+    let serial = state.home.themes.serial.clone();
+    let settings = state.home.root.join("state/game-themes.json");
+    if std::thread::Builder::new()
+        .name("game-themes".into())
+        .spawn(move || {
+            worker(requests, audio, opts, serial, settings, |reply| {
+                let _ = tx.send(reply);
+            })
+        })
+        .is_ok()
+    {
+        state.home.themes.jobs = Some(jobs);
+        state.home.scan_themes();
+        state.home.sync_theme(false);
+    }
+}
+
+fn worker(
+    requests: mpsc::Receiver<Job>,
+    audio: Audio,
+    mut opts: Options,
+    serial: Arc<AtomicU64>,
+    settings: PathBuf,
+    reply: impl Fn(Reply),
+) {
+    let dir = cache::directory();
+    let mut index = None;
+    let mut queue = VecDeque::new();
+    let mut misses = HashSet::new();
+    let mut last_clip: Option<(PathBuf, std::sync::Weak<mixer::Clip>)> = None;
+    let mut focus = None;
+    let mut active = false;
+    let mut next = Instant::now();
+    reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
+    loop {
+        let job = if focus.is_none() && (!active || queue.is_empty()) {
+            match requests.recv() {
+                Ok(j) => Some(j),
+                Err(_) => break,
+            }
+        } else {
+            match requests.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(j) => Some(j),
+                Err(mpsc::RecvTimeoutError::Timeout) => None,
+                Err(_) => break,
+            }
+        };
+        match job {
+            Some(Job::Configure(options)) => {
+                if opts.choices != options.choices
+                    || opts.discover != options.discover
+                    || opts.online != options.online
+                {
+                    misses.clear();
+                }
+                opts = options;
+                if opts.write(&settings).is_err() {
+                    reply(Reply::Error("Could not save music settings"));
+                }
+                reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
+            }
+            Some(Job::Scan(games)) => {
+                index = None;
+                misses.clear();
+                queue.clear();
+                if opts.enabled {
+                    queue = games.into_iter().enumerate().collect();
+                    if focus.is_none() {
+                        next = Instant::now() + Duration::from_secs(5);
+                    }
+                }
+            }
+            Some(Job::Focus(n, game, playing)) => {
+                active = playing;
+                focus = game.map(|game| (n, game));
+                next = if focus.is_some() {
+                    Instant::now() + Duration::from_millis(250)
+                } else {
+                    next.max(Instant::now() + Duration::from_secs(2))
+                };
+            }
+            Some(Job::Browse((id, title))) => {
+                let tracks = index.get_or_insert_with(sources::Index::scan).browse(&id, &title);
+                reply(Reply::Tracks(id, tracks));
+            }
+            Some(Job::Clear) => {
+                queue.clear();
+                focus = None;
+                reply(Reply::Usage(cache::trim(&dir, 0)));
+            }
+            None => {
+                let (generation, position, (id, title)) = if let Some((n, game)) = focus.take() {
+                    (Some(n), 0, game)
+                } else if let Some((position, game)) = queue.pop_front() {
+                    (None, position, game)
+                } else {
+                    continue;
+                };
+                next = Instant::now() + Duration::from_millis(600);
+                if misses.contains(&id)
+                    || !opts.enabled
+                    || generation.is_some_and(|n| n != serial.load(Ordering::Relaxed))
+                {
+                    continue;
+                }
+                let Some(source) = index
+                    .get_or_insert_with(sources::Index::scan)
+                    .resolve(&id, &title, &opts)
+                else {
+                    reply(Reply::Status(id.clone(), "No match"));
+                    misses.insert(id);
+                    continue;
+                };
+                // Only explicitly mapped HTTPS tracks are eligible. Don't fetch a whole library at login.
+                let remote = matches!(source, sources::Source::Https(_));
+                if generation.is_none() && (remote || position >= super::GAME_LIMIT) {
+                    reply(Reply::Status(id, if remote { "Online" } else { "Local" }));
+                    continue;
+                }
+                let Some(path) = cache::preview(&dir, &id, &source) else {
+                    reply(Reply::Status(id.clone(), "Unavailable"));
+                    misses.insert(id);
+                    reply(Reply::Error("Theme unavailable. Check the file or rescan."));
+                    continue;
+                };
+                reply(Reply::Status(id.clone(), if remote { "Online" } else { "Local" }));
+                if let Some(n) = generation.filter(|n| *n == serial.load(Ordering::Relaxed)) {
+                    let held = last_clip
+                        .as_ref()
+                        .filter(|(p, _)| p == &path)
+                        .and_then(|(_, c)| c.upgrade());
+                    if let Some(clip) = held.or_else(|| cache::decode(&path).map(Arc::new)) {
+                        last_clip = Some((path, Arc::downgrade(&clip)));
+                        audio.theme(Command::Ready(n, clip));
+                    } else {
+                        let _ = fs::remove_file(path);
+                        reply(Reply::Status(id.clone(), "Unavailable"));
+                        misses.insert(id);
+                        reply(Reply::Error("Could not decode theme. Home music will continue."));
+                    }
+                }
+                reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smithay::input::keyboard::Keysym;
+
+    #[test]
+    fn menu_works_from_carousel_and_sound_and_clear_requires_confirmation() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.swap_confirm = false;
+        home.install_catalog(
+            vec![crate::home::Entry {
+                id: "42".into(),
+                label: "Demo".into(),
+                hero: None,
+                image: None,
+                logo: None,
+                description: None,
+            }],
+            vec![],
+        );
+        home.set_selected(1);
+        home.press_gamepad(Keysym::Menu);
+        for _ in 0..4 {
+            home.press_gamepad(Keysym::Down);
+        }
+        home.press_gamepad(Keysym::Return);
+        assert!(home.theme_menu_open());
+        home.press_gamepad(Keysym::Down);
+        home.press_gamepad(Keysym::Return);
+        assert_eq!(home.themes.options.choices["42"], PathBuf::new());
+        assert_eq!(home.overlay, Overlay::None);
+        home.open_page(Page::Settings);
+        home.select_category(6);
+        home.setting = 2;
+        home.settings_options = true;
+        home.press_gamepad(Keysym::Return);
+        assert!(home.theme_menu_open());
+        let (tx, rx) = mpsc::channel();
+        home.themes.jobs = Some(tx);
+        for _ in 0..8 {
+            home.press_gamepad(Keysym::Down);
+        }
+        home.press_gamepad(Keysym::Return);
+        home.press_gamepad(Keysym::Return);
+        assert!(rx.try_recv().is_err());
+        home.press_gamepad(Keysym::Return);
+        home.press_gamepad(Keysym::Down);
+        home.press_gamepad(Keysym::Return);
+        assert!(matches!(rx.try_recv(), Ok(Job::Clear)));
+        home.press_gamepad(Keysym::Escape);
+        assert_eq!(home.page, Page::Settings);
+        assert_eq!(home.setting, 2);
+        assert!(!home.theme_menu_open());
+    }
+
+    #[test]
+    fn normalize_decode_reuse_and_clear_only_derived_music() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../target/theme-test-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let original = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx/PS5_Home_Menu.mp3");
+        let source = sources::Source::File(original);
+        let file = cache::preview(&dir, "42", &source).expect("ffmpeg generated an Ogg preview");
+        let stamp = file.metadata().unwrap().modified().unwrap();
+        let clip = cache::decode(&file).unwrap();
+        assert!((59 * mixer::RATE * 2..=60 * mixer::RATE * 2).contains(&clip.samples.len()));
+        assert!(clip.samples.iter().any(|&s| s.abs() > 0.05));
+        assert_eq!(
+            cache::preview(&dir, "42", &source)
+                .unwrap()
+                .metadata()
+                .unwrap()
+                .modified()
+                .unwrap(),
+            stamp
+        );
+        assert!(cache::preview(&dir, "../bad", &source).is_none());
+        let imported = dir.join("42.ogg");
+        fs::write(&imported, b"invalid").unwrap();
+        assert!(cache::preview(&dir, "43", &sources::Source::File(imported.clone())).is_none());
+        assert_eq!(cache::trim(&dir, 0), 0);
+        assert!(!file.exists());
+        assert_eq!(fs::read(&imported).unwrap(), b"invalid");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // Run only in a private test process with SDL's file sink and isolated XDG roots.
+    #[test]
+    #[ignore = "requires the disk driver and a private music fixture"]
+    fn carousel_music_disk_output() {
+        assert_eq!(std::env::var("SDL_AUDIO_DRIVER").as_deref(), Ok("disk"));
+        let output = PathBuf::from(std::env::var_os("SDL_AUDIO_DISK_OUTPUT_FILE").unwrap());
+        assert_eq!(
+            cache::directory(),
+            output.parent().unwrap().join("cache/ps5-wc/game-themes")
+        );
+        assert!(sources::data().join("steam/42.wav").is_file());
+        let mut home = Home::new_before_catalog();
+        home.install_catalog(
+            vec![crate::home::Entry {
+                id: "42".into(),
+                label: "Demo".into(),
+                hero: None,
+                image: None,
+                logo: None,
+                description: None,
+            }],
+            vec![],
+        );
+        home.intro.done = true;
+        home.mix = [100, 0];
+        let audio = Audio::start(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), false);
+        home.audio = Some(audio.clone());
+        let (tx, rx) = mpsc::channel();
+        home.themes.jobs = Some(tx);
+        let opts = home.themes.options.clone();
+        let serial = home.themes.serial.clone();
+        let worker = std::thread::spawn(move || {
+            worker(rx, audio, opts, serial, PathBuf::new(), |reply| {
+                if let Reply::Error(err) = reply {
+                    panic!("{err}");
+                }
+            })
+        });
+        home.set_audio_active(true);
+        std::thread::sleep(Duration::from_secs(1));
+        home.press_gamepad(Keysym::Right);
+        assert_eq!(home.themes.selected.as_deref(), Some("42"));
+        std::thread::sleep(Duration::from_secs(4));
+        home.press_gamepad(Keysym::Right);
+        assert!(home.library_tile_selected());
+        std::thread::sleep(Duration::from_secs(3));
+        drop(home);
+        worker.join().unwrap();
+        std::thread::sleep(Duration::from_millis(150));
+        assert!(output.metadata().unwrap().len() > 500_000);
+    }
+}
