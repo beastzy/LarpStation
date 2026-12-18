@@ -4,6 +4,25 @@ use super::*;
 use crate::home::native::load_art;
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 
+// Keep the last successful textures on screen during a late Steam or
+// peripheral refresh. Layer clones share their buffers, never copy pixels.
+#[derive(Debug, Default)]
+pub(super) struct Preview {
+    pub(super) cards: Option<Layer>,
+    pub(super) library: Option<Layer>,
+}
+
+pub(super) fn display_slot<'a>(
+    live: &'a mut Option<Layer>,
+    preview: &'a mut Option<Layer>,
+) -> &'a mut Option<Layer> {
+    if live.is_none() && preview.is_some() {
+        preview
+    } else {
+        live
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Pending {
     layers: Receiver<Prepared>,
@@ -18,6 +37,23 @@ enum Prepared {
 }
 
 impl Layer {
+    pub(super) fn prime<R>(&self, renderer: &mut R)
+    where
+        R: Renderer + ImportAll + ImportMem,
+        R::TextureId: Clone + Send + 'static,
+    {
+        // Smithay caches the import. Do not submit the element before its reveal.
+        let _ = MemoryRenderBufferRenderElement::from_buffer(
+            renderer,
+            (0., 0.),
+            &self.buffer,
+            None,
+            None,
+            None,
+            Kind::Unspecified,
+        );
+    }
+
     fn prepare(
         bounds: Region,
         factor: f64,
@@ -56,40 +92,32 @@ impl Scene {
                     (&mut self.header, layer)
                 }
                 Ok(Prepared::Cards(layer)) if !pending.stale_cards && self.welcome_cards.is_none() => {
+                    self.login_preview.cards = Some(layer.clone());
                     (&mut self.welcome_cards, layer)
                 }
                 Ok(Prepared::Library(layer)) if !pending.stale_cards && self.welcome_library.is_none() => {
+                    self.login_preview.library = Some(layer.clone());
                     (&mut self.welcome_library, layer)
                 }
                 Err(TryRecvError::Disconnected) => {
                     // A failed paint uses the ordinary renderer. Do not try
                     // to restart a failing worker on every display refresh.
                     self.login_failed = !pending.stale_cards && self.welcome_cards.is_none();
+                    if self.login_failed {
+                        self.login_preview = Preview::default();
+                    }
                     self.login = None;
                     return;
                 }
                 _ => return,
             };
-            // Smithay caches this import in the buffer. The element itself is
-            // deliberately not submitted until its normal opacity ramp starts.
-            let _ = MemoryRenderBufferRenderElement::from_buffer(
-                renderer,
-                (0., 0.),
-                &layer.buffer,
-                None,
-                None,
-                None,
-                Kind::Unspecified,
-            );
+            layer.prime(renderer);
             *slot = Some(layer);
             return;
         }
 
         // Allow initial controller, capture and Steam snapshots to arrive.
-        if !(0.25..super::visual::ENTRANCE_DURATION - 0.3).contains(&elapsed)
-            || self.welcome_cards.is_some()
-            || self.login_failed
-        {
+        if elapsed < 0.25 || self.welcome_cards.is_some() || self.login_failed {
             return;
         }
         let factor = f64::from(output.width) / DESIGN_WIDTH;
@@ -178,6 +206,11 @@ mod tests {
         assert!(scene.welcome_cards.is_some());
         assert!(scene.welcome_library.is_none(), "only one import per frame");
         scene.invalidate_welcome_cards();
+        assert!(display_slot(&mut scene.welcome_cards, &mut scene.login_preview.cards).is_some());
+        assert!(
+            scene.welcome_cards.is_none(),
+            "preview must not suppress a fresh paint"
+        );
         send.send(Prepared::Cards(layer())).unwrap();
         poll(&mut scene);
         poll(&mut scene);

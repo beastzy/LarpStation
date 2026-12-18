@@ -12,6 +12,17 @@ run `./install-session` for the same session ID to refresh the path.
 The greeter does not need access to your private home directory to list
 the entry.
 
+## Stutter after signing in
+
+A native SDDM handoff writes `state/login-timing.log` in the installed PS5-WC
+directory after the Home entrance. Each login replaces the previous sample.
+The wallpaper and entrance start times are milliseconds from compositor entry.
+The remaining timings are in microseconds. Compare the longest render time
+with the refresh period. Long gaps count primary display presentations more
+than 1.5 refresh periods apart, excluding the initial wallpaper hold. A gap
+can also mean nothing changed on screen. Skipping the animation shortens
+the sample.
+
 ## The native session closes immediately
 
 Run `./start --version` to confirm that the launcher finds its build. A

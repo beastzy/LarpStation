@@ -78,6 +78,7 @@ pub(super) struct Scene {
     search: Option<search::SearchLayers>,
     login: Option<login::Pending>,
     login_failed: bool,
+    login_preview: login::Preview,
     welcome_cards: Option<Layer>,
     welcome_library: Option<Layer>,
     welcome_focus: Option<Layer>,
@@ -507,8 +508,14 @@ impl Scene {
             return elements;
         }
         let intro = home.intro_at(now);
-        if intro.is_none() {
+        // A refresh can finish past the fade. Drop the preview on navigation
+        // so that an old layout can never replace interactive widgets.
+        if (self.login.is_some() || self.login_preview.cards.is_some())
+            && (!home.welcome_selected() || home.overlay != Overlay::None
+                || (intro.is_none() && (self.login.is_none() || home.welcome_phase(now).entered > 0.)))
+        {
             self.login = None;
+            self.login_preview = login::Preview::default();
         }
         let version = home.version;
 
@@ -771,8 +778,9 @@ impl Scene {
             info *= 1.0 - home.panel_progress(now);
         }
         let entrance = intro.and_then(|phase| phase.entrance);
-        if let Some(elapsed) = entrance.filter(|_| home.welcome_selected() && !control_open) {
-            self.prepare_login(home, renderer, output, layout, time, minute, elapsed);
+        if (intro.is_some() || self.login.is_some()) && home.welcome_selected() && !control_open {
+            self.prepare_login(home, renderer, output, layout, time, minute,
+                entrance.unwrap_or(visual::ENTRANCE_DURATION));
         }
         let moving = entrance.is_some()
             || home
@@ -858,6 +866,8 @@ impl Scene {
             );
             details[0] = slot.clone().map(|layer| (layer, bounds));
         }
+        // Keep the ordinary first-paint fallback if no snapshot has ever
+        // completed. Once visible, cards stay on screen across invalidations.
         if opacity > 0.0 {
             if home.welcome_selected() {
                 // Rasterize the strip once. Translate its texture and the independent
@@ -898,25 +908,27 @@ impl Scene {
                 // The ordinary game information slot is unused on Welcome.
                 if let Some(rect) = home.welcome_library_rect(layout) {
                     let bounds = output.strip(rect, shift);
+                    let library = login::display_slot(&mut self.welcome_library, &mut self.login_preview.library);
                     output.add(
-                        &mut elements, renderer, &mut self.welcome_library, bounds, 1, false,
+                        &mut elements, renderer, library, bounds, 1, false,
                         Revision::fixed(0, 0), opacity, offset, |cr| {
                             cr.translate(-f64::from(shift) / factor, 0.);
                             home.paint_welcome_library(cr, layout, rect)
                         },
                     );
-                    details[0] = self.welcome_library.clone().map(|layer| (layer, bounds));
+                    details[0] = library.clone().map(|layer| (layer, bounds));
                 }
                 let bounds = output.strip(home.welcome_bounds(layout), shift);
+                let cards = login::display_slot(&mut self.welcome_cards, &mut self.login_preview.cards);
                 output.add(
-                    &mut elements, renderer, &mut self.welcome_cards, bounds, 1, false,
+                    &mut elements, renderer, cards, bounds, 1, false,
                     Revision::fixed(0, 0), opacity, offset,
                     |cr| {
                         cr.translate(-f64::from(shift) / factor, 0.);
                         home.paint_welcome_cards(cr, layout)
                     },
                 );
-                details[2] = self.welcome_cards.clone().map(|layer| (layer, bounds));
+                details[2] = cards.clone().map(|layer| (layer, bounds));
             } else if let Some(achievements) = home.carousel_achievement_progress() {
                 let Rect(x, y, w, h) = Home::carousel_achievement_rect(layout);
                 let bounds = output.region(x, y, x + w, y + h);
@@ -1284,12 +1296,40 @@ impl Scene {
         let phase = home.carousel_orbit(now);
         let page = usize::from(home.page == Page::Apps);
         let cache = &mut self.carousel_tiles[page];
+        let first_frame = cache.is_empty();
         cache.resize_with(count + 1, Default::default);
         // Small incoming tiles need extra transparent texels for fractional
         // source correction. Two texels clipped their edges at 165% scale.
         const PAD: i32 = 20;
         let base = SELECTED;
         let side = ((base * factor).round() as i32).max(1);
+        let tile = |home: &mut Home, slot: &mut Option<Layer>, index: usize, hidden: bool| {
+            if slot.as_ref().is_some_and(|layer| layer.revision == Some(Revision::fixed(1, 0))) {
+                return Ok(true);
+            }
+            let ready = match home.carousel_entry(index) {
+                Some(entry) if entry.image.is_none() => true,
+                entry => {
+                    let icon = entry.and_then(|entry| entry.image.clone())
+                        .unwrap_or_else(|| home.asset("icons/game-library.png"));
+                    if hidden {
+                        // Never request a file or paint a placeholder speculatively.
+                        home.art.get(&icon).is_some_and(Option::is_some)
+                    } else {
+                        home.art(&icon).is_some()
+                    }
+                }
+            };
+            if hidden && !ready { return Ok(false); }
+            let layer = slot.get_or_insert_with(|| Layer::new((side + 2 * PAD, side + 2 * PAD), false));
+            layer.upload(Revision::fixed(u64::from(ready), 0), |cr| {
+                cr.translate(f64::from(PAD), f64::from(PAD));
+                cr.scale(f64::from(side) / base, f64::from(side) / base);
+                let entry = home.carousel_entry(index).cloned();
+                home.paint_tile_body(cr, Rect(0.0, 0.0, base, base), entry.as_ref(), 0.0)
+            })?;
+            Ok::<_, cairo::Error>(true)
+        };
         // Reuse the tile artwork as it scales. Keep game titles in their own
         // cached layer so the moving focus border does not redraw the text.
         let layer_start = elements.len();
@@ -1336,24 +1376,11 @@ impl Scene {
                     continue;
                 }
             }
-            let layer = cache[index].get_or_insert_with(|| Layer::new((side + 2 * PAD, side + 2 * PAD), false));
-            let art_ready = layer.revision == Some(Revision::fixed(1, 0)) || match entry {
-                Some(entry) if entry.image.is_none() => true,
-                entry => {
-                    let icon = entry.and_then(|entry| entry.image.clone())
-                        .unwrap_or_else(|| home.asset("icons/game-library.png"));
-                    home.art(&icon).is_some()
-                }
-            };
-            if let Err(error) = layer.upload(Revision::fixed(u64::from(art_ready), 0), |cr| {
-                cr.translate(f64::from(PAD), f64::from(PAD));
-                cr.scale(f64::from(side) / base, f64::from(side) / base);
-                let entry = home.carousel_entry(index).cloned();
-                home.paint_tile_body(cr, Rect(0.0, 0.0, base, base), entry.as_ref(), 0.0)
-            }) {
+            if let Err(error) = tile(home, &mut cache[index], index, false) {
                 tracing::warn!(%error, "Could not paint carousel tile");
                 continue;
             }
+            let Some(layer) = cache[index].as_ref() else { continue };
             let (x, y, extent) = (x * factor, y * factor, size * factor);
             let (left, top) = (x.round(), y.round());
             // Match the physical destination produced by add_element. Adjust
@@ -1382,6 +1409,16 @@ impl Scene {
                 false,
                 Some(source),
             );
+        }
+        // Use the stagger between arrivals to import one ready cover ahead
+        // of time. Leave the very first wallpaper frame free of tile work.
+        if entrance.is_some() && !first_frame {
+            for (index, slot) in cache.iter_mut().enumerate() {
+                if slot.is_none() && matches!(tile(home, slot, index, true), Ok(true)) {
+                    if let Some(layer) = slot { layer.prime(renderer); }
+                    break;
+                }
+            }
         }
         let Some((_, Rect(x, y, size, _), _)) = focus_tiles.first().copied() else {
             return;
@@ -1523,19 +1560,33 @@ mod tests {
             let now = start + Duration::from_secs_f64(frame as f64 / 120.);
             let t = Instant::now();
             home.advance_intro(now);
+            // A controller/Steam snapshot can arrive while the cards are fading in.
+            if frame == 380 {
+                home.status.controller = !home.status.controller;
+                scene.invalidate_welcome_cards();
+            }
             let layers = scene.render(&mut home, &mut renderer, (2880, 1800), 1.65, now, "12:30", 0);
             let cost = t.elapsed();
             if frame > 0 { costs.push((cost, frame)); }
+            if frame == 6 {
+                assert_eq!(layers.len(), 1, "preparing covers must not reveal them");
+                assert!(scene.carousel_tiles[0][0].is_some());
+            }
             if frame == 190 { assert!(scene.header.is_some()); }
             if frame == 357 { assert!(scene.welcome_cards.is_some()); }
+            if frame == 380 {
+                assert!(scene.welcome_cards.is_none(), "late refresh must stay off the render thread");
+                assert!(scene.current_tile.as_ref().unwrap().details[2].is_some());
+            }
             // Pace the worker against real elapsed time. Only the scene
             // preparation above is measured, never waiting or display scanout.
             let next = now + Duration::from_secs_f64(1. / 120.);
             std::thread::sleep(next.saturating_duration_since(Instant::now()));
-            if frame == 0 || cost > Duration::from_millis(3) {
+            if matches!(frame, 0 | 380) || cost > Duration::from_millis(3) {
                 eprintln!("frame {frame} layers {} {cost:?}", layers.len());
             }
         }
+        assert!(scene.login_preview.cards.is_none() && scene.welcome_cards.is_some());
         costs.sort_unstable();
         eprintln!("median {:?}, p99 {:?}, worst {:?}", costs[216], costs[427], costs[431]);
     }

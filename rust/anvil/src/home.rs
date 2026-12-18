@@ -2245,6 +2245,13 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     .into_iter()
     .map(|path| home.asset(path)));
     files.push(home.profile.clone());
+    // The card worker takes a snapshot during sign-in. Prioritize its
+    // artwork over backgrounds that only appear after leaving Home.
+    if home.intro.greeter_entrance {
+        for game in home.games.iter().take(GAME_LIMIT) {
+            files.extend(game.logo.iter().chain(&game.hero).cloned());
+        }
+    }
     files.push(home.asset("icons/ps-background.png"));
     let warm = home.asset(visual::WARM_GRADIENT);
     if home.intro.greeter_entrance {

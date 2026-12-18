@@ -1,3 +1,5 @@
+mod login;
+
 use std::{
     collections::hash_map::HashMap,
     io,
@@ -128,7 +130,7 @@ struct UdevOutputId {
 pub struct UdevData {
     pub session: LibSeatSession,
     starting: bool,
-    login_started: Option<Time<Monotonic>>,
+    login: Option<login::Timing>,
     dh: DisplayHandle,
     dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
     syncobj_state: Option<DrmSyncobjState>,
@@ -331,7 +333,7 @@ pub fn run_udev() -> Result<(), String> {
     let data = UdevData {
         dh: display_handle.clone(),
         starting: true,
-        login_started,
+        login: login_started.map(login::Timing::new),
         dmabuf_state: None,
         syncobj_state: None,
         session,
@@ -648,7 +650,8 @@ pub fn run_udev() -> Result<(), String> {
      */
     #[cfg(feature = "xwayland")]
     state.start_xwayland();
-    if greeter_handoff {
+    if let (Some(login), Some(start)) = (&mut state.backend_data.login, login_started) {
+        login.ready = Time::elapsed(&start, state.clock.now());
         state.home.begin_greeter_entrance(Instant::now());
     }
 
@@ -661,6 +664,9 @@ pub fn run_udev() -> Result<(), String> {
         let timeout = state.backend_data.session.is_active().then_some(Duration::from_millis(16));
         let result = event_loop.dispatch(timeout, &mut state);
         result.map_err(|err| format!("Native session event loop failed: {err}"))?;
+        if let Some(steam) = &mut state.steam {
+            steam.warm_if_ready(state.home.greeter_entrance_active());
+        }
         state.space.refresh();
         state.popups.cleanup();
         display_handle.flush_clients().map_err(|err| format!("Could not flush Wayland clients: {err}"))?;
@@ -959,7 +965,7 @@ impl AnvilState<UdevData> {
         // A single inherited scanout can stay up until the first desktop
         // commit. Reset multi-output layouts so we never leave an unused CRTC
         // showing stale content or have to guess how its connectors are routed.
-        let inherited_output = if self.backend_data.starting && self.backend_data.login_started.is_some() {
+        let inherited_output = if self.backend_data.starting && self.backend_data.login.is_some() {
             single_active_output(&fd).ok().flatten()
         } else {
             None
@@ -1546,12 +1552,15 @@ impl AnvilState<UdevData> {
         let schedule_render = match submit_result {
             Ok(user_data) => {
                 if let Some(mut feedback) = user_data.flatten() {
-                    if let Some(start) = self.backend_data.login_started.take() {
-                        eprintln!(
-                            "PS5-WC sign-in: {} first frame at {:.3}s monotonic ({}ms after compositor entry)",
-                            output.name(), clock.as_micros() as f64 / 1_000_000.,
-                            Time::elapsed(&start, clock).as_millis(),
-                        );
+                    if self.backend_data.login.is_some() && self.space.outputs().next() == Some(&output) {
+                        if let Some(login) = &mut self.backend_data.login {
+                            login.presented(clock, frame_duration);
+                        }
+                        if !self.home.greeter_entrance_active() {
+                            if let Some(login) = self.backend_data.login.take() {
+                                login.save(self.home.root.clone(), frame_duration);
+                            }
+                        }
                     }
                     feedback.presented(clock, Refresh::fixed(frame_duration), seq as u64, flags);
                 }
@@ -1736,7 +1745,8 @@ impl AnvilState<UdevData> {
 
         let primary_output = self.space.outputs().next() == Some(&output);
         let greeter_entrance =
-            self.backend_data.login_started.is_some() || self.home.greeter_entrance_active();
+            self.backend_data.login.as_ref().is_some_and(|login| login.wallpaper.is_none())
+                || self.home.greeter_entrance_active();
         let home = self
             .home
             .render(&mut renderer, &output, primary_output, animation_time);
@@ -1772,6 +1782,11 @@ impl AnvilState<UdevData> {
                         let work = start.elapsed();
                         surface.budget.observe(work, period);
                         if primary_output {
+                            if let Some(login) = &mut self.backend_data.login {
+                                if login.wallpaper.is_some() {
+                                    login.longest_render = login.longest_render.max(work);
+                                }
+                            }
                             self.home.observe_render_time(work, period);
                         }
                     }

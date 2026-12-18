@@ -29,6 +29,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(12);
 #[derive(Debug)]
 pub(crate) struct Steam {
     send: Sender<Request>,
+    warm_pending: bool,
     requested_game: Arc<AtomicU64>,
 }
 
@@ -39,6 +40,16 @@ enum Request {
 }
 
 impl Steam {
+    // Only the speculative launch waits. Play goes straight to the supervisor
+    // even when the user interrupts the entrance to launch a game.
+    pub(crate) fn warm_if_ready(&mut self, entering: bool) {
+        if !entering && std::mem::take(&mut self.warm_pending)
+            && self.requested_game.load(Ordering::Relaxed) == 0
+        {
+            let _ = self.send.send(Request::Warm);
+        }
+    }
+
     pub(crate) fn play(&self, serial: u64, app_id: String) -> bool {
         self.requested_game.store(serial, Ordering::Relaxed);
         self.send.send(Request::Play { serial, app_id }).is_ok()
@@ -384,13 +395,35 @@ pub(crate) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, display: 
         return;
     }
     let (send, receive) = mpsc::channel();
-    if native {
-        let _ = send.send(Request::Warm);
-    }
     let requested_game = Arc::new(AtomicU64::new(0));
-    state.steam = Some(Steam {
+    let mut steam = Steam {
         send,
+        warm_pending: native,
         requested_game: requested_game.clone(),
-    });
+    };
+    steam.warm_if_ready(state.home.greeter_entrance_active());
+    state.steam = Some(steam);
     thread::spawn(move || session.run(receive, events, requested_game));
+}
+
+#[test]
+fn login_defers_only_speculative_steam_startup() {
+    let (send, receive) = mpsc::channel();
+    let mut steam = Steam {
+        send,
+        warm_pending: true,
+        requested_game: Arc::new(AtomicU64::new(0)),
+    };
+    steam.warm_if_ready(true);
+    assert!(receive.try_recv().is_err());
+    steam.warm_if_ready(false);
+    steam.warm_if_ready(false);
+    assert!(matches!(receive.try_recv(), Ok(Request::Warm)));
+    assert!(receive.try_recv().is_err());
+
+    steam.warm_pending = true;
+    assert!(steam.play(1, "123".into()));
+    assert!(matches!(receive.try_recv(), Ok(Request::Play { serial: 1, .. })));
+    steam.warm_if_ready(false);
+    assert!(receive.try_recv().is_err());
 }
