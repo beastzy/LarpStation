@@ -31,17 +31,20 @@ Each name in the first column works with `--render-home`. A preview uses the loc
 
 ## Home entrance
 
-The [recording](https://www.youtube.com/watch?v=k_6M31kHTzk&t=20s) shows a different catalogue. The comparison tracks the selected cover in an 873 × 491 player, using the first visible tile as the time origin. WC applies that path to Welcome. The recording includes a preceding store tile. WC starts with Welcome instead.
+The [recording](https://www.youtube.com/watch?v=k_6M31kHTzk&t=20s) shows a different catalogue. WC retains the longer beta entrance from before the layout comparison. Times below are relative to the compositor starting the post-login reveal.
 
-| Elapsed ms | Reference left / width | WC left / width, rounded |
-| --- | --- | --- |
-| 300 | 168 / 44 | 168 / 44 |
-| 600 | 117 / 48 | 117 / 48 |
-| 900 | 104 / 58 | 104 / 58 |
-| 1033 | 89 / 72 | 89 / 72 |
-| 1367 | 79 / 78 | 78 / 76 |
+| Elapsed time | Visible cue |
+| --- | --- |
+| 0 ms | Welcome wallpaper |
+| 70 ms | First tile slides in from the right, with a 75 ms stagger between tiles |
+| 1230 ms | Selected tile starts to expand |
+| 1590 ms | Header fade begins |
+| 1770 ms | Horizontal travel ends |
+| 2730 ms | Focus expansion and header fade finish. Peripheral notices appear when enabled |
+| 2980 ms | Welcome cards or game details start to fade in |
+| 3560 ms | Home reveal finishes |
 
-The header starts fading in at 880 ms. Peripheral notices start at 1367 ms when enabled. Content fades in from 1500 to 1800 ms. The separate browse delay remains 250 ms. The greeter path shows the wallpaper for 70 ms before starting this sequence. SDDM targets 295 px for the chosen portrait and 216 px for its neighbors at 1080p. Password entry retains the compact profile.
+The separate browse delay remains 250 ms. SDDM targets 295 px for the chosen portrait and 216 px for its neighbors at 1080p. Password entry retains the compact profile.
 
 ## Repeat the review
 
@@ -51,7 +54,7 @@ From a built checkout, render a static screen with the desired preview name.
 CONSOLE_DE_WAYLAND_ROOT="$PWD" rust/target/release/ps5-wc --render-home rust/target/library.png library
 ```
 
-To inspect all 113 Home entrance frames at 60 Hz, use the offscreen GLES test. It writes 960 × 540 PNG files only when the destination variable is set. Use an empty output directory and review local names and artwork before sharing.
+To inspect all 215 Home entrance frames at 60 Hz, use the offscreen GLES test. It writes 960 × 540 PNG files only when the destination variable is set. Use an empty output directory and review local names and artwork before sharing.
 
 ```sh
 mkdir -p rust/target/entrance
@@ -60,4 +63,4 @@ LIBGL_ALWAYS_SOFTWARE=1 cargo test --release --manifest-path rust/Cargo.toml \
   -p anvil --locked --lib greeter_entrance_frames -- --ignored
 ```
 
-The frame test checks for transparent gaps and black frames. Separate tests check cover positions at the five timestamps and motion at 60, 90, 120, 144, 165 and 240 Hz. These are synthetic timestamps. A live sign-in, hardware scanout and input-to-display latency require a separate device test. The study does not include a continuous pixel reference for every screen, dialog or transition.
+The frame test checks for transparent gaps and black frames. Separate tests check the offscreen start, stagger, travel and focus expansion and motion at 60, 90, 120, 144, 165 and 240 Hz. These are synthetic timestamps. A live sign-in, hardware scanout and input-to-display latency require a separate device test. The study does not include a continuous pixel reference for every screen, dialog or transition.

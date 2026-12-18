@@ -36,11 +36,14 @@ or the Switcher entry to return to it.
 
 ## Libraries and Home favorites
 
-Each carousel holds up to 14 games or apps, plus its Library tile. Games
-keeps Welcome Hub first and the most recently opened game second.
+Each carousel has up to eight tiles including its Library shortcut.
+Games starts with Welcome Hub, followed by up to six games and Game Library.
+The most recently opened game comes first after Welcome Hub. Apps shows
+up to seven apps followed by App Library. Search and both libraries
+include the full catalog.
 Use Options → Pin to Home to keep up to five favorites per carousel.
-Existing pins above this limit remain in place. New pins become available
-when the count drops below five.
+Older pins that don't fit on Home stay in Library → Favorites. New pins
+become available when the count drops below five.
 
 Inside either Library, use RB and LB or Tab and Shift+Tab to switch between
 Installed and Favorites. Game Library also has a Collections tab. To browse

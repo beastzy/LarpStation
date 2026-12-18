@@ -1464,8 +1464,9 @@ mod tests {
         home.begin_greeter_entrance(start);
         let mut scene = Scene::default();
         let dir = std::env::var_os("PS5_WC_FRAME_DIR").map(std::path::PathBuf::from);
-        for n in 0..=112 {
-            let now = start + Duration::from_secs_f64(0.07 + n as f64 / 60.);
+        let last_frame = (home.intro.end() * 60.).ceil() as usize;
+        for n in 0..=last_frame {
+            let now = start + Duration::from_secs_f64(n as f64 / 60.);
             home.advance_intro(now);
             let layers = scene.render(&mut home, &mut renderer, size, 1., now, "10:24", 0);
             let damage = [Rectangle::from_size(size.into())];
@@ -1504,7 +1505,7 @@ mod tests {
             install(&mut home);
         }
         // The runtime has a worker for file reads. Keep them out of the frame measurement.
-        let mut paths: Vec<_> = home.games.iter().take(super::super::HOME_LIMIT)
+        let mut paths: Vec<_> = home.games.iter().take(super::super::GAME_LIMIT)
             .flat_map(|game| [game.image.clone(), game.logo.clone()]).flatten().collect();
         paths.extend(home.last_capture.clone());
         paths.push(home.profile.clone());
@@ -1739,13 +1740,13 @@ mod tests {
         assert!(carousel.len() > 1);
         assert_eq!(carousel.last().unwrap().id(), wallpaper_only[0].id());
         assert!(home.intro.home_cue);
-        let header = at(&mut home, ready + Duration::from_millis(1230));
+        let header = at(&mut home, ready + Duration::from_millis(2250));
         assert!(!home.intro.notices, "the peripheral cue must wait for the header fade");
-        at(&mut home, ready + Duration::from_millis(1440));
+        at(&mut home, ready + Duration::from_millis(2740));
         assert!(home.intro.notices);
-        let notices = at(&mut home, ready + Duration::from_millis(1500));
+        let notices = at(&mut home, ready + Duration::from_millis(2900));
         assert!(notices.len() > header.len());
-        let with_cards = at(&mut home, ready + Duration::from_millis(1800));
+        let with_cards = at(&mut home, ready + Duration::from_millis(3400));
         assert!(with_cards.len() > notices.len());
         assert_eq!(with_cards.last().unwrap().id(), wallpaper_only[0].id());
     }

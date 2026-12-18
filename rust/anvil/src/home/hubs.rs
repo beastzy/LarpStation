@@ -750,7 +750,7 @@ impl Home {
         self.refresh_library_collections();
     }
     fn achievement_games(&self) -> &[Entry] {
-        &self.games[..self.games.len().min(super::HOME_LIMIT)]
+        &self.games[..self.games.len().min(super::GAME_LIMIT)]
     }
 
     fn next_achievement_game(&self, current: &str) -> Option<String> {

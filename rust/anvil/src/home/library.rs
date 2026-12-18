@@ -7,7 +7,7 @@ use super::{
     native::{label, wrapped_label, Align},
     rounded, steam_games,
     visual::{paint_hub_panel, Layout, Rect, DESIGN_WIDTH},
-    Entry, Home, HomeAction, Overlay, Page, HOME_LIMIT,
+    Entry, Home, HomeAction, Overlay, Page, APP_LIMIT, GAME_LIMIT,
 };
 use std::{collections::HashMap, fs, time::Instant};
 
@@ -194,9 +194,9 @@ impl Home {
         let mut catalog = games.clone();
         super::sort_catalog(&mut catalog);
         self.library.games = catalog;
-        let was_library_tile = self.game == self.games.len().min(HOME_LIMIT) + 1;
+        let was_library_tile = self.game == self.games.len().min(GAME_LIMIT) + 1;
         self.games = games;
-        let end = self.games.len().min(HOME_LIMIT) + 1;
+        let end = self.games.len().min(GAME_LIMIT) + 1;
         self.game = if was_library_tile { end } else { self.game.min(end) };
         if self.library.open && self.page == Page::Games {
             self.refresh_library_view();
@@ -535,7 +535,7 @@ impl Home {
             self.app = self
                 .apps
                 .iter()
-                .take(HOME_LIMIT)
+                .take(APP_LIMIT)
                 .position(|entry| entry.id == id)
                 .unwrap_or(0);
             if self.library.open && self.page == Page::Apps {
@@ -548,7 +548,9 @@ impl Home {
 
     pub(super) fn save_recent_order(&self, file: &str, entries: &[Entry]) {
         let mut order = String::new();
-        for entry in entries.iter().take(HOME_LIMIT) {
+        // Preserve the existing recency history even when fewer entries fit on Home.
+        const RECENT_HISTORY: usize = 14;
+        for entry in entries.iter().take(RECENT_HISTORY) {
             order.push_str(&entry.id);
             order.push('\n');
         }
@@ -998,10 +1000,33 @@ mod tests {
         home.library.open = false;
         home.favorites.recent_game = Some("29".into());
         home.favorites.prioritize(home.page, &mut home.games);
-        assert_eq!(home.carousel_count(), 15);
+        assert_eq!(home.carousel_count(), 7);
         assert!(home.carousel_entry(0).unwrap().id.is_empty());
         assert_eq!(home.carousel_entry(1).unwrap().id, "29");
         assert_eq!(home.entries().iter().filter(|entry| entry.id == "29").count(), 1);
-        assert!(home.carousel_entry(15).is_none());
+        assert!(home.carousel_entry(7).is_none());
+    }
+
+    #[test]
+    fn eight_home_tiles_include_library_without_truncating_the_catalog() {
+        for page in [Page::Games, Page::Apps] {
+            let mut home = library(page, 30);
+            // Route refreshes to the test instead of reloading the host Steam library.
+            let (requests, _jobs) = std::sync::mpsc::channel();
+            home.game_catalog_requests = Some(requests);
+            home.library.open = false;
+            assert_eq!(home.entries().len(), if page == Page::Games { 6 } else { 7 });
+            for _ in 0..12 {
+                home.step(1);
+            }
+            assert_eq!(home.selected(), 7);
+            assert!(home.carousel_entry(7).is_none());
+            assert!(matches!(home.activate(), HomeAction::None));
+            assert!(home.library.open);
+            assert_eq!(home.library_count(), 30);
+            home.press_inner(Keysym::Escape);
+            home.open_search();
+            assert_eq!(home.search_indices().len(), 30);
+        }
     }
 }

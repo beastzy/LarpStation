@@ -50,7 +50,10 @@ use visual::{CarouselMotion, Layout, Particle, DESIGN_WIDTH, WELCOME_DURATION};
 
 const WIDTH: f64 = 1280.0;
 const HEIGHT: f64 = 720.0;
-const HOME_LIMIT: usize = 14;
+// Eight tiles total. Both rows end in Library and Games starts with Welcome.
+const HOME_SLOTS: usize = 8;
+const APP_LIMIT: usize = HOME_SLOTS - 1;
+const GAME_LIMIT: usize = HOME_SLOTS - 2;
 // Limit expensive full-size artwork during login, independent of carousel length.
 const PRELOAD_LIMIT: usize = 7;
 const SEARCH_COLUMNS: usize = 4;
@@ -542,8 +545,8 @@ impl Home {
 
     pub fn refresh(&mut self) {
         self.refresh_libraries();
-        self.game = self.game.min(self.games.len().min(HOME_LIMIT) + 1);
-        self.app = self.app.min(self.apps.len().min(HOME_LIMIT));
+        self.game = self.game.min(self.games.len().min(GAME_LIMIT) + 1);
+        self.app = self.app.min(self.apps.len().min(APP_LIMIT));
         self.search_selection = self
             .search_selection
             .min(self.search_indices().len().saturating_sub(1));
@@ -563,7 +566,8 @@ impl Home {
         if self.overlay == Overlay::Search {
             entries
         } else {
-            &entries[..entries.len().min(HOME_LIMIT)]
+            let limit = if self.page == Page::Games { GAME_LIMIT } else { APP_LIMIT };
+            &entries[..entries.len().min(limit)]
         }
     }
 
@@ -2228,7 +2232,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
 
     let home = &mut state.home;
     // Queue the visible row first, before decoding any full-screen backgrounds.
-    let mut files: Vec<_> = home.games.iter().take(HOME_LIMIT)
+    let mut files: Vec<_> = home.games.iter().take(GAME_LIMIT)
         .filter_map(|game| game.image.clone()).collect();
     files.extend([
         "icons/search.png",
@@ -2586,7 +2590,7 @@ fn steam_games(root: &Path) -> Vec<Entry> {
     // Read only the Home candidates during catalog loading, never on selection.
     if let Some(account) = hubs::steam_account(&steam) {
         let cache = steam.join(format!("userdata/{account}/config/librarycache"));
-        for game in games.iter_mut().take(HOME_LIMIT) {
+        for game in games.iter_mut().take(GAME_LIMIT) {
             game.description = steam_snippet(&cache.join(format!("{}.json", game.id)));
         }
     }

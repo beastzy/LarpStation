@@ -10,16 +10,16 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 use super::{
     image,
     native::{carousel_title, label, Align},
-    rounded, Entry, HeaderItem, Home, Page, HOME_LIMIT, SCALES, SETTINGS,
+    rounded, Entry, HeaderItem, Home, Page, HOME_SLOTS, SCALES, SETTINGS,
 };
 
 pub(super) const DESIGN_WIDTH: f64 = 2880.0;
 pub(super) const DESIGN_HEIGHT: f64 = 1800.0;
 pub(super) const WARM_GRADIENT: &str = "ui/settings_startup_gradient.png";
 pub(super) const WELCOME_DURATION: f64 = 6.0;
-pub(super) const ENTRANCE_DURATION: f64 = 1.367;
-const EXPAND_START: f64 = 0.75;
-const EXPAND_END: f64 = 1.13;
+pub(super) const ENTRANCE_DURATION: f64 = 2.66;
+const TRAVEL_END: f64 = 1.70;
+const EXPAND_START: f64 = 1.16;
 const WHITE: (f64, f64, f64) = (1.0, 1.0, 1.0);
 const GREY: (f64, f64, f64) = (0.60, 0.60, 0.60);
 const TAB_GREY: (f64, f64, f64) = (0.55, 0.58, 0.61);
@@ -30,7 +30,7 @@ const GAP: f64 = 12.;
 const FOCUS_GAP: f64 = 24.;
 const FIRST: f64 = 258.;
 const TOP: f64 = 210.;
-const SLOTS: usize = HOME_LIMIT + 2;
+const SLOTS: usize = HOME_SLOTS;
 pub(super) const CAROUSEL_TITLE_WIDTH: f64 = 1240.0;
 pub(super) const CAROUSEL_TITLE_HEIGHT: f64 = 66.0;
 const CAROUSEL_TITLE_BASELINE: f64 = 51.0;
@@ -66,45 +66,21 @@ impl CarouselPose {
     }
 
     pub(super) fn entering(mut self, elapsed: f64) -> Self {
-        let t = ((elapsed - EXPAND_START) / (EXPAND_END - EXPAND_START)).clamp(0., 1.);
+        let t = ((elapsed - EXPAND_START) / (ENTRANCE_DURATION - EXPAND_START)).clamp(0., 1.);
         let growth = t * t * (3. - 2. * t);
         for i in 0..SLOTS {
             self.grow[i] *= growth;
-            // The first selected tile in the recording is the second item.
-            // Use its path for Welcome too, regardless of the catalogue order.
-            let lag = i.min(8) as f64 * 0.023;
-            let time = (elapsed - lag).max(0.);
-            self.travel[i] = entrance_travel(time);
-            self.depth[i] = 1. - (1. - time / 0.54).max(0.).powi(3);
+            // Stagger the row from the right, then settle all tiles together.
+            let lag = i as f64 * 0.075;
+            let time = ((elapsed - lag) / (TRAVEL_END - lag)).clamp(0., 1.);
+            // Limit the initial velocity without extending the entrance. The
+            // same curve drives scale and position all the way to rest.
+            let remaining = ((1. - time).powi(4) * (1. + 3. * time)).min(1.);
+            self.travel[i] = (DESIGN_WIDTH - FIRST) * remaining;
+            self.depth[i] = 1. - 0.84 * remaining;
         }
         self
     }
-}
-
-// Monotone cubic segments through the observed positions of the selected
-// cover. The last few pixels settle as the selection grows leftward.
-fn entrance_travel(seconds: f64) -> f64 {
-    // Time, distance to the final anchor in design units, velocity.
-    const PATH: [(f64, f64, f64); 7] = [
-        (0., 1370., -4200.),
-        (0.067, 1080., -4400.),
-        (0.300, 296., -1200.),
-        (0.600, 128., -240.),
-        (0.900, 85., -230.),
-        (1.033, 36., -230.),
-        (1.18, 0., 0.),
-    ];
-    for pair in PATH.windows(2) {
-        let (start, a, va) = pair[0];
-        let (end, b, vb) = pair[1];
-        if seconds < end {
-            let dt = end - start;
-            let t = (seconds - start) / dt;
-            return a + (b - a) * t * t * (3. - 2. * t)
-                + dt * t * (1. - t) * ((1. - t) * va - t * vb);
-        }
-    }
-    0.
 }
 
 const RAPID_SELECTION_INTERVAL: Duration = Duration::from_millis(155);
@@ -1473,17 +1449,18 @@ mod carousel_motion_tests {
     }
 
     #[test]
-    fn entrance_matches_sampled_cover_edges_in_the_873_pixel_player() {
+    fn login_row_slides_from_offscreen_before_focus_expands() {
         let layout = Layout { height: 1620. };
-        let scale = 873. / DESIGN_WIDTH;
-        for (time, x, width) in [
-            (0.300, 168., 44.), (0.600, 117., 48.), (0.900, 104., 58.),
-            (1.033, 89., 72.), (1.367, 79., 78.),
-        ] {
-            let (_, rect, _) = layout.tiles(CarouselPose::resting(0), 5, Some(time)).next().unwrap();
-            assert!((rect.0 * scale - x).abs() < 2.);
-            assert!((rect.2 * scale - width).abs() < 3., "{time}s, width {}", rect.2 * scale);
-        }
+        let rest = CarouselPose::resting(0);
+        assert_eq!(layout.tiles(rest, SLOTS - 1, Some(0.)).count(), 0);
+        let start = rest.entering(0.05);
+        assert!(start.travel[0] < start.travel[1]);
+        assert_eq!(start.travel[1], DESIGN_WIDTH - FIRST);
+        assert_eq!(rest.entering(1.16).grow[0], 0.);
+        let parked = rest.entering(1.70);
+        assert_eq!(parked.travel, [0.; SLOTS]);
+        assert!(parked.grow[0] > 0. && parked.grow[0] < 0.5);
+        assert_eq!(rest.entering(2.66).grow, rest.grow);
     }
 
     #[test]
@@ -1491,7 +1468,7 @@ mod carousel_motion_tests {
         let rest = CarouselPose::resting(0);
         for hz in [60, 90, 120, 144, 165, 240] {
             let mut previous = rest.entering(0.);
-            for frame in 1..=hz * 2 {
+            for frame in 1..=hz * 3 {
                 let now = frame as f64 / f64::from(hz);
                 let pose = rest.entering(now);
                 for i in 0..SLOTS {

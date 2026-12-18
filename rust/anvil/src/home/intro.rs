@@ -7,10 +7,10 @@ const ENTRANCE_START: f64 = WELCOME_DURATION + REVEAL_PAUSE;
 const GREETER_ENTRANCE_START: f64 = 0.07;
 // One presentation clock, relative to the first visible row. The far end
 // of the row is still travelling when the header starts to appear.
-const HEADER_START: f64 = 0.88;
-const NOTICES_START: f64 = ENTRANCE_DURATION;
-const INFO_START: f64 = 1.50;
-const END: f64 = 1.80;
+const HEADER_START: f64 = 1.52;
+const NOTICES_START: f64 = 2.66;
+const INFO_START: f64 = 2.91;
+const END: f64 = 3.49;
 
 #[derive(Debug, Default)]
 pub(super) struct Intro {
