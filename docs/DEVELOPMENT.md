@@ -49,3 +49,17 @@ notifications, errors, and achievements are original synthesized chimes.
 The achievement cue compares successive Steam snapshots for the same
 account. It can play when returning to Home after Steam updates its cache.
 Do Not Disturb suppresses achievement and background update chimes.
+
+## Controller and Wi-Fi checks
+
+The `controller-test` and `wifi` views for `--render-home` use sample data.
+Run `python3 tests/wifi.py PATH_TO_ANVIL_TEST_BINARY` with PyGObject and
+dbus-daemon installed. The test uses a private bus for scanning, saved
+connections, new profiles and failed activation cleanup.
+
+With debug logging enabled, look for “Client keyboard handoff” at launch
+and resume. On native input, “Controller handoff” includes the time spent
+waiting for held controls or a grab retry. “First controller press after
+release” measures time until the next physical button or D-pad press.
+This includes the player's reaction time. Confirm in the game that it
+responds to that first press without a pointer click.

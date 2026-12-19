@@ -716,11 +716,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         self.raise_console_window(&window);
         if let Some(keyboard) = self.seat.get_keyboard() {
-            let target = window.into();
+            let target = crate::focus::KeyboardFocusTarget::from(window);
             if keyboard.current_focus().as_ref() != Some(&target) {
                 keyboard.unset_grab(self);
             }
-            keyboard.set_focus(self, Some(target), serial);
+            let started = std::time::Instant::now();
+            keyboard.set_focus(self, Some(target.clone()), serial);
+            let focused = keyboard.current_focus().as_ref() == Some(&target);
+            debug!(focused, focus_us = started.elapsed().as_micros(), "Client keyboard handoff");
         }
     }
 
@@ -831,7 +834,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if state == KeyState::Pressed && self.home.uses_keyboard() {
             self.last_pointer_motion = None;
         }
-        debug!(?keycode, ?state, "key");
         let serial = SCOUNTER.next_serial();
         let time = Event::time_msec(&evt);
         let keyboard = self.seat.get_keyboard().unwrap();
@@ -876,13 +878,6 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 time,
                 |state_data, modifiers, handle| {
                     let keysym = handle.modified_sym();
-
-                    debug!(
-                        ?state,
-                        mods = ?modifiers,
-                        keysym = ::xkbcommon::xkb::keysym_get_name(keysym),
-                        "keysym"
-                    );
 
                     // If the key is pressed and triggered a action
                     // we will not forward the key to the client.

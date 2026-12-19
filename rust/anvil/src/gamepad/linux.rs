@@ -86,6 +86,8 @@ struct Pad {
     file: File,
     more_events: bool,
     retry_grab: Option<Instant>,
+    handoff_started: Option<Instant>,
+    released_to_game: Option<Instant>,
     battery: Option<PathBuf>,
     guide: ButtonGesture,
     share: ButtonGesture,
@@ -138,6 +140,8 @@ impl Pad {
             file,
             more_events: false,
             retry_grab: None,
+            handoff_started: None,
+            released_to_game: None,
             battery,
             guide: ButtonGesture::guide(),
             share: ButtonGesture::share(),
@@ -152,8 +156,10 @@ impl Pad {
     fn handoff(&mut self, grab: bool) {
         if !self.gamepad || self.grabbed == grab {
             self.retry_grab = None;
+            self.handoff_started = None;
             return;
         }
+        let start = *self.handoff_started.get_or_insert_with(Instant::now);
         // Let both sides see the release of buttons they owned. A hold can
         // show Home immediately, then transfer input when Guide is released.
         let held = (BTN_SOUTH..=0x13e)
@@ -170,6 +176,9 @@ impl Pad {
         // libevdev_grab_mode values LIBEVDEV_GRAB and LIBEVDEV_UNGRAB.
         if unsafe { libevdev_grab(self.dev.as_ptr(), if grab { 3 } else { 4 }) } == 0 {
             self.grabbed = grab;
+            self.handoff_started = None;
+            self.released_to_game = (!grab).then(Instant::now);
+            tracing::debug!(menu_grab = grab, wait_us = start.elapsed().as_micros(), "Controller handoff");
         } else {
             // Another client may still hold an exclusive grab when Home opens.
             self.retry_grab = Some(Instant::now() + Duration::from_millis(16));
@@ -200,6 +209,21 @@ impl Pad {
                 self.share.cancel();
                 while unsafe { libevdev_next_event(self.dev.as_ptr(), 1, &mut event) } == 1 {}
                 continue;
+            }
+            // Observe the first physical press after releasing the grab without
+            // forwarding, consuming, or logging the identity of the button.
+            if mode == GAME && self.released_to_game.is_some() {
+                let code = c_uint::from(event.code);
+                let pressed = match c_uint::from(event.kind) {
+                    EV_KEY => event.value == 1 && ((BTN_SOUTH..=0x13e).contains(&code) || DPAD.contains(&code)),
+                    EV_ABS => matches!(code, ABS_HAT0X | ABS_HAT0Y) && event.value != 0,
+                    _ => false,
+                };
+                if pressed {
+                    if let Some(start) = self.released_to_game.take() {
+                        tracing::debug!(elapsed_ms = start.elapsed().as_millis(), "First controller press after release");
+                    }
+                }
             }
             match (
                 c_uint::from(event.kind),

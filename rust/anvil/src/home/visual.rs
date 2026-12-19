@@ -307,7 +307,7 @@ impl Layout {
     }
 
     pub(super) fn settings_row(self, index: usize) -> Rect {
-        Rect(444., self.y(308. + 164. * index as f64), 1992., self.y(164.))
+        Rect(444., self.y(308. + 144. * index as f64), 1992., self.y(144.))
     }
 
     pub(super) fn scale_choice(self, index: usize) -> Rect {
@@ -367,9 +367,10 @@ impl Home {
             self.paint_welcome_shade(cr, layout)?;
             self.paint_welcome_header(cr, layout, time)?;
             self.paint_welcome_footer(cr, layout)?;
-        } else {
+        } else if !self.devices_open() {
             self.paint_header(cr, layout, time)?;
         }
+        if self.devices_open() { return self.paint_devices(cr, layout); }
         if self.page == Page::Settings {
             return self.paint_display_settings(cr, layout);
         }

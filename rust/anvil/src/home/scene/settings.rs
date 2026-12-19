@@ -19,6 +19,7 @@ pub(super) struct SettingsLayers {
     options: Option<Layer>,
     highlight: Option<Layer>,
     dropdown: Option<Layer>,
+    devices: Option<Layer>,
     update_screen: Option<Layer>,
     update_sheen: Option<Layer>,
     sheen_started: Option<Instant>,
@@ -74,6 +75,15 @@ impl Scene {
         }
         layers.update_screen = None;
 
+        if home.devices_open() {
+            let bounds = output.region(410., layout.y(134.), 2470., layout.y(1666.));
+            output.add(
+                elements, renderer, &mut layers.devices, bounds, 1, false,
+                Revision::fixed(home.version, 0), 1., 0., |cr| home.paint_devices(cr, layout),
+            );
+            return;
+        }
+        layers.devices = None;
         let snapshot = (home.version, minute);
         if home.settings_options && layers.snapshot != Some(snapshot) {
             let values = home.settings_values();

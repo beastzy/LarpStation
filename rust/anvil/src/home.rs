@@ -2,6 +2,7 @@
 mod audio;
 mod themes;
 mod control;
+mod devices;
 mod favorites;
 mod focus_sheen;
 mod hubs;
@@ -198,6 +199,7 @@ pub struct Home {
     category: usize,
     settings_rows: [usize; SETTINGS.len()],
     settings_options: bool,
+    devices: devices::Devices,
     update_screen: Option<updates::Screen>,
     scale_menu: Option<usize>,
     return_page: Page,
@@ -344,6 +346,7 @@ impl Home {
             category: 0,
             settings_rows: [0; SETTINGS.len()],
             settings_options: false,
+            devices: Default::default(),
             update_screen: None,
             scale_menu: None,
             return_page: Page::Games,
@@ -489,6 +492,7 @@ impl Home {
     }
 
     pub fn show(&mut self) {
+        self.close_devices();
         self.remember_search();
         self.reset_control();
         self.launch = None;
@@ -504,6 +508,7 @@ impl Home {
     }
 
     pub fn hide(&mut self) {
+        self.close_devices();
         self.remember_search();
         self.reset_control();
         self.launch = None;
@@ -659,6 +664,7 @@ impl Home {
     }
 
     fn open_page(&mut self, page: Page) {
+        self.close_devices();
         self.reset_welcome_focus();
         let from_library = std::mem::take(&mut self.library.open);
         self.overlay = Overlay::None;
@@ -904,6 +910,8 @@ impl Home {
                 self.open_welcome_hub();
                 self.press_welcome(Keysym::Down);
             }
+            (8, 0) => self.open_controller_test(),
+            (8, 1) => self.open_wifi(),
             (5, 1) => self.customize_welcome(),
             (5, 2) => self.open_collections(),
             (5, 3) => self.open_gallery(),
@@ -962,6 +970,8 @@ impl Home {
                         .find_map(|row| row.strip_prefix("VmRSS:").map(|s| s.trim().to_owned()))
                 })
                 .unwrap_or_default(),
+            (8, 0) => self.controller_summary(),
+            (8, 1) => "Browse Networks".into(),
             (7, 0) => if self.do_not_disturb { "On" } else { "Off" }.into(),
             (7, 1) => if self.desktop_notifications { "On" } else { "Off" }.into(),
             (6, 2) => self.themes.setting_value().into(),
@@ -1067,6 +1077,8 @@ impl Home {
             (6, _) => "Use Left and Right to change Home audio without changing game volume.",
             (7, Some(0)) => "Silence notification banners while keeping notification history.",
             (7, _) => "Choose which alerts appear during your session.",
+            (8, Some(0)) => "Check the D-pad, face buttons, triggers, stick clicks and shoulder buttons.",
+            (8, _) => "Find and connect to nearby Wi-Fi networks using NetworkManager.",
             _ => "",
         }
     }
@@ -1164,6 +1176,7 @@ impl Home {
     }
 
     pub(crate) fn update_controller(&mut self, count: usize, battery: Option<u8>) {
+        self.update_device_count(count, battery);
         let connected = count > 0;
         if self.status.controller == connected && self.status.battery == battery {
             return;
@@ -1302,6 +1315,7 @@ impl Home {
     }
 
     pub(crate) fn press_gamepad(&mut self, sym: Keysym) -> HomeAction {
+        if self.test_button(sym) { return HomeAction::None; }
         let sym = if self.swap_confirm {
             match sym {
                 Keysym::Return => Keysym::Escape,
@@ -1311,6 +1325,7 @@ impl Home {
         } else {
             sym
         };
+        if self.press_devices(sym, true) { return HomeAction::None; }
         if let Some(action) = self.press_update_password(sym, true) {
             return action;
         }
@@ -1366,6 +1381,7 @@ impl Home {
         if self.overlay == Overlay::None && self.welcome_selected() && self.hubs.welcome_focus.is_some() {
             if let Some(action) = self.press_welcome(sym) { return action; }
         }
+        if self.press_devices(sym, false) { return HomeAction::None; }
         if self.update_screen_visible() {
             return self.press_update(sym);
         }
@@ -1598,6 +1614,7 @@ impl Home {
 
     fn click_inner(&mut self, x: f64, y: f64, now: Instant) -> HomeAction {
         if self.wake_welcome() { return HomeAction::None; }
+        if self.click_devices(x, y) { return HomeAction::None; }
         if self.update_screen_visible() {
             return self.click_update(x, y);
         }
@@ -1871,10 +1888,10 @@ impl Home {
             "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "app-library" | "app-library-tile" => Page::Apps,
-            "settings" | "sound" | "themes" => Page::Settings,
+            "settings" | "sound" | "themes" | "controller-test" | "wifi" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1901,6 +1918,7 @@ impl Home {
                 self.load_welcome_preview();
                 self.open_create();
             }
+            "controller-test" | "wifi" => self.preview_devices(view),
             "themes" => self.open_theme_settings(),
             "sound" => {
                 self.select_category(6);
@@ -2347,6 +2365,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     themes::install(state);
     status::monitor(state);
     updates::install(state);
+    devices::install(state);
     notifications::install(state);
     if state.home.service_requests.is_none() {
         services::install(state, reset_volume);
@@ -2464,7 +2483,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
     });
 }
 
-const SETTINGS: [(&str, &[&str]); 8] = [
+const SETTINGS: [(&str, &[&str]); 9] = [
     (
         "Display",
         &[
@@ -2501,6 +2520,7 @@ const SETTINGS: [(&str, &[&str]); 8] = [
     ),
     ("Sound", &["Home Music", "Sound Effects", "Game Theme Music"]),
     ("Notifications", &["Do Not Disturb", "App Alerts (next login)"]),
+    ("Controllers and Network", &["Test Controller Buttons", "Wi-Fi"]),
 ];
 
 fn read_choice<T: Copy + PartialEq + std::str::FromStr>(

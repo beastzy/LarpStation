@@ -90,6 +90,15 @@ pub(super) fn paint(cr: &Context, category: usize, x: f64, y: f64, side: f64) ->
             cr.arc(0., 8., 2.6, 0., PI);
             cr.fill()?;
         }
+        8 => {
+            for r in [5., 10., 15.] {
+                cr.new_sub_path();
+                cr.arc(0., 7., r, -0.76 * PI, -0.24 * PI);
+            }
+            cr.stroke()?;
+            cr.arc(0., 7., 1.8, 0., TAU);
+            cr.fill()?;
+        }
         _ => (),
     }
     cr.restore()

@@ -20,7 +20,13 @@ const SYMBOLS: [&str; 4] = ["!@#$%^&*()", "`~-_=+[]{}", "\\|;:'\"<>,.", "/?"];
 const ACTIONS: [&str; 6] = ["Shift", "Symbols", "Space", "Delete", "Cancel", "Unlock"];
 
 #[derive(Default)]
-struct Secret(Vec<u8>);
+pub(in crate::home) struct Secret(Vec<u8>);
+
+impl Secret {
+    pub(in crate::home) fn text(&self) -> &str {
+        std::str::from_utf8(&self.0).expect("only complete characters enter the keyboard")
+    }
+}
 
 impl Secret {
     fn push(&mut self, character: char) {
@@ -57,7 +63,7 @@ impl Drop for Secret {
     }
 }
 
-pub(super) enum Action {
+pub(in crate::home) enum Action {
     Edit,
     Unlock,
     Cancel,
@@ -67,6 +73,10 @@ pub(super) enum Action {
 pub(in crate::home) struct Password {
     connection: UnixStream,
     canceled: Arc<AtomicBool>,
+    pub(super) keyboard: Keyboard,
+}
+
+pub(in crate::home) struct Keyboard {
     secret: Secret,
     row: usize,
     column: usize,
@@ -86,6 +96,27 @@ impl Password {
         Self {
             connection,
             canceled,
+            keyboard: Keyboard::default(),
+        }
+    }
+
+    pub(super) fn finish(mut self, cancel: bool) {
+        if cancel {
+            self.canceled.store(true, Ordering::Release);
+        } else {
+            let _ = self
+                .connection
+                .write_all(b"+")
+                .and_then(|_| self.connection.write_all(&self.keyboard.secret.0))
+                .and_then(|_| self.connection.write_all(b"\n"));
+        }
+        let _ = self.connection.shutdown(Shutdown::Both);
+    }
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self {
             secret: Secret::default(),
             row: 1,
             column: 0,
@@ -93,6 +124,12 @@ impl Password {
             symbols: false,
             keyboard_focus: false,
         }
+    }
+}
+
+impl Keyboard {
+    pub(in crate::home) fn into_secret(self) -> Secret {
+        self.secret
     }
 
     fn keys(&self) -> [&str; 4] {
@@ -141,7 +178,7 @@ impl Password {
         Action::Edit
     }
 
-    pub(super) fn press(&mut self, sym: Keysym, controller: bool, layout: Layout) -> Action {
+    pub(in crate::home) fn press(&mut self, sym: Keysym, controller: bool, layout: Layout) -> Action {
         match sym {
             Keysym::Escape => Action::Cancel,
             Keysym::Return | Keysym::KP_Enter if controller || self.keyboard_focus => self.activate(),
@@ -192,7 +229,7 @@ impl Password {
         }
     }
 
-    pub(super) fn click(&mut self, layout: Layout, x: f64, y: f64) -> Action {
+    pub(in crate::home) fn click(&mut self, layout: Layout, x: f64, y: f64) -> Action {
         for row in 0..=LOWER.len() {
             if let Some(col) =
                 (0..self.key_count(row)).find(|&col| self.key_rect(layout, row, col).contains(x, y))
@@ -206,26 +243,18 @@ impl Password {
         Action::Ignore
     }
 
-    pub(super) fn finish(mut self, cancel: bool) {
-        if cancel {
-            self.canceled.store(true, Ordering::Release);
-        } else {
-            let _ = self
-                .connection
-                .write_all(b"+")
-                .and_then(|_| self.connection.write_all(&self.secret.0))
-                .and_then(|_| self.connection.write_all(b"\n"));
-        }
-        let _ = self.connection.shutdown(Shutdown::Both);
-    }
-
-    pub(super) fn paint(&self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+    pub(in crate::home) fn paint(
+        &self,
+        cr: &Context,
+        layout: Layout,
+        wifi: Option<&str>,
+    ) -> Result<(), cairo::Error> {
         let center = DESIGN_WIDTH / 2.;
         let mid = layout.height / 2.;
         let white = (0.98, 0.98, 1.);
         label(
             cr,
-            "Authentication required",
+            wifi.unwrap_or("Authentication required"),
             (center, mid - layout.y(305.)),
             50.,
             600,
@@ -234,7 +263,11 @@ impl Password {
         );
         label(
             cr,
-            "Enter your system password to continue updating PS5-WC.",
+            if wifi.is_some() {
+                "Enter the Wi-Fi password."
+            } else {
+                "Enter your system password to continue updating PS5-WC."
+            },
             (center, mid - layout.y(242.)),
             32.,
             400,
@@ -271,7 +304,9 @@ impl Password {
             for col in 0..self.key_count(row) {
                 let Rect(x, y, w, h) = self.key_rect(layout, row, col);
                 let caption = if row == LOWER.len() {
-                    if self.symbols && col == 1 {
+                    if wifi.is_some() && col == 5 {
+                        "Connect"
+                    } else if self.symbols && col == 1 {
                         "ABC"
                     } else {
                         ACTIONS[col]
@@ -313,11 +348,11 @@ mod tests {
         let (connection, mut helper) = UnixStream::pair().unwrap();
         let layout = Layout { height: 1800. };
         let mut pass = Password::new(connection, Arc::new(AtomicBool::new(false)));
-        pass.press(Keysym::a, false, layout);
-        pass.press(Keysym::b, false, layout);
-        pass.press(Keysym::BackSpace, false, layout);
+        pass.keyboard.press(Keysym::a, false, layout);
+        pass.keyboard.press(Keysym::b, false, layout);
+        pass.keyboard.press(Keysym::BackSpace, false, layout);
         assert!(!format!("{pass:?}").contains("ab"));
-        let action = pass.press(Keysym::Return, false, layout);
+        let action = pass.keyboard.press(Keysym::Return, false, layout);
         assert!(matches!(action, Action::Unlock));
         pass.finish(false);
         let mut received = Vec::new();

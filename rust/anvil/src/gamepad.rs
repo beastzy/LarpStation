@@ -106,7 +106,7 @@ impl ButtonGesture {
 }
 
 fn dispatch<B: Backend>(state: &mut AnvilState<B>, action: PadAction) {
-    if matches!(action, PadAction::Key(Keysym::F23 | Keysym::F24)) && !state.home.text_keyboard_open() {
+    if matches!(action, PadAction::Key(Keysym::F23 | Keysym::F24)) && !state.home.text_keyboard_open() && !state.home.testing_controller() {
         return;
     }
     if state.home.wake_welcome() { return; }

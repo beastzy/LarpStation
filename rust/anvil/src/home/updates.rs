@@ -1,6 +1,6 @@
 //! Check and install updates outside the compositor event loop.
 mod installer;
-mod password;
+pub(super) mod password;
 use std::{process::Command, thread, time::Duration};
 
 use cairo::{Context, LinearGradient};
@@ -247,7 +247,7 @@ impl Home {
         else {
             return None;
         };
-        let action = password.press(
+        let action = password.keyboard.press(
             sym,
             controller,
             Layout {
@@ -312,7 +312,7 @@ impl Home {
             ..
         }) = &mut self.update_screen
         {
-            let action = password.click(layout, x, y);
+            let action = password.keyboard.click(layout, x, y);
             self.password_action(action);
             return HomeAction::None;
         }
@@ -372,7 +372,7 @@ impl Home {
             ..
         } = dialog
         {
-            return password.paint(cr, layout);
+            return password.keyboard.paint(cr, layout, None);
         }
         label(
             cr,

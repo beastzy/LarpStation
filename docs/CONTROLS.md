@@ -65,6 +65,33 @@ Each tab remembers its selection for the session. Open a Settings category
 with Enter, Cross/A, Right, or a click. Back returns to the category list.
 Press Back again to return to the previous library or Home tile.
 
+The Apps carousel uses the App Library's black wave wallpaper throughout.
+The app name and actions follow the usual focus delay.
+
+## Controllers and Network
+
+Open Settings → Controllers and Network → Test Controller Buttons. Press
+the D-pad, face buttons, Options, both shoulders and triggers, and click
+both sticks. Green marks each tested input and the outline shows the last
+press. This checks the 15 buttons mapped by Home. Guide and Capture keep
+their usual functions. Press Back twice in succession or Esc once to exit.
+The screen respects the Confirm and Back swap and combines inputs from
+connected controllers.
+
+Choose Wi-Fi to scan with NetworkManager. Select a network to join, then
+confirm a saved or open connection or enter a personal Wi-Fi password
+using the controller keyboard. On a physical keyboard, type the password
+and press Enter. With a controller, select Connect on the bottom row.
+Back cancels password entry. Leaving after submitting lets the connection
+finish in the background. Select Refresh to scan again.
+
+The list uses the first managed Wi-Fi adapter. PS5-WC supports visible
+open and WPA/WPA2/WPA3 Personal networks. New profiles are private to
+the signed-in user and are saved by NetworkManager after activation.
+Hidden networks, enterprise authentication and other network services
+still need separate setup. PS5-WC leaves the radio and system permissions
+unchanged.
+
 ## Game Hubs and collections
 
 In Game Library, press Triangle, Y, F6, or C to open Collections. Back
