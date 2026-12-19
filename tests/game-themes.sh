@@ -12,9 +12,11 @@ export SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE="$fixture/mixed.raw"
 mkdir -p "$XDG_DATA_HOME/ps5-wc/music/steam" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$CONSOLE_DE_WAYLAND_ROOT/state"
 ffmpeg -nostdin -v error -f lavfi -i "sine=frequency=997:duration=8" "$XDG_DATA_HOME/ps5-wc/music/steam/42.wav"
 # Optional search fixture exercises the entire provider path without accessing the network.
-if [ "${2:-}" = search ]; then
+if [ "${2:-}" = search ] || [ "${2:-}" = login ]; then
     mkdir -p "$fixture/bin"
-    printf '%s\n' '{"online":true,"search":true}' > "$CONSOLE_DE_WAYLAND_ROOT/state/game-themes.json"
+    prefetch=false
+    if [ "$2" = login ]; then prefetch=true; fi
+    printf '{"online":true,"search":true,"prefetch":%s}\n' "$prefetch" > "$CONSOLE_DE_WAYLAND_ROOT/state/game-themes.json"
     ffmpeg -nostdin -v error -i "$XDG_DATA_HOME/ps5-wc/music/steam/42.wav" -c:a aac "$fixture/audio.m4a"
     rm "$XDG_DATA_HOME/ps5-wc/music/steam/42.wav"
     cat > "$fixture/bin/yt-dlp" <<'PROVIDER'
@@ -23,9 +25,13 @@ set -eu
 for arg do last=$arg; done
 echo "$last" >> "$HOME/queries"
 case "$last" in
-    "ytsearch10:demo main theme OST")
-        echo '{"title":"Demo main theme trailer","id":"example1234","duration":110}'
-        echo '{"title":"Demo Main Theme OST","id":"example5678","duration":150}' ;;
+    "ytsearch20:demo theme song only")
+        echo '{"title":"Demo main theme trailer","id":"example1234","duration":110,"view_count":99000}'
+        echo '{"title":"Demo Official Main Theme OST","id":"example2345","duration":110,"view_count":100}'
+        echo '{"title":"Demo Theme Song","id":"example5678","duration":150,"view_count":1200}' ;;
+    "ytsearch20:another game theme song only")
+        echo '{"title":"Another Game Theme Song","id":"example6789","duration":150,"view_count":1500}' ;;
+    "https://www.youtube.com/watch?v=example6789") cat "$HOME/audio.m4a" ;;
     "https://www.youtube.com/watch?v=example5678") cat "$HOME/audio.m4a" ;;
     *) exit 1 ;;
 esac
@@ -37,6 +43,15 @@ fi
 if [ "${2:-}" = search ]; then
     test "$(wc -l < "$HOME/queries")" -eq 2
     test "$(find "$XDG_CACHE_HOME/ps5-wc/game-themes" -name '42-*.ogg' | wc -l)" -eq 1
+elif [ "${2:-}" = login ]; then
+    test "$(wc -l < "$HOME/queries")" -eq 4
+    test "$(find "$XDG_CACHE_HOME/ps5-wc/game-themes" -name '*.ogg' | wc -l)" -eq 2
+    grep -Fx 'https://www.youtube.com/watch?v=example5678' "$HOME/queries"
+    # A fresh process should use the cached previews even with the provider offline.
+    printf '#!/bin/sh\necho unexpected >> "$HOME/queries"\nexit 1\n' > "$fixture/bin/yt-dlp"
+    rm "$SDL_AUDIO_DISK_OUTPUT_FILE"
+    "$binary" --ignored carousel_music_disk_output --nocapture
+    test "$(wc -l < "$HOME/queries")" -eq 4
 fi
 # Measure only the test frequency so the continuous Home track doesn't count as a match.
 python3 - "$SDL_AUDIO_DISK_OUTPUT_FILE" <<'PY'

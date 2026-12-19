@@ -15,8 +15,8 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
-        mpsc, Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc, Arc, Weak,
     },
     time::{Duration, Instant},
 };
@@ -30,6 +30,7 @@ struct Options {
     discover: bool,
     online: bool,
     search: bool,
+    prefetch: bool,
     volume: u8,
     fade_ms: u64,
     limit: usize,
@@ -48,6 +49,7 @@ impl Options {
             discover: v["discover"].as_bool().unwrap_or(true),
             online: v["online"].as_bool().unwrap_or(false),
             search: v["search"].as_bool().unwrap_or(false),
+            prefetch: v["prefetch"].as_bool().unwrap_or(false),
             volume: v["volume"].as_u64().unwrap_or(100).min(100) as u8,
             fade_ms: v["fade_ms"].as_u64().unwrap_or(1500).clamp(500, 3000),
             limit: v["limit"].as_u64().unwrap_or(2).min(3) as usize,
@@ -59,10 +61,13 @@ impl Options {
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         let bytes = serde_json::to_vec_pretty(&json!({
             "enabled":self.enabled,"discover":self.discover,"online":self.online,"search":self.search,
-            "volume":self.volume,"fade_ms":self.fade_ms,"limit":self.limit,"choices":self.choices
+            "prefetch":self.prefetch,"volume":self.volume,"fade_ms":self.fade_ms,"limit":self.limit,"choices":self.choices
         }))?;
         fs::write(&tmp, bytes)?;
         fs::rename(tmp, path)
+    }
+    fn search_at_login(&self) -> bool {
+        self.enabled && self.discover && self.online && self.search && self.prefetch
     }
     fn bytes(&self) -> u64 {
         LIMITS[self.limit] * 1024 * 1024
@@ -72,6 +77,7 @@ impl Options {
 #[derive(Debug)]
 enum Job {
     Scan(Vec<Game>),
+    Prepared(String, Result<PathBuf, &'static str>),
     Configure(Options),
     Focus(u64, Option<Game>, bool),
     Browse(Game),
@@ -88,7 +94,7 @@ enum Reply {
 #[derive(Debug)]
 pub(super) struct Themes {
     options: Options,
-    jobs: Option<mpsc::Sender<Job>>,
+    jobs: Option<Arc<mpsc::Sender<Job>>>,
     selected: Option<String>,
     active: bool,
     serial: Arc<AtomicU64>,
@@ -194,6 +200,8 @@ impl Home {
 pub(super) fn install<B: crate::state::Backend + 'static>(state: &mut crate::AnvilState<B>) {
     let (tx, rx) = channel();
     let (jobs, requests) = mpsc::channel();
+    let jobs = Arc::new(jobs);
+    let completion = Arc::downgrade(&jobs);
     let Some(audio) = state.home.audio.clone() else {
         return;
     };
@@ -230,7 +238,7 @@ pub(super) fn install<B: crate::state::Backend + 'static>(state: &mut crate::Anv
     if std::thread::Builder::new()
         .name("game-themes".into())
         .spawn(move || {
-            worker(requests, audio, opts, serial, settings, |reply| {
+            worker(requests, completion, audio, opts, serial, settings, |reply| {
                 let _ = tx.send(reply);
             })
         })
@@ -244,6 +252,7 @@ pub(super) fn install<B: crate::state::Backend + 'static>(state: &mut crate::Anv
 
 fn worker(
     requests: mpsc::Receiver<Job>,
+    completion: Weak<mpsc::Sender<Job>>,
     audio: Audio,
     mut opts: Options,
     serial: Arc<AtomicU64>,
@@ -256,12 +265,16 @@ fn worker(
     let mut misses = HashSet::new();
     let mut last_clip: Option<(PathBuf, std::sync::Weak<mixer::Clip>)> = None;
     let mut focus = None;
+    // Only one download runs at once. A slow network must never hold up a cache hit.
+    let mut pending: Option<Arc<AtomicBool>> = None;
+    let mut waiting = None;
     let mut active = false;
     let mut next = Instant::now();
     let mut search_after = next;
-    reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
+    let mut usage = cache::trim(&dir, opts.bytes());
+    reply(Reply::Usage(usage));
     loop {
-        let job = if focus.is_none() && (!active || queue.is_empty()) {
+        let job = if focus.is_none() && (!active || pending.is_some() || queue.is_empty()) {
             match requests.recv() {
                 Ok(j) => Some(j),
                 Err(_) => break,
@@ -279,14 +292,21 @@ fn worker(
                     || opts.discover != options.discover
                     || opts.online != options.online
                     || opts.search != options.search
+                    || opts.prefetch != options.prefetch
+                    || opts.enabled != options.enabled
                 {
+                    if let Some(cancel) = &pending {
+                        cancel.store(true, Ordering::Relaxed);
+                    }
+                    waiting = None;
                     misses.clear();
                 }
                 opts = options;
                 if opts.write(&settings).is_err() {
                     reply(Reply::Error("Could not save music settings"));
                 }
-                reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
+                usage = cache::trim(&dir, opts.bytes());
+                reply(Reply::Usage(usage));
             }
             Some(Job::Scan(games)) => {
                 index = None;
@@ -301,6 +321,7 @@ fn worker(
             }
             Some(Job::Focus(n, game, playing)) => {
                 active = playing;
+                waiting = None;
                 search_after = Instant::now() + Duration::from_millis(800);
                 focus = game.map(|game| (n, game));
                 next = if focus.is_some() {
@@ -313,10 +334,39 @@ fn worker(
                 let tracks = index.get_or_insert_with(sources::Index::scan).browse(&id, &title);
                 reply(Reply::Tracks(id, tracks));
             }
+            Some(Job::Prepared(id, result)) => {
+                let cancelled = pending.take().is_some_and(|flag| flag.load(Ordering::Relaxed));
+                let mut retry_focus = waiting.take();
+                if !cancelled {
+                    match result {
+                        Ok(_) => {
+                            reply(Reply::Status(id, "Cached"));
+                            usage = cache::trim(&dir, opts.bytes());
+                            reply(Reply::Usage(usage));
+                        }
+                        Err(reason) => {
+                            if matches!(&retry_focus, Some((_, (game, _))) if game == &id) {
+                                retry_focus = None;
+                            }
+                            reply(Reply::Status(id.clone(), reason));
+                            misses.insert(id);
+                        }
+                    }
+                }
+                if retry_focus.is_some() {
+                    focus = retry_focus;
+                    next = Instant::now();
+                }
+            }
             Some(Job::Clear) => {
+                if let Some(cancel) = &pending {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+                waiting = None;
                 queue.clear();
                 focus = None;
-                reply(Reply::Usage(cache::trim(&dir, 0)));
+                usage = cache::trim(&dir, 0);
+                reply(Reply::Usage(usage));
             }
             None => {
                 let (generation, position, (id, title)) = if let Some((n, game)) = focus.take() {
@@ -326,7 +376,7 @@ fn worker(
                 } else {
                     continue;
                 };
-                next = Instant::now() + Duration::from_millis(600);
+                next = Instant::now() + Duration::from_millis(25);
                 if misses.contains(&id)
                     || !opts.enabled
                     || generation.is_some_and(|n| n != serial.load(Ordering::Relaxed))
@@ -352,8 +402,11 @@ fn worker(
                 };
                 let remote = !matches!(source, sources::Source::File(_));
                 let cached = cache::cached(&dir, &id, &source);
-                // Catalog scans must never disclose the library to a search service.
-                if generation.is_none() && (remote || position >= super::GAME_LIMIT) {
+                // Existing focus-only users must explicitly opt into library-wide searches.
+                if generation.is_none()
+                    && !opts.search_at_login()
+                    && (remote || position >= super::GAME_LIMIT)
+                {
                     let label = if cached {
                         "Cached"
                     } else if !remote {
@@ -366,6 +419,45 @@ fn worker(
                     reply(Reply::Status(id, label));
                     continue;
                 }
+                if generation.is_none() && cached {
+                    reply(Reply::Status(id, if remote { "Cached" } else { "Local" }));
+                    continue;
+                }
+                if !cached && opts.search_at_login() {
+                    // Leave room for one variable-rate preview. Background work must not
+                    // evict the first half of a large library to make room for the rest.
+                    if generation.is_none() && usage + 2 * 1024 * 1024 > opts.bytes() {
+                        reply(Reply::Status(id, "Cache full"));
+                        continue;
+                    }
+                    if pending.is_some() {
+                        waiting = generation.map(|n| (n, (id, title)));
+                        continue;
+                    }
+                    let cancel = Arc::new(AtomicBool::new(false));
+                    let stop = cancel.clone();
+                    let done = completion.clone();
+                    let destination = dir.clone();
+                    let game = id.clone();
+                    let task = std::thread::Builder::new()
+                        .name("theme-preview".into())
+                        .spawn(move || {
+                            let valid = || !stop.load(Ordering::Relaxed) && done.strong_count() > 0;
+                            let result = cache::prepare(&destination, &game, &source, &valid);
+                            if let Some(sender) = done.upgrade() {
+                                let _ = sender.send(Job::Prepared(game, result));
+                            }
+                        });
+                    if task.is_err() {
+                        reply(Reply::Status(id, "Worker unavailable"));
+                        continue;
+                    }
+                    next = Instant::now() + Duration::from_millis(600);
+                    pending = Some(cancel);
+                    reply(Reply::Status(id.clone(), "Preparing…"));
+                    waiting = generation.map(|n| (n, (id, title)));
+                    continue;
+                }
                 if remote && !cached {
                     if let Some(n) = generation.filter(|_| Instant::now() < search_after) {
                         focus = Some((n, (id, title)));
@@ -373,6 +465,9 @@ fn worker(
                         continue;
                     }
                     reply(Reply::Status(id.clone(), "Looking up…"));
+                }
+                if generation.is_none() {
+                    next = Instant::now() + Duration::from_millis(600);
                 }
                 let valid = || generation.is_none_or(|n| n == serial.load(Ordering::Relaxed));
                 let path = match cache::prepare(&dir, &id, &source, &valid) {
@@ -405,7 +500,8 @@ fn worker(
                         reply(Reply::Error("Could not decode theme. Home music will continue."));
                     }
                 }
-                reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
+                usage = cache::trim(&dir, opts.bytes());
+                reply(Reply::Usage(usage));
             }
         }
     }
@@ -453,13 +549,19 @@ mod tests {
         home.themes.options.search = false;
         home.press_gamepad(Keysym::Down);
         home.press_gamepad(Keysym::Down);
-        for (online, search) in [(true, false), (true, true), (false, false)] {
+        for (online, search, prefetch) in [
+            (true, false, false),
+            (true, true, false),
+            (true, true, true),
+            (false, false, false),
+        ] {
             home.press_gamepad(Keysym::Right);
             assert_eq!(home.themes.options.online, online);
             assert_eq!(home.themes.options.search, search);
+            assert_eq!(home.themes.options.prefetch, prefetch);
         }
         let (tx, rx) = mpsc::channel();
-        home.themes.jobs = Some(tx);
+        home.themes.jobs = Some(Arc::new(tx));
         for _ in 2..8 {
             home.press_gamepad(Keysym::Down);
         }
@@ -538,16 +640,22 @@ mod tests {
         let audio = Audio::start(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), false);
         home.audio = Some(audio.clone());
         let (tx, rx) = mpsc::channel();
-        home.themes.jobs = Some(tx);
+        home.themes.jobs = Some(Arc::new(tx));
+        let completion = Arc::downgrade(home.themes.jobs.as_ref().unwrap());
         let opts = home.themes.options.clone();
         let serial = home.themes.serial.clone();
         let worker = std::thread::spawn(move || {
-            worker(rx, audio, opts, serial, PathBuf::new(), |reply| {
+            worker(rx, completion, audio, opts, serial, PathBuf::new(), |reply| {
                 if let Reply::Error(err) = reply {
                     panic!("{err}");
                 }
             })
         });
+        // The second game is never highlighted. Only login mode may fetch it.
+        home.themes.send(Job::Scan(vec![
+            ("42".into(), "Demo".into()),
+            ("43".into(), "Another Game".into()),
+        ]));
         home.set_audio_active(true);
         std::thread::sleep(Duration::from_secs(1));
         home.press_gamepad(Keysym::Right);

@@ -40,7 +40,7 @@ fn game_title(title: &str) -> String {
     title.to_string()
 }
 
-fn candidate(game: &str, item: &Value) -> Option<(u32, String)> {
+fn candidate(game: &str, item: &Value) -> Option<(u64, String)> {
     let id = item["id"].as_str()?;
     if id.len() != 11
         || !id
@@ -91,41 +91,15 @@ fn candidate(game: &str, item: &Value) -> Option<(u32, String)> {
     {
         return None;
     }
-    let mut score = if title.contains("main theme") {
-        60
-    } else if [
-        "title screen",
-        "title theme",
-        "main menu",
-        "menu music",
-        "opening theme",
-    ]
-    .iter()
-    .any(|s| title.contains(s))
+    if game == title
+        || !(contains("theme")
+            || title.contains("title screen")
+            || title.contains("main menu")
+            || title.contains("menu music"))
     {
-        45
-    } else if contains("theme") && (contains("ost") || contains("soundtrack")) {
-        30
-    } else {
-        return None;
-    };
-    if game == title {
         return None;
     }
-    if contains("ost") || contains("soundtrack") {
-        score += 10;
-    }
-    if contains("official") {
-        score += 6;
-    }
-    let channel = item["channel"].as_str().unwrap_or("").to_lowercase();
-    if channel.ends_with("vevo") {
-        score += 20;
-    }
-    if channel.ends_with(" - topic") {
-        score += 4;
-    }
-    Some((score, id.to_owned()))
+    Some((item["view_count"].as_u64()?, id.to_owned()))
 }
 
 fn executable() -> Option<PathBuf> {
@@ -213,9 +187,9 @@ pub(super) fn fetch(title: &str, mut output: File, valid: &impl Fn() -> bool) ->
             "--flat-playlist",
             "--skip-download",
             "--print",
-            "%(.{id,title,duration,channel,live_status})j",
+            "%(.{id,title,duration,view_count,live_status})j",
         ])
-        .arg(format!("ytsearch10:{game} main theme OST"));
+        .arg(format!("ytsearch20:{game} theme song only"));
     run(&mut query, &mut output, 12, valid)?;
     output.seek(SeekFrom::Start(0)).map_err(|_| UNAVAILABLE)?;
     let mut data = String::new();
@@ -227,7 +201,8 @@ pub(super) fn fetch(title: &str, mut output: File, valid: &impl Fn() -> bool) ->
         .lines()
         .filter_map(|line| candidate(&game, &serde_json::from_str(line).ok()?))
         .collect();
-    choices.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+    // A stable sort keeps YouTube order on tied view counts.
+    choices.sort_by_key(|(views, _)| std::cmp::Reverse(*views));
     if choices.is_empty() {
         return Err("No matching theme");
     }
@@ -266,12 +241,17 @@ mod tests {
         let score = |title: &str, duration: u64| {
             candidate(
                 &game,
-                &json!({"id":"a_bCDef-012","title":title,"duration":duration}),
+                &json!({"id":"a_bCDef-012","title":title,"duration":duration, "view_count": 5_000_000_000_u64}),
             )
             .map(|c| c.0)
         };
         let official = score("Example Legend II (Main Theme) | Official Soundtrack", 122).unwrap();
-        assert!(official > score("Example Legend II - Title Screen Music", 85).unwrap());
+        assert_eq!(official, 5_000_000_000);
+        assert_eq!(score("Example Legend II - Theme Song", 85), Some(official));
+        assert_eq!(
+            score("Example Legend II - Title Screen Music", 85),
+            Some(official)
+        );
         for invalid in [
             "Example Legend II Main Theme (Cover)",
             "Example Legend II Trailer",

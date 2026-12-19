@@ -28,7 +28,7 @@ const SETTINGS: [&str; 9] = [
 const HELP: [&str; 9] = [
     "Play a game’s theme after resting on its tile. Home music continues when no track is available.",
     "Match Steam soundtracks and local music to installed games.",
-    "Search sends the game title to YouTube. Only use permitted tracks.",
+    "Login search sends all installed game titles to YouTube.",
     "Adjust theme volume relative to Home music.",
     "Set how long it takes to blend between tracks.",
     "The oldest generated previews are removed first. Your original music is kept.",
@@ -169,14 +169,17 @@ impl Home {
                             2 => {
                                 let current = if !o.online {
                                     0
+                                } else if o.search && o.prefetch {
+                                    3
                                 } else if o.search {
                                     2
                                 } else {
                                     1
                                 };
-                                let mode = (current + direction).rem_euclid(3);
+                                let mode = (current + direction).rem_euclid(4);
                                 o.online = mode != 0;
-                                o.search = mode == 2;
+                                o.search = mode >= 2;
+                                o.prefetch = mode == 3;
                             }
                             3 => o.volume = (o.volume as isize + direction * 5).clamp(0, 100) as u8,
                             4 => o.fade_ms = (o.fade_ms as isize + direction * 250).clamp(500, 3000) as u64,
@@ -253,8 +256,10 @@ impl Home {
                     1 => toggle(o.discover),
                     2 => if !o.online {
                         "‹   Off   ›"
+                    } else if o.search && o.prefetch {
+                        "‹   Search at login   ›"
                     } else if o.search {
-                        "‹   Links + Search   ›"
+                        "‹   Search on focus   ›"
                     } else {
                         "‹   My links only   ›"
                     }
@@ -333,11 +338,13 @@ impl Home {
                         "Finding local tracks…"
                     } else if self.themes.tracks.is_empty() {
                         match self.themes.status.get(id).copied(){
-                        Some("No link supplied") => "No link in sources.json. Choose Links + Search in Sound for automatic matching.",
+                        Some("No link supplied") => "No link in sources.json. Choose a search mode in Sound.",
                         Some("Install yt-dlp") => "Install yt-dlp, then rescan music.",
+                        Some("Cache full") => "Increase Cache Limit or focus the game to replace an older preview.",
                         Some("No matching theme") => "No suitable theme found. Choose a track from your Music folder.",
                         Some("Cached") => "An online preview is available offline.",
                         Some("Search failed" | "Audio unavailable") => "Online lookup failed. Check your connection and yt-dlp, then rescan.",
+                        _ if self.themes.options.search_at_login() => "Missing previews are prepared in the background after login.",
                         _ if self.themes.options.online && self.themes.options.search => "Automatic searches when you pause on this game on Home.",
                         _ => "Add music to your Music folder, then reopen this page."
                     }
