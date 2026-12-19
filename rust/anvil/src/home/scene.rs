@@ -1021,23 +1021,18 @@ impl Scene {
             moving,
             carousel_alpha,
         );
-        let library_selected = home.library_tile_selected();
-        if let Some(previous) = &self.outgoing_tile {
-            // Ordinary apps share one wallpaper. Fade on both sides of the library tile.
-            if home.page == Page::Games || blend == 0.0 || library_selected
-                || previous.selection.1 == home.carousel_count()
-            {
-                output.add_element(
-                    &mut elements, renderer, &previous.backdrop, (0.0, 0.0),
-                    (f64::from(whole.width), f64::from(whole.height)),
-                    1.0 - blend, true, None,
-                );
-            }
+        // Apps share one wave texture throughout navigation. Only the metadata fades.
+        if let Some(previous) = self.outgoing_tile.as_ref().filter(|_| home.page == Page::Games) {
+            output.add_element(
+                &mut elements, renderer, &previous.backdrop, (0.0, 0.0),
+                (f64::from(whole.width), f64::from(whole.height)),
+                1.0 - blend, true, None,
+            );
             if blend == 0.0 {
                 return elements;
             }
         }
-        let backdrop = if library_selected {
+        let backdrop = if home.uses_library_backdrop() {
             self.render_library_backdrop(home, renderer, &mut elements, output, layout, whole);
             self.library_background.as_ref()
         } else if home.welcome_selected() {
@@ -1755,7 +1750,7 @@ mod tests {
         let ordinary_app = frame(&mut home);
         home.set_selected(home.carousel_count());
         let app_tile = frame(&mut home);
-        assert_ne!(ordinary_app.last(), app_tile.last());
+        assert_eq!(ordinary_app.last(), app_tile.last());
         // The cover stack has its own texture independent of the button highlights.
         let output = Output { width: 1280, height: 720, scale: 1., focus: None };
         let Rect(x, y, w, h) = Layout { height: 1620. }.preview_bounds();
@@ -1794,16 +1789,19 @@ mod tests {
     }
 
     #[test]
-    fn app_library_wave_waits_for_focus_and_fades_in_both_directions() {
+    fn apps_reuse_one_wave_throughout_navigation_and_games_still_fade() {
         let mut home = Home::new_before_catalog();
         home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         home.intro.done = true;
         home.intro.notices = false;
         home.reduced_motion = false;
-        home.install_catalog(vec![], vec![super::super::Entry {
+        let entry = super::super::Entry {
             id: "1".into(), label: "App".into(), image: None,
             hero: None, logo: None, description: None,
-        }]);
+        };
+        let mut second = entry.clone();
+        second.id = "2".into();
+        home.install_catalog(vec![entry.clone()], vec![entry, second]);
         home.open_page(Page::Apps);
         let mut renderer = PixmanRenderer::new().unwrap();
         let mut scene = Scene::default();
@@ -1812,21 +1810,25 @@ mod tests {
             let layers = scene.render(home, &mut renderer, (1280, 720), 1.,
                 start + Duration::from_millis(ms), "12:34", 0);
             layers.iter().filter(|e| e.geometry(1.0.into()).size == (1280, 720).into())
-                .map(|e| e.id().clone()).collect::<Vec<_>>()
+                .map(|e| (e.id().clone(), e.current_commit())).collect::<Vec<_>>()
         };
         let apps = backgrounds(&mut home, 0);
         assert_eq!(apps.len(), 1);
-        home.select_tile(1, start);
-        assert_eq!(backgrounds(&mut home, 200), apps);
-        let entering = backgrounds(&mut home, 475);
-        let wave = backgrounds(&mut home, 750);
-        assert_eq!(wave.len(), 1);
-        assert_ne!(apps, wave);
-        assert_eq!(entering, [apps[0].clone(), wave[0].clone()]);
-        home.select_tile(0, start + Duration::from_millis(800));
-        assert_eq!(backgrounds(&mut home, 1000), wave);
-        assert_eq!(backgrounds(&mut home, 1275), [wave[0].clone(), apps[0].clone()]);
-        assert_eq!(backgrounds(&mut home, 1550), apps);
+        for (ms, index) in [(0, 1), (800, 2), (1600, 1), (2400, 0)] {
+            home.select_tile(index, start + Duration::from_millis(ms));
+            for dt in [0, 200, 475, 750] {
+                assert_eq!(backgrounds(&mut home, ms + dt), apps);
+            }
+        }
+        home.open_page(Page::Games);
+        home.set_selected(1);
+        let game = backgrounds(&mut home, 3200);
+        assert_eq!(game.len(), 1);
+        assert_ne!(game, apps);
+        home.select_tile(home.carousel_count(), start + Duration::from_millis(3300));
+        assert_eq!(backgrounds(&mut home, 3500), game);
+        assert_eq!(backgrounds(&mut home, 3775), [game[0].clone(), apps[0].clone()]);
+        assert_eq!(backgrounds(&mut home, 4050), apps);
     }
 
     #[test]

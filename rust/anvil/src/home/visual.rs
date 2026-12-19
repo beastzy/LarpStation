@@ -555,7 +555,7 @@ impl Home {
             let wallpaper = self.welcome_wallpaper();
             return self.paint_welcome_backdrop(cr, layout, wallpaper.as_ref());
         }
-        if self.library_tile_selected() {
+        if self.uses_library_backdrop() {
             return Self::paint_library_background(cr, layout, self.library_background().as_ref());
         }
         let (art, shade) = self.background_art();

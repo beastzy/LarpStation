@@ -752,6 +752,10 @@ impl Home {
             && self.selected() == self.carousel_count()
     }
 
+    pub(super) fn uses_library_backdrop(&self) -> bool {
+        self.page == Page::Apps || self.library_tile_selected()
+    }
+
     pub(super) fn library_background(&mut self) -> Option<cairo::ImageSurface> {
         self.art(&self.asset(LIBRARY_WAVE))
     }
