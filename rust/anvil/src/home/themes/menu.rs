@@ -28,12 +28,12 @@ const SETTINGS: [&str; 9] = [
 const HELP: [&str; 9] = [
     "Play a game’s theme after resting on its tile. Home music continues when no track is available.",
     "Match Steam soundtracks and local music to installed games.",
-    "Login search sends all installed game titles to YouTube.",
+    "Search YouTube once per new Steam game, or only on first focus.",
     "Adjust theme volume relative to Home music.",
     "Set how long it takes to blend between tracks.",
     "The oldest generated previews are removed first. Your original music is kept.",
     "Choose a track for each game or use Home music instead.",
-    "Check again for newly installed soundtracks and local music.",
+    "Check local music and retry missing online previews once.",
     "Remove generated previews. Original tracks and your choices will stay in place.",
 ];
 const VISIBLE: usize = SETTINGS.len();
@@ -186,7 +186,7 @@ impl Home {
                             5 => o.limit = o.limit.saturating_add_signed(direction).min(LIMITS.len() - 1),
                             6 => return self.show_theme_menu(Menu::Games, 0),
                             7 => {
-                                self.scan_themes();
+                                self.queue_themes(true);
                                 self.themes.error = Some("Music rescan requested");
                                 self.changed();
                                 return;
@@ -257,7 +257,7 @@ impl Home {
                     2 => if !o.online {
                         "‹   Off   ›"
                     } else if o.search && o.prefetch {
-                        "‹   Search at login   ›"
+                        "‹   New games only   ›"
                     } else if o.search {
                         "‹   Search on focus   ›"
                     } else {
@@ -321,7 +321,7 @@ impl Home {
             Menu::Settings => ("Game Theme Music", HELP[self.themes.cursor]),
             Menu::Clear => (
                 "Clear Theme Cache?",
-                "Only generated previews will be deleted. They can be rebuilt when needed.",
+                "Original tracks stay in place. Use Rescan Music to fetch missing themes again.",
             ),
             Menu::Games => (
                 "Manage Game Themes",
@@ -341,11 +341,12 @@ impl Home {
                         Some("No link supplied") => "No link in sources.json. Choose a search mode in Sound.",
                         Some("Install yt-dlp") => "Install yt-dlp, then rescan music.",
                         Some("Cache full") => "Increase Cache Limit or focus the game to replace an older preview.",
+                        Some("No preview" | "Lookup skipped") => "Already checked or unavailable. Use Rescan Music to try again.",
                         Some("No matching theme") => "No suitable theme found. Choose a track from your Music folder.",
                         Some("Cached") => "An online preview is available offline.",
                         Some("Search failed" | "Audio unavailable") => "Online lookup failed. Check your connection and yt-dlp, then rescan.",
-                        _ if self.themes.options.search_at_login() => "Missing previews are prepared in the background after login.",
-                        _ if self.themes.options.online && self.themes.options.search => "Automatic searches when you pause on this game on Home.",
+                        _ if self.themes.options.search_new_games() => "New games get one automatic theme lookup.",
+                        _ if self.themes.options.online && self.themes.options.search => "Pause on this game on Home to search once.",
                         _ => "Add music to your Music folder, then reopen this page."
                     }
                     } else {

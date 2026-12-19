@@ -31,6 +31,10 @@ case "$last" in
         echo '{"title":"Demo Theme Song","id":"example5678","duration":150,"view_count":1200}' ;;
     "ytsearch20:another game theme song only")
         echo '{"title":"Another Game Theme Song","id":"example6789","duration":150,"view_count":1500}' ;;
+    "ytsearch20:no match theme song only") exit 0 ;;
+    "ytsearch20:fresh game theme song only")
+        echo '{"title":"Fresh Game Theme Song","id":"example7890","duration":150,"view_count":1500}' ;;
+    "https://www.youtube.com/watch?v=example7890") cat "$HOME/audio.m4a" ;;
     "https://www.youtube.com/watch?v=example6789") cat "$HOME/audio.m4a" ;;
     "https://www.youtube.com/watch?v=example5678") cat "$HOME/audio.m4a" ;;
     *) exit 1 ;;
@@ -44,14 +48,23 @@ if [ "${2:-}" = search ]; then
     test "$(wc -l < "$HOME/queries")" -eq 2
     test "$(find "$XDG_CACHE_HOME/ps5-wc/game-themes" -name '42-*.ogg' | wc -l)" -eq 1
 elif [ "${2:-}" = login ]; then
-    test "$(wc -l < "$HOME/queries")" -eq 4
+    test "$(wc -l < "$HOME/queries")" -eq 5
     test "$(find "$XDG_CACHE_HOME/ps5-wc/game-themes" -name '*.ogg' | wc -l)" -eq 2
     grep -Fx 'https://www.youtube.com/watch?v=example5678' "$HOME/queries"
-    # A fresh process should use the cached previews even with the provider offline.
+    # Evict one track. Login, a reordered catalog and one new install must
+    # leave both the evicted track and the previous failed lookup alone.
+    rm "$XDG_CACHE_HOME"/ps5-wc/game-themes/43-*.ogg
+    rm "$SDL_AUDIO_DISK_OUTPUT_FILE"
+    PS5_WC_ADD_TEST_GAME=1 "$binary" --ignored carousel_music_disk_output --nocapture
+    test "$(wc -l < "$HOME/queries")" -eq 7
+    test "$(grep -c '^ytsearch20:no match ' "$HOME/queries")" -eq 1
+    test "$(grep -c '^ytsearch20:another game ' "$HOME/queries")" -eq 1
+    test "$(find "$XDG_CACHE_HOME/ps5-wc/game-themes" -name '45-*.ogg' | wc -l)" -eq 1
+    # A fresh process must still play its existing preview while offline.
     printf '#!/bin/sh\necho unexpected >> "$HOME/queries"\nexit 1\n' > "$fixture/bin/yt-dlp"
     rm "$SDL_AUDIO_DISK_OUTPUT_FILE"
-    "$binary" --ignored carousel_music_disk_output --nocapture
-    test "$(wc -l < "$HOME/queries")" -eq 4
+    PS5_WC_ADD_TEST_GAME=1 "$binary" --ignored carousel_music_disk_output --nocapture
+    test "$(wc -l < "$HOME/queries")" -eq 7
 fi
 # Measure only the test frequency so the continuous Home track doesn't count as a match.
 python3 - "$SDL_AUDIO_DISK_OUTPUT_FILE" <<'PY'

@@ -256,8 +256,9 @@ Center lowers Home music temporarily. These controls leave game audio and
 the system mixer unchanged.
 
 Settings → Sound → Game Theme Music controls carousel previews, crossfades
-and cache size. Choose Online Sources → Search at login to cache missing
-Steam game themes, or Search on focus for highlighted games only.
+and cache size. Choose Online Sources → New games only for one automatic
+lookup per Steam AppID, or Search on focus to wait until a game is highlighted.
+Select Rescan Music to retry missing themes manually.
 Open a game's Options → Change Theme Music to select a
 local track, switch to Home music or restore automatic matching.
 See [Game theme music](GAME-THEMES.md) for supported sources and setup.

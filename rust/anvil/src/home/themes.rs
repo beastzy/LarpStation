@@ -1,11 +1,13 @@
 //! Per-game music is optional. The compositor only sends changes in focus,
 //! the loader handles all discovery, transcoding and preview decoding.
 mod cache;
+mod history;
 mod menu;
 mod mixer;
 mod search;
 mod sources;
 
+use history::{History, Lookup};
 use super::{audio::Audio, Home, Overlay, Page};
 pub(super) use mixer::{Command, Mixer, Schedule};
 use serde_json::{json, Value};
@@ -66,7 +68,7 @@ impl Options {
         fs::write(&tmp, bytes)?;
         fs::rename(tmp, path)
     }
-    fn search_at_login(&self) -> bool {
+    fn search_new_games(&self) -> bool {
         self.enabled && self.discover && self.online && self.search && self.prefetch
     }
     fn bytes(&self) -> u64 {
@@ -76,7 +78,7 @@ impl Options {
 
 #[derive(Debug)]
 enum Job {
-    Scan(Vec<Game>),
+    Scan { games: Vec<Game>, retry: bool },
     Prepared(String, Result<PathBuf, &'static str>),
     Configure(Options),
     Focus(u64, Option<Game>, bool),
@@ -144,13 +146,15 @@ impl Themes {
 
 impl Home {
     pub(super) fn scan_themes(&self) {
+        self.queue_themes(false);
+    }
+
+    fn queue_themes(&self, retry: bool) {
         if self.themes.jobs.is_some() {
-            self.themes.send(Job::Scan(
-                self.games
-                    .iter()
-                    .map(|g| (g.id.clone(), g.label.clone()))
-                    .collect(),
-            ));
+            self.themes.send(Job::Scan {
+                games: self.games.iter().map(|g| (g.id.clone(), g.label.clone())).collect(),
+                retry,
+            });
         }
     }
 
@@ -261,7 +265,9 @@ fn worker(
 ) {
     let dir = cache::directory();
     let mut index = None;
-    let mut queue = VecDeque::new();
+    let history = History::new(&settings, &dir);
+    let mut scanned = HashSet::new();
+    let mut queue: VecDeque<(usize, Game)> = VecDeque::new();
     let mut misses = HashSet::new();
     let mut last_clip: Option<(PathBuf, std::sync::Weak<mixer::Clip>)> = None;
     let mut focus = None;
@@ -272,6 +278,7 @@ fn worker(
     let mut next = Instant::now();
     let mut search_after = next;
     let mut usage = cache::trim(&dir, opts.bytes());
+    let mut initial = Some(opts.search_new_games() && settings.is_file() && usage > 0);
     reply(Reply::Usage(usage));
     loop {
         let job = if focus.is_none() && (!active || pending.is_some() || queue.is_empty()) {
@@ -300,6 +307,9 @@ fn worker(
                     }
                     waiting = None;
                     misses.clear();
+                    scanned.clear();
+                    queue.clear();
+                    index = None;
                 }
                 opts = options;
                 if opts.write(&settings).is_err() {
@@ -308,13 +318,45 @@ fn worker(
                 usage = cache::trim(&dir, opts.bytes());
                 reply(Reply::Usage(usage));
             }
-            Some(Job::Scan(games)) => {
-                index = None;
-                misses.clear();
-                queue.clear();
-                if opts.enabled {
-                    queue = games.into_iter().enumerate().collect();
-                    if focus.is_none() {
+            Some(Job::Scan { games, retry }) => {
+                if retry && pending.is_some() {
+                    reply(Reply::Error("Wait for the current theme to finish, then rescan."));
+                    continue;
+                }
+                if let Some(upgrading) = initial.take() {
+                    history.initialize(if upgrading { &games } else { &[] });
+                }
+                if retry {
+                    if opts.search { history.retry_missing(&games); }
+                    scanned.clear();
+                    misses.clear();
+                    queue.clear();
+                    index = None;
+                }
+                if !opts.enabled { continue; }
+                // Catalog refreshes also happen when covers, order or playtime change.
+                let ids: HashSet<_> = games.iter().map(|g| g.0.as_str()).collect();
+                scanned.retain(|id: &String| ids.contains(id.as_str()));
+                queue.retain(|(_, (id, _))| ids.contains(id.as_str()));
+                let old_len = queue.len();
+                for (position, (id, title)) in games.into_iter().enumerate() {
+                    if !scanned.insert(id.clone()) { continue; }
+                    if opts.online && opts.search && !opts.choices.contains_key(&id) {
+                        let label = match history.lookup(&id) {
+                            Lookup::New => None,
+                            Lookup::Ready(_) => Some("Cached"),
+                            Lookup::Missing => Some("No preview"),
+                        };
+                        if let Some(label) = label {
+                            reply(Reply::Status(id, label));
+                            continue;
+                        }
+                    }
+                    queue.push_back((position, (id, title)));
+                }
+                if queue.len() > old_len {
+                    index = None;
+                    if old_len == 0 && focus.is_none() {
                         next = Instant::now() + Duration::from_secs(5);
                     }
                 }
@@ -401,10 +443,27 @@ fn worker(
                     continue;
                 };
                 let remote = !matches!(source, sources::Source::File(_));
-                let cached = cache::cached(&dir, &id, &source);
+                let search = matches!(source, sources::Source::Search(_));
+                let mut cached_path = cache::destination(&dir, &id, &source).filter(|p| p.is_file());
+                if search {
+                    match history.lookup(&id) {
+                        Lookup::Ready(path) => cached_path = Some(path),
+                        Lookup::Missing if cached_path.is_none() => {
+                            if pending.is_some() {
+                                waiting = generation.map(|n| (n, (id, title)));
+                            } else {
+                                reply(Reply::Status(id, "No preview"));
+                            }
+                            continue;
+                        }
+                        Lookup::New if cached_path.is_some() => { let _ = history.claim(&id, &source); }
+                        _ => {}
+                    }
+                }
+                let cached = cached_path.is_some();
                 // Existing focus-only users must explicitly opt into library-wide searches.
                 if generation.is_none()
-                    && !opts.search_at_login()
+                    && !opts.search_new_games()
                     && (remote || position >= super::GAME_LIMIT)
                 {
                     let label = if cached {
@@ -423,7 +482,14 @@ fn worker(
                     reply(Reply::Status(id, if remote { "Cached" } else { "Local" }));
                     continue;
                 }
-                if !cached && opts.search_at_login() {
+                if remote && !cached && !opts.search_new_games() {
+                    if let Some(n) = generation.filter(|_| Instant::now() < search_after) {
+                        focus = Some((n, (id, title)));
+                        next = search_after;
+                        continue;
+                    }
+                }
+                if !cached && (opts.search_new_games() || search) {
                     // Leave room for one variable-rate preview. Background work must not
                     // evict the first half of a large library to make room for the rest.
                     if generation.is_none() && usage + 2 * 1024 * 1024 > opts.bytes() {
@@ -432,6 +498,10 @@ fn worker(
                     }
                     if pending.is_some() {
                         waiting = generation.map(|n| (n, (id, title)));
+                        continue;
+                    }
+                    if search && history.claim(&id, &source).is_err() {
+                        reply(Reply::Status(id, "Lookup skipped"));
                         continue;
                     }
                     let cancel = Arc::new(AtomicBool::new(false));
@@ -459,18 +529,14 @@ fn worker(
                     continue;
                 }
                 if remote && !cached {
-                    if let Some(n) = generation.filter(|_| Instant::now() < search_after) {
-                        focus = Some((n, (id, title)));
-                        next = search_after;
-                        continue;
-                    }
                     reply(Reply::Status(id.clone(), "Looking up…"));
                 }
                 if generation.is_none() {
                     next = Instant::now() + Duration::from_millis(600);
                 }
                 let valid = || generation.is_none_or(|n| n == serial.load(Ordering::Relaxed));
-                let path = match cache::prepare(&dir, &id, &source, &valid) {
+                let prepared = cached_path.map_or_else(|| cache::prepare(&dir, &id, &source, &valid), Ok);
+                let path = match prepared {
                     Ok(path) => path,
                     Err(search::CANCELLED) => {
                         reply(Reply::Status(id, "On focus"));
@@ -645,17 +711,25 @@ mod tests {
         let opts = home.themes.options.clone();
         let serial = home.themes.serial.clone();
         let worker = std::thread::spawn(move || {
-            worker(rx, completion, audio, opts, serial, PathBuf::new(), |reply| {
+            let settings = PathBuf::from(std::env::var_os("CONSOLE_DE_WAYLAND_ROOT").unwrap())
+                .join("state/game-themes.json");
+            worker(rx, completion, audio, opts, serial, settings, |reply| {
                 if let Reply::Error(err) = reply {
                     panic!("{err}");
                 }
             })
         });
         // The second game is never highlighted. Only login mode may fetch it.
-        home.themes.send(Job::Scan(vec![
-            ("42".into(), "Demo".into()),
-            ("43".into(), "Another Game".into()),
-        ]));
+        let mut games = vec![("42".into(), "Demo".into()), ("43".into(), "Another Game".into())];
+        if home.themes.options.prefetch { games.push(("44".into(), "No Match".into())); }
+        let scan = |games| home.themes.send(Job::Scan { games, retry: false });
+        scan(games.clone());
+        if std::env::var_os("PS5_WC_ADD_TEST_GAME").is_some() {
+            games.reverse();
+            scan(games.clone());
+            games.push(("45".into(), "Fresh Game".into()));
+            scan(games);
+        }
         home.set_audio_active(true);
         std::thread::sleep(Duration::from_secs(1));
         home.press_gamepad(Keysym::Right);
