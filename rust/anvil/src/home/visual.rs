@@ -258,15 +258,13 @@ impl Layout {
         size * (self.height / DESIGN_HEIGHT).min(1.0)
     }
 
-    pub(super) fn header_hit(self, item: HeaderItem, active: Page) -> Rect {
+    pub(super) fn header_hit(self, item: HeaderItem, active: Page, menu_size: f64) -> Rect {
+        // The active tab is wider. Keep a gap between targets even at the largest font size.
+        let scale = self.font(menu_size / 1.3).max(1.);
+        let games_width = if active == Page::Games { 275. } else { 236. } * scale;
         match item {
-            HeaderItem::Games => Rect(106.0, self.y(49.0), 275.0, self.y(119.0)),
-            HeaderItem::Apps => Rect(
-                if active == Page::Games { 388.0 } else { 381.0 },
-                self.y(49.0),
-                238.0,
-                self.y(119.0),
-            ),
+            HeaderItem::Games => Rect(106., self.y(49.), games_width, self.y(119.)),
+            HeaderItem::Apps => Rect(106. + games_width + 8., self.y(56.), 238. * scale, self.y(119.)),
             HeaderItem::Search => Rect(1997.0, self.y(44.0), 124.0, self.y(124.0)),
             HeaderItem::Settings => Rect(2157.0, self.y(44.0), 116.0, self.y(124.0)),
             HeaderItem::Profile => Rect(2309.0, self.y(44.0), 124.0, self.y(124.0)),
@@ -552,12 +550,12 @@ impl Home {
         if self.page == Page::Settings {
             return self.paint_warm_gradient(cr, layout);
         }
+        if self.uses_library_backdrop() {
+            return Self::paint_library_background(cr, layout, self.library_background().as_ref());
+        }
         if self.welcome_selected() {
             let wallpaper = self.welcome_wallpaper();
             return self.paint_welcome_backdrop(cr, layout, wallpaper.as_ref());
-        }
-        if self.uses_library_backdrop() {
-            return Self::paint_library_background(cr, layout, self.library_background().as_ref());
         }
         let (art, shade) = self.background_art();
         self.paint_background_art(cr, layout, art.as_ref(), shade)
@@ -681,36 +679,22 @@ impl HeaderContent {
                 return Ok(());
             }
         }
-        for (page, header, title, x) in [
-            (Page::Games, HeaderItem::Games, "Games", 144.0),
-            (
-                Page::Apps,
-                HeaderItem::Apps,
-                "Apps",
-                if self.page == Page::Games && !self.library_open { 438.0 } else { 398.0 },
-            ),
+        for (page, header, title) in [
+            (Page::Games, HeaderItem::Games, "Games"),
+            (Page::Apps, HeaderItem::Apps, "Apps"),
         ] {
             if self.library_open { break; }
             let active = self.page == page;
-            let size = if active { 58.0 } else { 50.0 };
-            let baseline = if active { 131.0 } else { 128.0 };
+            let Rect(x, y, w, h) = layout.header_hit(header, self.header_page, self.menu_size);
             if self.header_focus == Some(header) {
-                let Rect(left, y, width, height) = layout.header_hit(header, self.header_page);
-                let bounds = Rect(left + 13.0, y + 9.0, width - 26.0, height - 18.0);
+                let bounds = Rect(x + 13., y + layout.y(9.), w - 26., h - layout.y(18.));
                 draw_focus_ring(self.high_contrast, cr, bounds, 24.0)?;
             }
-            label(
-                cr,
-                title,
-                (x, layout.y(baseline)),
-                layout.font(size) * menu_scale,
-                if active {
-                    700.max(self.menu_weight)
-                } else {
-                    self.menu_weight
-                },
+            super::native::tab_label(
+                cr, title, (x + w / 2., y + h / 2.),
+                layout.font(if active { 58. } else { 50. }) * menu_scale,
+                if active { 700.max(self.menu_weight) } else { self.menu_weight },
                 if active || self.high_contrast { WHITE } else { TAB_GREY },
-                Align::Left,
             );
         }
         // Keep the header stationary when crossing the Welcome tile.
@@ -1328,6 +1312,54 @@ impl Particle {
 #[cfg(test)]
 mod carousel_motion_tests {
     use super::*;
+
+    #[test]
+    fn header_focus_centers_on_the_rendered_tab_at_each_menu_size() {
+        use cairo::{Format, ImageSurface};
+
+        let mut home = Home::new_before_catalog();
+        for page in [Page::Apps, Page::Games] {
+            home.open_page(page);
+            for tab in [HeaderItem::Apps, HeaderItem::Games] {
+                home.header_focus = Some(tab);
+                for (height, weight) in [(1620., 400), (1800., 800)] {
+                    let layout = Layout { height };
+                    home.menu_weight = weight;
+                    for size in super::super::MENU_SIZES {
+                        home.menu_size = size;
+                        let mut surface = ImageSurface::create(Format::A8, 1000, 220).unwrap();
+                        // The compositor records the border separately, leaving only text on the surface.
+                        let area = {
+                            let cr = Context::new(&surface).unwrap();
+                            super::super::focus_sheen::paint_with_focus(&cr, |cr| {
+                                home.header_content().paint(cr, layout, "12:34", |_| None)
+                            }).unwrap().unwrap()
+                        };
+                        let Rect(x, y, w, h) = area.border_bounds().unwrap();
+                        let hit = layout.header_hit(tab, page, size);
+                        let stride = surface.stride() as usize;
+                        let pixels = surface.data().unwrap();
+                        let (mut left, mut top, mut right, mut bottom) = (1000, 220, 0, 0);
+                        for row in 0..220 {
+                            for col in hit.0 as usize..(hit.0 + hit.2) as usize {
+                                if pixels[row * stride + col] > 32 {
+                                    left = left.min(col);
+                                    top = top.min(row);
+                                    right = right.max(col + 1);
+                                    bottom = bottom.max(row + 1);
+                                }
+                            }
+                        }
+                        assert!(left < right && top < bottom);
+                        assert!((x + w / 2. - (left + right) as f64 / 2.).abs() <= 1.5);
+                        assert!((y + h / 2. - (top + bottom) as f64 / 2.).abs() <= 1.5);
+                        assert!(x < left as f64 && x + w > right as f64);
+                        assert!(y < top as f64 && y + h > bottom as f64);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn both_library_tiles_use_the_hub_gradient_behind_the_glyph() {

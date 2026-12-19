@@ -202,6 +202,10 @@ The Hub remembers the last card during the session.
 | L3 | F9 | Enter Showcase |
 
 The toolbar has Edit widgets, Layouts, Background and Customize Hub.
+Choose Background and press Confirm to cycle through Midnight, Blue,
+Ember and Black Wave. Black Wave uses the same wallpaper as App Library.
+The selection is saved immediately. Back returns to Welcome Hub.
+
 Preview Standard, Play or Media with Left and Right, then confirm or
 cancel. Each pair shares three rows. Resizing one widget adjusts its
 partner. Game Library stays at the end of the full layout.

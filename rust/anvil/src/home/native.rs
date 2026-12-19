@@ -201,9 +201,19 @@ extern "C" {
     fn pango_cairo_show_layout(cr: *mut cairo::ffi::cairo_t, layout: *mut GObject);
 }
 
+#[repr(C)]
+#[derive(Default)]
+struct PangoRectangle {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
 #[link(name = "pango-1.0")]
 extern "C" {
     fn pango_layout_set_text(layout: *mut GObject, text: *const std::ffi::c_char, length: i32);
+    fn pango_layout_get_extents(layout: *mut GObject, ink: *mut PangoRectangle, logical: *mut PangoRectangle);
     fn pango_layout_get_size(layout: *mut GObject, width: *mut i32, height: *mut i32);
     fn pango_layout_set_height(layout: *mut GObject, height: i32);
     fn pango_layout_set_width(layout: *mut GObject, width: i32);
@@ -263,6 +273,24 @@ pub(super) fn wrapped_label(
         cr.move_to(x - width / 2.0, top);
         pango_cairo_show_layout(cr.to_raw_none(), layout.as_ptr());
         top
+    }
+}
+
+// Center the visible glyphs, including descenders, on the animated tab outline.
+pub(super) fn tab_label(
+    cr: &Context, value: &str, (cx, cy): (f64, f64), size: f64, weight: i32,
+    color: (f64, f64, f64),
+) {
+    let layout = text_layout(cr, value, size, weight);
+    let mut ink = PangoRectangle::default();
+    unsafe {
+        pango_layout_get_extents(layout.as_ptr(), &mut ink, ptr::null_mut());
+        cr.set_source_rgb(color.0, color.1, color.2);
+        cr.move_to(
+            cx - (f64::from(ink.x) + f64::from(ink.width) / 2.) / PANGO_SCALE,
+            cy - (f64::from(ink.y) + f64::from(ink.height) / 2.) / PANGO_SCALE,
+        );
+        pango_cairo_show_layout(cr.to_raw_none(), layout.as_ptr());
     }
 }
 

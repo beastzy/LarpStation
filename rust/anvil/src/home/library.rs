@@ -754,6 +754,7 @@ impl Home {
 
     pub(super) fn uses_library_backdrop(&self) -> bool {
         self.page == Page::Apps || self.library_tile_selected()
+            || (self.welcome_selected() && self.welcome_uses_wave())
     }
 
     pub(super) fn library_background(&mut self) -> Option<cairo::ImageSurface> {

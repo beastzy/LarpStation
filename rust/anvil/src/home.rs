@@ -1690,7 +1690,7 @@ impl Home {
             .into_iter()
             .filter(|_| self.page != Page::Settings || self.header_focus.is_some())
             .filter(|item| !self.library.open || (self.header_focus.is_some() && !matches!(item, HeaderItem::Games | HeaderItem::Apps)))
-            .find(|item| layout.header_hit(*item, self.header_page()).contains(x, y))
+            .find(|item| layout.header_hit(*item, self.header_page(), self.menu_size).contains(x, y))
         {
             return self.activate_header(item);
         }
@@ -1887,11 +1887,11 @@ impl Home {
         self.page = match view {
             "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
-            "apps" | "app-library" | "app-library-tile" => Page::Apps,
+            "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1931,6 +1931,7 @@ impl Home {
                 self.open_search();
                 self.open_search_keyboard();
             }
+            "apps-header" => self.enter_header(),
             "header" => {
                 self.game = usize::from(!self.games.is_empty());
                 self.load_welcome_preview();

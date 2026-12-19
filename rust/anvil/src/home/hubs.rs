@@ -44,6 +44,10 @@ enum Request {
 // Share the worker's immutable history across polls, even for large libraries.
 type SteamHistory = std::sync::Arc<[(String, u64)]>;
 
+// Indices are persisted in hubs.conf. Keep the original three choices in order.
+const BACKGROUNDS: [&str; 4] = ["Midnight", "Blue", "Ember", "Black Wave"];
+const BLACK_WAVE: u8 = 3;
+
 #[derive(Debug, Default)]
 pub(super) struct Hubs {
     stack: Vec<(View, usize)>,
@@ -96,7 +100,8 @@ impl Hubs {
                     if *key == "welcome" {
                         hubs.widgets |= 16;
                     }
-                    hubs.theme = theme.parse::<u8>().unwrap_or(0).min(2);
+                    let last = if *key == "welcome" { 2 } else { BACKGROUNDS.len() as u8 - 1 };
+                    hubs.theme = theme.parse::<u8>().unwrap_or(0).min(last);
                 }
                 ["welcome-grid", order, split] => {
                     hubs.welcome.grid = welcome::Grid::parse(order, split).unwrap_or_default();
@@ -978,7 +983,7 @@ impl Home {
                 })
                 .chain(std::iter::once((
                     "Background".into(),
-                    ["Midnight", "Blue", "Ember"][self.hubs.theme as usize].into(),
+                    BACKGROUNDS[self.hubs.theme as usize].into(),
                 )))
                 .chain(std::iter::once((
                     "Showcase after inactivity".into(),
@@ -1161,7 +1166,7 @@ impl Home {
                 if row < WIDGETS.len() {
                     self.hubs.widgets ^= 1 << row;
                 } else {
-                    self.hubs.theme = (self.hubs.theme + 1) % 3;
+                    self.hubs.theme = (self.hubs.theme + 1) % BACKGROUNDS.len() as u8;
                 }
                 if !self.save_hubs() {
                     (self.hubs.widgets, self.hubs.theme) = old;
@@ -1238,6 +1243,9 @@ impl Home {
             return Ok(());
         };
         match &view {
+            View::Customize if self.welcome_uses_wave() => {
+                Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
+            }
             View::Gallery(_) | View::Collections(_) | View::Collection(_) => {
                 Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
             }
@@ -1249,7 +1257,7 @@ impl Home {
         }
         cr.save()?;
         layout.content_transform(cr);
-        if matches!(view, View::Customize) && self.hubs.theme != 0 {
+        if matches!(view, View::Customize) && matches!(self.hubs.theme, 1 | 2) {
             let color = if self.hubs.theme == 1 {
                 (0.06, 0.19, 0.4)
             } else {
@@ -1757,6 +1765,42 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn black_wave_is_selectable_and_preserves_the_custom_welcome_wallpaper() {
+        let root = root();
+        let original = root.join("state/welcome-theme/wallpaper.png");
+        fs::create_dir_all(original.parent().unwrap()).unwrap();
+        fs::write(&original, b"custom").unwrap();
+        let mut home = Home::new_before_catalog();
+        home.root = root.clone();
+        home.hubs = Hubs::load(&root);
+        home.intro.done = true;
+        home.open_welcome_hub();
+        for key in [Keysym::F6, Keysym::Right, Keysym::Right, Keysym::Return] {
+            home.press_welcome(key);
+        }
+        assert!(matches!(home.hubs.view(), Some(View::Customize)));
+        assert_eq!(home.hubs.row, WIDGETS.len());
+        for name in ["Blue", "Ember", "Black Wave"] {
+            home.press_hubs(Keysym::Return);
+            assert_eq!(home.rows(&View::Customize)[WIDGETS.len()].1, name);
+        }
+        home.press_hubs(Keysym::Escape);
+        assert!(home.uses_library_backdrop());
+        home.hubs = Hubs::load(&root);
+        let path = root.join("assets/ui/library-wave.png");
+        assert_eq!(home.welcome_wallpaper_path().as_ref(), Some(&path));
+        assert!(home.welcome_uses_art(&path));
+        assert!(home.uses_library_backdrop());
+        home.customize_welcome();
+        home.activate_hub(View::Customize, WIDGETS.len());
+        home.press_hubs(Keysym::Escape);
+        assert!(!home.uses_library_backdrop());
+        assert_eq!(home.welcome_wallpaper_path().as_ref(), Some(&original));
+        assert_eq!(fs::read(original).unwrap(), b"custom");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn malformed_settings_keep_values_in_range() {
         let root = root();
         fs::create_dir_all(root.join("state")).unwrap();
@@ -2080,8 +2124,16 @@ impl Home {
         cr.restore()
     }
 
+    pub(super) fn welcome_uses_wave(&self) -> bool {
+        self.hubs.theme == BLACK_WAVE
+    }
+
     pub(super) fn welcome_wallpaper_path(&self) -> Option<PathBuf> {
-        (self.hubs.theme == 0).then(|| self.hubs.wallpaper.clone())
+        match self.hubs.theme {
+            0 => Some(self.hubs.wallpaper.clone()),
+            BLACK_WAVE => Some(self.asset(super::library::LIBRARY_WAVE)),
+            _ => None,
+        }
     }
 
     pub(super) fn welcome_wallpaper(&mut self) -> Option<cairo::ImageSurface> {
@@ -2177,7 +2229,7 @@ impl Home {
         self.last_capture.as_deref() == Some(path)
             || self.recent_entry().and_then(|game| game.hero.as_deref()) == Some(path)
             || self.library_artwork() == Some(path)
-            || (self.hubs.theme == 0 && self.hubs.wallpaper == path)
+            || self.welcome_wallpaper_path().as_deref() == Some(path)
             || self.welcome_achievement_game().and_then(|game| game.logo.as_deref()) == Some(path)
             || self.recent_covers().any(|cover| cover == path)
     }
