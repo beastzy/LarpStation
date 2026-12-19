@@ -97,6 +97,12 @@ progress() {
     fi
 }
 
+# Search is optional. An unavailable package must not block a desktop install.
+install_theme_search() {
+    command -v yt-dlp >/dev/null 2>&1 && return 0
+    run sudo "$@" yt-dlp || printf '%s\n' 'Install yt-dlp separately to use online theme search.' >&2
+}
+
 install_dependencies() {
     [ -r /etc/os-release ] || die 'Cannot detect your distribution. See README.md and use --skip-deps.'
     ID=
@@ -117,6 +123,7 @@ install_dependencies() {
                     libevdev pixman sdl3 libsndfile cairo pango glib2 gtk3 gdk-pixbuf2 librsvg \
                     xorg-xwayland python libpulse playerctl foot desktop-file-utils ffmpeg mpv git "$@" ||
                     die 'Pacman could not install all dependencies. Check the error above.'
+                install_theme_search pacman -S --needed --noconfirm
                 return
                 ;;
             debian|ubuntu|linuxmint|pop)
@@ -145,6 +152,7 @@ install_dependencies() {
                     libgdk-pixbuf-2.0-dev \
                     librsvg2-dev xwayland python3 pulseaudio-utils playerctl foot desktop-file-utils ffmpeg mpv git "$@" ||
                     die 'APT could not install all dependencies. Check the error above. To install only the login theme, rerun with --sddm-theme-only.'
+                install_theme_search apt-get install -y --no-install-recommends
                 return
                 ;;
             fedora|nobara)
@@ -168,6 +176,7 @@ install_dependencies() {
                     SDL3-devel libsndfile-devel cairo-devel pango-devel glib2-devel gtk3-devel \
                     gdk-pixbuf2-devel librsvg2-devel xorg-x11-server-Xwayland python3 \
                     pulseaudio-utils playerctl foot desktop-file-utils ffmpeg-free mpv git "$@"
+                install_theme_search dnf install -y
                 return
                 ;;
         esac

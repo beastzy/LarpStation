@@ -1,4 +1,4 @@
-//! Discovery is deterministic. Never search a remote service for the user's games.
+//! Resolve local files first. Search is a separate opt-in from direct HTTPS mappings.
 use super::Options;
 use crate::home::{field, steam_directory};
 use std::{
@@ -65,6 +65,7 @@ fn title_rank(path: &Path) -> u8 {
 pub(super) enum Source {
     File(PathBuf),
     Https(String),
+    Search(String),
 }
 
 pub(super) struct Index {
@@ -203,8 +204,10 @@ impl Index {
         if !options.online {
             return None;
         }
-        let url = self.urls.get(id)?.as_str()?;
-        url.starts_with("https://").then(|| Source::Https(url.to_owned()))
+        if let Some(url) = self.urls.get(id).and_then(serde_json::Value::as_str) {
+            return url.starts_with("https://").then(|| Source::Https(url.to_owned()));
+        }
+        options.search.then(|| Source::Search(title.to_owned()))
     }
 }
 
@@ -228,6 +231,17 @@ mod tests {
         };
         assert!(index.resolve("42", "Example", &opts).is_none());
         opts.online = true;
+        assert!(matches!(
+            index.resolve("42", "Example", &opts),
+            Some(Source::Https(_))
+        ));
+        assert!(index.resolve("43", "Example", &opts).is_none());
+        assert!(index.resolve("44", "Example", &opts).is_none());
+        opts.search = true;
+        assert!(matches!(
+            index.resolve("44", "Example", &opts),
+            Some(Source::Search(_))
+        ));
         assert!(matches!(
             index.resolve("42", "Example", &opts),
             Some(Source::Https(_))

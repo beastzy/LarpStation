@@ -17,7 +17,7 @@ pub(super) enum Menu {
 const SETTINGS: [&str; 9] = [
     "Game Theme Music",
     "Automatic Theme Discovery",
-    "Authorized Online Sources",
+    "Online Sources",
     "Theme Volume",
     "Crossfade Duration",
     "Cache Limit",
@@ -28,7 +28,7 @@ const SETTINGS: [&str; 9] = [
 const HELP: [&str; 9] = [
     "Play a game’s theme after resting on its tile. Home music continues when no track is available.",
     "Match Steam soundtracks and local music to installed games.",
-    "Allow downloads only from HTTPS links you provide in music/sources.json.",
+    "Search sends the game title to YouTube. Only use permitted tracks.",
     "Adjust theme volume relative to Home music.",
     "Set how long it takes to blend between tracks.",
     "The oldest generated previews are removed first. Your original music is kept.",
@@ -120,7 +120,7 @@ impl Home {
                 self.press_theme(
                     if x < rect.0 + rect.2 - 160.
                         && matches!(self.themes.menu, Some(Menu::Settings))
-                        && matches!(start + i, 3..=5)
+                        && matches!(start + i, 2..=5)
                     {
                         Keysym::Left
                     } else {
@@ -159,14 +159,25 @@ impl Home {
                 if arrow && (!matches!(menu, Menu::Settings) || cursor > 5) {
                     return;
                 }
-                let direction = if sym == Keysym::Left { -1 } else { 1 };
+                let direction: isize = if sym == Keysym::Left { -1 } else { 1 };
                 match menu {
                     Menu::Settings => {
                         let o = &mut t.options;
                         match cursor {
                             0 => o.enabled = !o.enabled,
                             1 => o.discover = !o.discover,
-                            2 => o.online = !o.online,
+                            2 => {
+                                let current = if !o.online {
+                                    0
+                                } else if o.search {
+                                    2
+                                } else {
+                                    1
+                                };
+                                let mode = (current + direction).rem_euclid(3);
+                                o.online = mode != 0;
+                                o.search = mode == 2;
+                            }
                             3 => o.volume = (o.volume as isize + direction * 5).clamp(0, 100) as u8,
                             4 => o.fade_ms = (o.fade_ms as isize + direction * 250).clamp(500, 3000) as u64,
                             5 => o.limit = o.limit.saturating_add_signed(direction).min(LIMITS.len() - 1),
@@ -240,7 +251,14 @@ impl Home {
                 match i {
                     0 => toggle(o.enabled),
                     1 => toggle(o.discover),
-                    2 => toggle(o.online),
+                    2 => if !o.online {
+                        "‹   Off   ›"
+                    } else if o.search {
+                        "‹   Links + Search   ›"
+                    } else {
+                        "‹   My links only   ›"
+                    }
+                    .into(),
                     3 => format!("‹    {} %    ›", o.volume),
                     4 => format!("‹    {:.2} s    ›", o.fade_ms as f64 / 1000.),
                     5 => format!("‹    {} MiB    ›", LIMITS[o.limit]),
@@ -308,16 +326,26 @@ impl Home {
                     "Choose a game to change its theme."
                 },
             ),
-            Menu::Game((_, title)) => (
-                title.as_str(),
-                if self.themes.loading {
-                    "Finding local tracks…"
-                } else if self.themes.tracks.is_empty() {
-                    "Add music to your Music folder, then reopen this page."
-                } else {
-                    "Choose a local track or restore automatic matching."
-                },
-            ),
+            Menu::Game((id, title)) => {
+                (
+                    title.as_str(),
+                    if self.themes.loading {
+                        "Finding local tracks…"
+                    } else if self.themes.tracks.is_empty() {
+                        match self.themes.status.get(id).copied(){
+                        Some("No link supplied") => "No link in sources.json. Choose Links + Search in Sound for automatic matching.",
+                        Some("Install yt-dlp") => "Install yt-dlp, then rescan music.",
+                        Some("No matching theme") => "No suitable theme found. Choose a track from your Music folder.",
+                        Some("Cached") => "An online preview is available offline.",
+                        Some("Search failed" | "Audio unavailable") => "Online lookup failed. Check your connection and yt-dlp, then rescan.",
+                        _ if self.themes.options.online && self.themes.options.search => "Automatic searches when you pause on this game on Home.",
+                        _ => "Add music to your Music folder, then reopen this page."
+                    }
+                    } else {
+                        "Choose a local track or restore automatic matching."
+                    },
+                )
+            }
         };
         let white = (1., 1., 1.);
         let muted = if self.high_contrast {
@@ -351,7 +379,7 @@ impl Home {
                 layout.font(47.),
                 400,
             );
-            if matches!(menu, Menu::Settings) && i < 3 {
+            if matches!(menu, Menu::Settings) && i < 2 {
                 crate::home::visual::settings_toggle(cr, x + w - 60., y + h / 2., value == "On")?;
                 continue;
             }

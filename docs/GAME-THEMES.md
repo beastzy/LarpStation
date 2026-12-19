@@ -20,7 +20,17 @@ Open **Settings → Sound → Game Theme Music** to change theme volume, crossfa
 
 ## Optional online sources
 
-Network music lookup is off by default. For tracks you have permission to download, add a JSON object mapping each Steam AppID to a direct HTTPS audio file in `~/.local/share/ps5-wc/music/sources.json` (or the corresponding XDG data directory). For example, replace the illustrative URL below with a publisher-authorized one.
+Go to **Settings → Sound → Game Theme Music**. Keep **Automatic Theme Discovery** on, then use Left or Right on **Online Sources**.
+
+- **Off** keeps matching local. This is the default.
+- **My links only** uses direct HTTPS audio links you provide. Existing online users retain this setting.
+- **Links + Search** also searches YouTube with [yt-dlp](https://github.com/yt-dlp/yt-dlp) when a game has no local match or supplied link. Use this only for tracks you have permission to download.
+
+When you pause on a Steam game on Home for 800 ms, search sends its normalized title and the words `main theme OST` to YouTube. Library scans and quick scrolling do not trigger searches. The worker checks up to ten results for a matching title and theme, filters out trailers, gameplay, covers and long loops, then tries up to two audio streams. Moving away cancels the search. No AI, cookies or API key are required.
+
+The first lookup can take several seconds. Home music plays while you wait. Keep the source setting enabled to reuse cached previews offline. **Manage Game Themes** shows each game's status. If no good result turns up, choose a local file under **Change Theme Music** or supply a direct link. Use **Rescan Music** to retry. If the status says **Install yt-dlp**, install a current version on your PATH or in `~/.local/bin`.
+
+To supply your own links, map Steam AppIDs to public HTTPS audio files without credentials in `~/.local/share/ps5-wc/music/sources.json` (or the corresponding XDG data directory). Replace the example URL with an authorized link, then rescan.
 
 ```json
 {
@@ -28,7 +38,7 @@ Network music lookup is off by default. For tracks you have permission to downlo
 }
 ```
 
-Enable **Automatic Theme Discovery** and **Authorized Online Sources**, then rescan. Only a selected game with a matching entry and no local track can trigger a download. Use public file links without credentials. Each download is limited to 32 MiB and 18 seconds. PS5-WC uses curl and caches only the processed preview. Keep the mapping and online setting enabled to reuse it offline. No search engine, AI service, or bundled game soundtrack is involved.
+Each audio download is limited to 32 MiB and 18 seconds. PS5-WC keeps only the processed preview. Choosing **Home Music** for an individual game disables matching for that game.
 
 ## Storage and troubleshooting
 

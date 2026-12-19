@@ -73,11 +73,16 @@ fn temporary(dir: &Path, suffix: &str) -> Option<(Temporary, File)> {
             .ok()?
             .as_nanos()
     ));
-    let file = File::create_new(&path).ok()?;
+    let file = File::options()
+        .create_new(true)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .ok()?;
     Some((Temporary(path), file))
 }
 
-pub(super) fn preview(dir: &Path, id: &str, source: &Source) -> Option<PathBuf> {
+fn destination(dir: &Path, id: &str, source: &Source) -> Option<PathBuf> {
     if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
@@ -91,49 +96,80 @@ pub(super) fn preview(dir: &Path, id: &str, source: &Source) -> Option<PathBuf> 
         meta.len().hash(&mut hash);
         meta.modified().ok().hash(&mut hash);
     }
-    let path = dir.join(format!("{id}-{:016x}.ogg", hash.finish()));
+    Some(dir.join(format!("{id}-{:016x}.ogg", hash.finish())))
+}
+
+pub(super) fn cached(dir: &Path, id: &str, source: &Source) -> bool {
+    destination(dir, id, source).is_some_and(|path| path.is_file())
+}
+
+#[cfg(test)]
+pub(super) fn preview(dir: &Path, id: &str, source: &Source) -> Option<PathBuf> {
+    prepare(dir, id, source, &|| true).ok()
+}
+
+pub(super) fn prepare(
+    dir: &Path,
+    id: &str,
+    source: &Source,
+    valid: &impl Fn() -> bool,
+) -> Result<PathBuf, &'static str> {
+    let path = destination(dir, id, source).ok_or("File unavailable")?;
     if path.is_file() {
-        return Some(path);
+        return Ok(path);
     }
-    fs::create_dir_all(dir).ok()?;
-    let downloaded;
-    let input = match source {
-        Source::File(file) => file,
-        Source::Https(url) => {
-            let (tmp, file) = temporary(dir, "download")?;
-            downloaded = tmp;
-            let status = Command::new("curl")
-                .args([
-                    "-q",
-                    "-fsS",
-                    "--proto",
-                    "=https",
-                    "--proto-redir",
-                    "=https",
-                    "--location",
-                    "--max-redirs",
-                    "3",
-                    "--connect-timeout",
-                    "4",
-                    "--max-time",
-                    "18",
-                    "--max-filesize",
-                    "33554432",
-                    "--globoff",
-                    "--url",
-                ])
-                .arg(url)
-                .stdout(file)
-                .stderr(Stdio::null())
-                .stdin(Stdio::null())
-                .status()
-                .ok()?;
-            if !status.success() {
-                return None;
-            }
-            &downloaded.0
+    fs::create_dir_all(dir).map_err(|_| "Cache unavailable")?;
+    let download = match source {
+        Source::File(file) => return encode(dir, file, path).ok_or("Conversion failed"),
+        Source::Search(title) => {
+            let (tmp, file) = temporary(dir, "download").ok_or("Cache unavailable")?;
+            super::search::fetch(title, file, valid)?;
+            tmp
         }
+        Source::Https(url) => download_url(dir, url).ok_or("Link unavailable")?,
     };
+    if !valid() {
+        return Err(super::search::CANCELLED);
+    }
+    encode(dir, &download.0, path).ok_or("Conversion failed")
+}
+
+fn download_url(dir: &Path, url: &str) -> Option<Temporary> {
+    let (tmp, file) = temporary(dir, "download")?;
+
+    let status = Command::new("curl")
+        .args([
+            "-q",
+            "-fsS",
+            "--proto",
+            "=https",
+            "--proto-redir",
+            "=https",
+            "--location",
+            "--max-redirs",
+            "3",
+            "--connect-timeout",
+            "4",
+            "--max-time",
+            "18",
+            "--max-filesize",
+            "33554432",
+            "--globoff",
+            "--url",
+        ])
+        .arg(url)
+        .stdout(file)
+        .stderr(Stdio::null())
+        .stdin(Stdio::null())
+        .status()
+        .ok()?;
+    if !status.success() {
+        return None;
+    }
+    Some(tmp)
+}
+
+fn encode(dir: &Path, input: &Path, path: PathBuf) -> Option<PathBuf> {
     let (temp, output) = temporary(dir, "ogg")?;
     // No playlists, embedded video, external references, credentials or interactive prompts.
     let status = Command::new("timeout")
@@ -155,7 +191,7 @@ pub(super) fn preview(dir: &Path, id: &str, source: &Source) -> Option<PathBuf> 
             "-protocol_whitelist",
             "file",
             "-format_whitelist",
-            "mp3,ogg,wav,flac,mov,aac",
+            "mp3,ogg,wav,flac,mov,aac,matroska,webm",
             "-t",
             "60",
             "-i",

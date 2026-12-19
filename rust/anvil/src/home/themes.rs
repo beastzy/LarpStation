@@ -3,6 +3,7 @@
 mod cache;
 mod menu;
 mod mixer;
+mod search;
 mod sources;
 
 use super::{audio::Audio, Home, Overlay, Page};
@@ -28,6 +29,7 @@ struct Options {
     enabled: bool,
     discover: bool,
     online: bool,
+    search: bool,
     volume: u8,
     fade_ms: u64,
     limit: usize,
@@ -45,6 +47,7 @@ impl Options {
             enabled: v["enabled"].as_bool().unwrap_or(true),
             discover: v["discover"].as_bool().unwrap_or(true),
             online: v["online"].as_bool().unwrap_or(false),
+            search: v["search"].as_bool().unwrap_or(false),
             volume: v["volume"].as_u64().unwrap_or(100).min(100) as u8,
             fade_ms: v["fade_ms"].as_u64().unwrap_or(1500).clamp(500, 3000),
             limit: v["limit"].as_u64().unwrap_or(2).min(3) as usize,
@@ -55,7 +58,7 @@ impl Options {
         fs::create_dir_all(path.parent().unwrap())?;
         let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
         let bytes = serde_json::to_vec_pretty(&json!({
-            "enabled":self.enabled,"discover":self.discover,"online":self.online,
+            "enabled":self.enabled,"discover":self.discover,"online":self.online,"search":self.search,
             "volume":self.volume,"fade_ms":self.fade_ms,"limit":self.limit,"choices":self.choices
         }))?;
         fs::write(&tmp, bytes)?;
@@ -255,6 +258,7 @@ fn worker(
     let mut focus = None;
     let mut active = false;
     let mut next = Instant::now();
+    let mut search_after = next;
     reply(Reply::Usage(cache::trim(&dir, opts.bytes())));
     loop {
         let job = if focus.is_none() && (!active || queue.is_empty()) {
@@ -274,6 +278,7 @@ fn worker(
                 if opts.choices != options.choices
                     || opts.discover != options.discover
                     || opts.online != options.online
+                    || opts.search != options.search
                 {
                     misses.clear();
                 }
@@ -296,6 +301,7 @@ fn worker(
             }
             Some(Job::Focus(n, game, playing)) => {
                 active = playing;
+                search_after = Instant::now() + Duration::from_millis(800);
                 focus = game.map(|game| (n, game));
                 next = if focus.is_some() {
                     Instant::now() + Duration::from_millis(250)
@@ -331,23 +337,59 @@ fn worker(
                     .get_or_insert_with(sources::Index::scan)
                     .resolve(&id, &title, &opts)
                 else {
-                    reply(Reply::Status(id.clone(), "No match"));
+                    let reason = if opts.choices.contains_key(&id) {
+                        "File unavailable"
+                    } else if !opts.discover {
+                        "Discovery off"
+                    } else if opts.online && !opts.search {
+                        "No link supplied"
+                    } else {
+                        "No match"
+                    };
+                    reply(Reply::Status(id.clone(), reason));
                     misses.insert(id);
                     continue;
                 };
-                // Only explicitly mapped HTTPS tracks are eligible. Don't fetch a whole library at login.
-                let remote = matches!(source, sources::Source::Https(_));
+                let remote = !matches!(source, sources::Source::File(_));
+                let cached = cache::cached(&dir, &id, &source);
+                // Catalog scans must never disclose the library to a search service.
                 if generation.is_none() && (remote || position >= super::GAME_LIMIT) {
-                    reply(Reply::Status(id, if remote { "Online" } else { "Local" }));
+                    let label = if cached {
+                        "Cached"
+                    } else if !remote {
+                        "Local"
+                    } else if matches!(source, sources::Source::Search(_)) {
+                        "Search on focus"
+                    } else {
+                        "Direct link"
+                    };
+                    reply(Reply::Status(id, label));
                     continue;
                 }
-                let Some(path) = cache::preview(&dir, &id, &source) else {
-                    reply(Reply::Status(id.clone(), "Unavailable"));
-                    misses.insert(id);
-                    reply(Reply::Error("Theme unavailable. Check the file or rescan."));
-                    continue;
+                if remote && !cached {
+                    if let Some(n) = generation.filter(|_| Instant::now() < search_after) {
+                        focus = Some((n, (id, title)));
+                        next = search_after;
+                        continue;
+                    }
+                    reply(Reply::Status(id.clone(), "Looking up…"));
+                }
+                let valid = || generation.is_none_or(|n| n == serial.load(Ordering::Relaxed));
+                let path = match cache::prepare(&dir, &id, &source, &valid) {
+                    Ok(path) => path,
+                    Err(search::CANCELLED) => {
+                        reply(Reply::Status(id, "On focus"));
+                        continue;
+                    }
+                    Err(reason) => {
+                        reply(Reply::Status(id.clone(), reason));
+                        if matches!(reason, "No matching theme" | "Install yt-dlp") || !remote {
+                            misses.insert(id);
+                        }
+                        continue;
+                    }
                 };
-                reply(Reply::Status(id.clone(), if remote { "Online" } else { "Local" }));
+                reply(Reply::Status(id.clone(), if remote { "Cached" } else { "Local" }));
                 if let Some(n) = generation.filter(|n| *n == serial.load(Ordering::Relaxed)) {
                     let held = last_clip
                         .as_ref()
@@ -407,9 +449,18 @@ mod tests {
         home.settings_options = true;
         home.press_gamepad(Keysym::Return);
         assert!(home.theme_menu_open());
+        home.themes.options.online = false;
+        home.themes.options.search = false;
+        home.press_gamepad(Keysym::Down);
+        home.press_gamepad(Keysym::Down);
+        for (online, search) in [(true, false), (true, true), (false, false)] {
+            home.press_gamepad(Keysym::Right);
+            assert_eq!(home.themes.options.online, online);
+            assert_eq!(home.themes.options.search, search);
+        }
         let (tx, rx) = mpsc::channel();
         home.themes.jobs = Some(tx);
-        for _ in 0..8 {
+        for _ in 2..8 {
             home.press_gamepad(Keysym::Down);
         }
         home.press_gamepad(Keysym::Return);
@@ -466,8 +517,11 @@ mod tests {
             cache::directory(),
             output.parent().unwrap().join("cache/ps5-wc/game-themes")
         );
-        assert!(sources::data().join("steam/42.wav").is_file());
         let mut home = Home::new_before_catalog();
+        assert!(
+            sources::data().join("steam/42.wav").is_file()
+                || (home.themes.options.search && home.themes.options.online)
+        );
         home.install_catalog(
             vec![crate::home::Entry {
                 id: "42".into(),
