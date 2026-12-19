@@ -47,6 +47,7 @@ pub(super) fn paint_carousel_title(
     carousel_title(cr, title, (x, y + CAROUSEL_TITLE_BASELINE), CAROUSEL_TITLE_WIDTH, alpha);
 }
 const ORBIT_NS: u64 = 9_000_000_000;
+pub(super) const FOCUS_STROKE: f64 = 3.2;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CarouselPose {
@@ -341,8 +342,12 @@ impl Home {
         {
             return None;
         }
+        Some(self.orbit_phase(now))
+    }
+
+    pub(super) fn orbit_phase(&self, now: Instant) -> u64 {
         let elapsed = now.saturating_duration_since(self.orbit_started).as_nanos();
-        Some((elapsed % u128::from(ORBIT_NS)) as u64)
+        (elapsed % u128::from(ORBIT_NS)) as u64
     }
 
     pub(super) fn paint_main(
@@ -691,8 +696,7 @@ impl HeaderContent {
             if self.header_focus == Some(header) {
                 let Rect(left, y, width, height) = layout.header_hit(header, self.header_page);
                 let bounds = Rect(left + 13.0, y + 9.0, width - 26.0, height - 18.0);
-                super::focus_sheen::mark(cr, bounds, 24.);
-                draw_focus_ring(self.high_contrast, cr, bounds, 24.0, 3.0, 1.0)?;
+                draw_focus_ring(self.high_contrast, cr, bounds, 24.0)?;
             }
             label(
                 cr,
@@ -737,9 +741,8 @@ impl HeaderContent {
                     diameter,
                     diameter,
                 );
-                super::focus_sheen::mark(cr, focus, diameter / 2.);
                 focus.fill(cr, diameter / 2.0, (0.91, 0.93, 0.97, 0.98))?;
-                orbit(cr, focus, diameter / 2.0, 3.0)?;
+                orbit(cr, focus, diameter / 2.0)?;
                 cr.push_group();
                 let result = draw_icon(cr, path, icon);
                 let mask = cr.pop_group()?;
@@ -765,8 +768,7 @@ impl HeaderContent {
         if self.header_focus == Some(HeaderItem::Profile) {
             let bounds = Rect(cx - 45., cy - 45., 90., 90.);
             let r = 45.;
-            super::focus_sheen::mark(cr, bounds, r);
-            draw_focus_ring(self.high_contrast, cr, bounds, r, 3., 1.)?;
+            draw_focus_ring(self.high_contrast, cr, bounds, r)?;
         }
         if let Some((name, x)) = match self.header_focus {
             Some(HeaderItem::Search) => Some(("Search", 2037. + dx)),
@@ -811,16 +813,18 @@ impl Home {
         ring: f64,
     ) -> Result<(), cairo::Error> {
         let Rect(x, y, size, _) = rect;
-        if entry.is_some_and(|entry| entry.id.is_empty()) {
+        if self.page == Page::Games && entry.is_some_and(|entry| entry.id.is_empty()) {
             return self.paint_welcome_tile(cr, rect);
         }
         cr.save()?;
         rounded(cr, x, y, size, size, size * 34.0 / SELECTED);
         cr.clip();
-        if entry.is_some() {
+        if self.page == Page::Apps || entry.is_none() {
+            hub_panel_gradient(cr, rect)?;
+        } else {
             cr.set_source_rgba(0.11, 0.13, 0.16, 0.85);
-            cr.paint()?;
         }
+        cr.paint()?;
         if let Some(entry) = entry {
             if let Some(art) = entry.image.as_deref().and_then(|path| self.art(path)) {
                 let inset = if self.page == Page::Apps { size * 0.21 } else { 0.0 };
@@ -832,8 +836,6 @@ impl Home {
                 )?;
             }
         } else {
-            hub_panel_gradient(cr, rect)?;
-            cr.paint()?;
             let icon_size = size * (1.70 + 0.06 * ring);
             let inset = (size - icon_size) / 2.0;
             self.icon(
@@ -846,9 +848,9 @@ impl Home {
     }
 
     pub(super) fn focus_ring(
-        &self, cr: &Context, rect: Rect, radius: f64, stroke: f64, opacity: f64,
+        &self, cr: &Context, rect: Rect, radius: f64,
     ) -> Result<(), cairo::Error> {
-        draw_focus_ring(self.high_contrast, cr, rect, radius, stroke, opacity)
+        draw_focus_ring(self.high_contrast, cr, rect, radius)
     }
 
     pub(super) fn paint_tile_focus(
@@ -861,11 +863,8 @@ impl Home {
         let Rect(x, y, size, _) = rect;
         if ring > 0.01 {
             let bounds = Rect(x - 8.0, y - 8.0, size + 16.0, size + 16.0);
-            if let Some(phase) = phase {
-                paint_orbit_wave(cr, bounds, 34.0, 3.2, ring, phase as f64 / ORBIT_NS as f64)?;
-            } else {
-                self.focus_ring(cr, bounds, 34.0, 3.2, ring)?;
-            }
+            // Several tiles can still be shrinking. Keep their individual fade weights.
+            paint_focus_border(cr, bounds, 34., ring, phase.unwrap_or(0), self.high_contrast)?;
         }
         Ok(())
     }
@@ -1011,60 +1010,38 @@ pub(super) fn settings_toggle(cr: &Context, right: f64, center: f64, on: bool) -
 }
 
 pub(super) fn settings_highlight(cr: &Context, rect: Rect, contrast: bool) -> Result<(), cairo::Error> {
-    super::focus_sheen::mark(cr, rect, 6.);
     rounded(cr, rect.0, rect.1, rect.2, rect.3, 6.);
     cr.set_source_rgba(0.94, 0.96, 1., 0.035);
     cr.fill()?;
-    if contrast {
-        rounded(cr, rect.0 + 2.0, rect.1 + 2.0, rect.2 - 4.0, rect.3 - 4.0, 6.0);
-        cr.set_line_width(4.0);
-        cr.set_source_rgb(1.0, 1.0, 1.0);
-        return cr.stroke();
-    }
-    orbit(
-        cr,
-        Rect(rect.0 + 1.0, rect.1 + 1.0, rect.2 - 2.0, rect.3 - 2.0),
-        6.0,
-        2.0,
-    )
+    let inset = if contrast { 2.5 } else { FOCUS_STROKE / 2. };
+    let Rect(x, y, w, h) = rect;
+    draw_focus_ring(contrast, cr, Rect(x + inset, y + inset, w - inset * 2., h - inset * 2.),
+        6.)
 }
 
 fn draw_focus_ring(
-    high_contrast: bool, cr: &Context, rect: Rect, radius: f64, stroke: f64, opacity: f64,
+    high_contrast: bool, cr: &Context, rect: Rect, radius: f64,
+) -> Result<(), cairo::Error> {
+    if super::focus_sheen::record_border(cr, rect, radius) {
+        return Ok(());
+    }
+    paint_focus_border(cr, rect, radius, 1., 0, high_contrast)
+}
+
+pub(super) fn orbit(cr: &Context, rect: Rect, radius: f64) -> Result<(), cairo::Error> {
+    draw_focus_ring(false, cr, rect, radius)
+}
+
+pub(super) fn paint_focus_border(
+    cr: &Context, rect: Rect, radius: f64, opacity: f64, phase: u64, high_contrast: bool,
 ) -> Result<(), cairo::Error> {
     if high_contrast {
         rounded(cr, rect.0, rect.1, rect.2, rect.3, radius);
-        cr.set_line_width(stroke.max(3.5) * 1.30);
-        cr.set_source_rgba(1.0, 1.0, 1.0, opacity);
-        cr.stroke()
-    } else {
-        orbit_with_opacity(cr, rect, radius, stroke, opacity)
+        cr.set_line_width(4.55);
+        cr.set_source_rgba(1., 1., 1., opacity);
+        return cr.stroke();
     }
-}
-
-pub(super) fn orbit(cr: &Context, rect: Rect, radius: f64, stroke: f64) -> Result<(), cairo::Error> {
-    orbit_with_opacity(cr, rect, radius, stroke, 1.0)
-}
-
-fn orbit_with_opacity(
-    cr: &Context,
-    Rect(x, y, width, height): Rect,
-    radius: f64,
-    stroke: f64,
-    opacity: f64,
-) -> Result<(), cairo::Error> {
-    rounded(cr, x, y, width, height, radius);
-    cr.set_line_width(stroke * 2.1);
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.10 * opacity);
-    cr.stroke_preserve()?;
-    cr.set_line_width(stroke);
-    let tint = LinearGradient::new(x, y + height, x + width, y);
-    tint.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, 0.62 * opacity);
-    tint.add_color_stop_rgba(0.45, 1.0, 1.0, 1.0, 0.83 * opacity);
-    tint.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, 0.95 * opacity);
-    cr.set_source(&tint)?;
-    cr.stroke()?;
-    Ok(())
+    paint_orbit_wave(cr, rect, radius, FOCUS_STROKE, opacity, phase as f64 / ORBIT_NS as f64)
 }
 
 // Follow shell.py's clockwise brightness wave using distance along the outline.
@@ -1380,6 +1357,36 @@ mod carousel_motion_tests {
                     assert_eq!(pixel(&actual, point.0, point.1), pixel(&gradient, point.0, point.1));
                 }
                 assert!(actual.chunks_exact(4).any(|pixel| pixel == [255; 4]));
+            }
+        }
+    }
+
+    #[test]
+    fn all_app_carousel_sizes_use_the_library_tile_background() {
+        use cairo::{Format, ImageSurface};
+        let mut home = Home::new_before_catalog();
+        home.page = Page::Apps;
+        let app = Entry {
+            id: "app".into(), label: "App".into(), image: None,
+            hero: None, logo: None, description: None,
+        };
+        for growth in [0., 0.5, 1.] {
+            let size = TILE + (SELECTED - TILE) * growth;
+            let rect = Rect(10., 10., size, size);
+            let mut render = |entry: Option<&Entry>| {
+                let mut surface = ImageSurface::create(Format::ARgb32, 384, 384).unwrap();
+                let cr = Context::new(&surface).unwrap();
+                home.paint_tile_body(&cr, rect, entry, growth).unwrap();
+                drop(cr);
+                let pixels = surface.data().unwrap().to_vec();
+                pixels
+            };
+            let (app, library) = (render(Some(&app)), render(None));
+            for t in [0.12, 0.88] {
+                let pos = (10. + size * t) as usize;
+                let offset = 4 * (pos * 384 + pos);
+                assert_eq!(&app[offset..offset + 4], &library[offset..offset + 4]);
+                assert_eq!(app[offset + 3], 255);
             }
         }
     }

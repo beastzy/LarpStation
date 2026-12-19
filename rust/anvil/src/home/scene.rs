@@ -57,6 +57,8 @@ pub(super) struct Scene {
     header: Option<Layer>,
     carousel_focus: Option<Layer>,
     focus_sheen: Option<Layer>,
+    focus_border: Option<Layer>,
+    pub(super) border_animating: bool,
     carousel_title: Option<Layer>,
     carousel_tiles: [Vec<Option<Layer>>; 2],
     details_cache: VecDeque<(DetailKey, Option<Layer>)>,
@@ -433,24 +435,48 @@ impl Scene {
             width: size.0,
             height: size.1,
             scale,
-            focus: phase.map(|_| &focus),
+            focus: Some(&focus),
         };
         let layout = Layout {
             height: DESIGN_WIDTH * f64::from(size.1) / f64::from(size.0),
         };
         let mut elements = self.render_scene(home, renderer, output, layout, now, time, minute);
-        if let (Some(phase), Some(focus)) = (phase, focus.get()) {
+        // The scene is front-to-back. Only the foremost focused control gets
+        // a moving border. Its content stays cached between refreshes.
+        self.border_animating = false;
+        let Some(focus) = focus.get() else { return elements };
+        if let Some(Rect(x, y, w, h)) = focus.area.border_bounds() {
+            let Rect(left, top, width, height) = focus.area.clip;
+            let bounds = output.region(
+                (x - 4.).max(left), (y - 4.).max(top),
+                (x + w + 4.).min(left + width), (y + h + 4.).min(top + height),
+            );
+            self.border_animating = !home.reduced_motion && !home.high_contrast
+                && home.intro.done && home.notice.is_none() && (home.visible || home.control_open());
+            let tick = if self.border_animating { home.orbit_phase(now) } else { 0 };
+            let len = elements.len();
+            output.add(
+                &mut elements, renderer, &mut self.focus_border, bounds, 1, false,
+                Revision { frame: self.border_animating.then_some(now),
+                    ..Revision::fixed(home.version, u64::from(home.high_contrast)) },
+                focus.opacity, 0., |cr| focus.area.paint_border(cr, tick, home.high_contrast),
+            );
+            if elements.len() > len {
+                elements[focus.index.min(len)..].rotate_right(1);
+            }
+        }
+        if let Some(phase) = phase {
             let Rect(x, y, w, h) = focus.area.bounds;
             let Rect(left, top, width, height) = focus.area.clip;
             let bounds = output.region(x.max(left), y.max(top), (x + w).min(left + width), (y + h).min(top + height));
-            let mut sheen = Vec::with_capacity(1);
+            let len = elements.len();
             output.add(
-                &mut sheen, renderer, &mut self.focus_sheen, bounds, 1, false,
+                &mut elements, renderer, &mut self.focus_sheen, bounds, 1, false,
                 Revision { frame: Some(now), ..Revision::fixed(home.version, 0) },
                 1., 0., |cr| focus_sheen::paint(cr, focus.area, phase, focus.opacity),
             );
-            if let Some(sheen) = sheen.pop() {
-                elements.insert(focus.index.min(elements.len()), sheen);
+            if elements.len() > len {
+                elements[focus.index.min(len)..].rotate_right(1);
             }
         }
         elements
@@ -867,7 +893,7 @@ impl Scene {
                 logo,
             };
             let slot = lru(&mut self.details_cache, key, 4);
-            let bounds = output.region(left, top, right, layout.home_controls_bottom() + layout.y(5.0));
+            let bounds = output.region(left - 6., top, right, layout.home_controls_bottom() + 12.);
             output.add(
                 &mut elements,
                 renderer,
@@ -1240,6 +1266,16 @@ impl Scene {
             let at = ((x * factor).round(), (y * factor).round());
             let extent = (f64::from(side), f64::from(side));
             let cell = Rect(0.0, 0.0, grid.size(), grid.size());
+            if focused && !games {
+                // An app has no focus-specific label or scrim. Place its border
+                // directly instead of uploading an empty tile-sized texture.
+                let (bounds, radius) = grid.app_outline(cell, home.high_contrast);
+                let scale = extent.0 / factor / grid.size();
+                let area = focus_sheen::Area {
+                    bounds, radius, clip: cell, border_gap: Some(0.),
+                }.map((at.0 / factor, at.1 / factor), (scale, scale));
+                output.mark_focus(PlacedFocus { area, index: elements.len(), opacity: alpha });
+            }
             let mut place = |layer: &Layer| {
                 let last = elements.len();
                 output.add_element(elements, renderer, layer, at, extent, alpha, false, None);
@@ -1260,13 +1296,9 @@ impl Scene {
                     }
                 }
             };
-            if focused {
+            if focused && games {
                 let ring = self.library_focus.get_or_insert_with(|| Layer::new((side, side), false));
-                let revision = if games {
-                    Revision::fixed(library_revision, 2 + 2 * index as u64 + u64::from(home.high_contrast))
-                } else {
-                    Revision::fixed(0, u64::from(home.high_contrast))
-                };
+                let revision = Revision::fixed(library_revision, 2 + 2 * index as u64 + u64::from(home.high_contrast));
                 match ring.upload(revision, |cr| {
                     cr.scale(f64::from(side) / grid.size(), f64::from(side) / grid.size());
                     home.paint_library_focus(cr, grid, cell)
@@ -1387,6 +1419,7 @@ impl Scene {
                 output.mark_focus(PlacedFocus {
                     area: focus_sheen::Area {
                         bounds: rect,
+                        border_gap: None,
                         radius: 34.,
                         clip: Rect(0., 0., DESIGN_WIDTH, layout.height),
                     },
@@ -1748,8 +1781,11 @@ mod tests {
         let mut moved = 0;
         for (id, commit, geometry) in tiles {
             let (_, updated, position) = after.iter().find(|(candidate, ..)| candidate == id).unwrap();
-            assert_eq!(commit, updated);
-            moved += usize::from(geometry != position);
+            if geometry == position {
+                assert_eq!(commit, updated, "moving the border must not repaint app tiles");
+            } else {
+                moved += 1;
+            }
         }
         assert_eq!(moved, 1);
         let wave = scene.library_background.as_ref().unwrap();
@@ -1811,22 +1847,25 @@ mod tests {
             elements.iter().map(|e| (e.id().clone(), e.current_commit())).collect::<Vec<_>>()
         };
         let before = frame(&mut home);
-        assert_eq!(before.len(), 10); // header, eight results, background
+        assert_eq!(before.len(), 11); // header, border, eight results, background
         home.press_inner(Keysym::Right);
         let after = frame(&mut home);
-        assert_ne!(before[1], after[1]);
-        assert_ne!(before[2], after[2]);
-        assert_eq!(before[3..], after[3..]);
+        // The border is interleaved immediately ahead of its result.
+        assert_eq!(before[1].0, after[2].0);
+        assert_ne!(before[2], after[1]);
+        assert_ne!(before[3], after[3]);
+        assert_eq!(before[4..], after[4..]);
         home.press_inner(Keysym::Menu);
         let keys = frame(&mut home);
         home.press_inner(Keysym::Right);
         let moved = frame(&mut home);
         assert_ne!(keys[0], moved[0]);
-        assert_eq!(keys[1..], moved[1..]); // Grid, header, results and background are unchanged.
+        assert_ne!(keys[1], moved[1]); // The key fill moves with its border.
+        assert_eq!(keys[2..], moved[2..]); // Grid, header, results and background are unchanged.
         home.press_inner(Keysym::Menu);
         home.press_inner(Keysym::Down);
         home.press_inner(Keysym::Down);
-        assert_eq!(frame(&mut home).len(), 4);
+        assert_eq!(frame(&mut home).len(), 5); // header, border, two results, background
     }
 
     #[test]
@@ -1904,6 +1943,48 @@ mod tests {
         let with_cards = at(&mut home, ready + Duration::from_millis(3400));
         assert!(with_cards.len() > notices.len());
         assert_eq!(with_cards.last().unwrap().id(), wallpaper_only[0].id());
+    }
+
+    #[test]
+    fn focus_wave_updates_only_the_outline_between_sheen_sweeps() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.reduced_motion = false;
+        home.high_contrast = false;
+        let start = Instant::now();
+        home.orbit_started = start;
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let mut check = |home: &mut Home, moving: bool| {
+            let mut frame = |ms| {
+                let layers = scene.render(home, &mut renderer, (1280, 800), 1.,
+                    start + Duration::from_millis(ms), "12:34", 0);
+                assert_eq!(scene.border_animating, moving);
+                layers.iter().map(|layer| (layer.id().clone(), layer.current_commit()))
+                    .collect::<Vec<_>>()
+            };
+            let before = frame(1000);
+            let after = frame(1016);
+            assert_eq!(before.len(), after.len());
+            let mut dirty = 0;
+            for ((a, old), (b, new)) in before.iter().zip(&after) {
+                assert_eq!(a, b);
+                dirty += usize::from(old != new);
+            }
+            assert_eq!(dirty, usize::from(moving));
+        };
+        home.open_page(Page::Settings);
+        check(&mut home, true);
+        home.reduced_motion = true;
+        check(&mut home, false);
+        home.reduced_motion = false;
+        home.high_contrast = true;
+        check(&mut home, false);
+        home.high_contrast = false;
+        home.open_search();
+        check(&mut home, true);
+        home.open_search_keyboard();
+        check(&mut home, true);
     }
 
     #[test]

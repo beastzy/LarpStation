@@ -127,6 +127,12 @@ impl Grid {
         self.size
     }
 
+    pub(super) fn app_outline(self, Rect(x, y, side, _): Rect, contrast: bool) -> (Rect, f64) {
+        let inset = if contrast { 2.5 } else { super::visual::FOCUS_STROKE / 2. };
+        let size = side - 2. * inset;
+        (Rect(x + inset, y + inset, size, size), 66. * self.font_scale - inset)
+    }
+
     pub(super) fn cell(self, index: usize, offset: f64) -> Rect {
         let x = 261. + (index % COLUMNS) as f64 * (self.size + self.gap);
         let y = self.first + (index / COLUMNS) as f64 * (self.size + self.gap) - offset;
@@ -583,8 +589,7 @@ impl Home {
         let scale = grid.font_scale;
         let focused = |focus| self.header_focus.is_none() && self.library.focus == focus;
         let outline = |rect: Rect, radius: f64| {
-            super::focus_sheen::mark(cr, rect, radius);
-            self.focus_ring(cr, rect, radius, 3., 1.)
+            self.focus_ring(cr, rect, radius)
         };
         for (i, title) in TABS.iter().take(if grid.games { 3 } else { 2 }).enumerate() {
             let rect @ Rect(x, y, _, h) = grid.tab(i);
@@ -717,20 +722,10 @@ impl Home {
         rect @ Rect(left, top, side, _): Rect,
     ) -> Result<(), cairo::Error> {
         if !grid.games {
-            let radius = 66. * grid.font_scale;
-            super::focus_sheen::mark(cr, rect, radius);
-            let stroke = (3. * grid.font_scale).max(2.);
-            let inset = if self.high_contrast { 2.5 } else { stroke / 2. };
-            return self.focus_ring(
-                cr,
-                Rect(left + inset, top + inset, side - 2. * inset, side - 2. * inset),
-                radius - inset,
-                stroke,
-                1.,
-            );
+            let (bounds, radius) = grid.app_outline(rect, self.high_contrast);
+            return self.focus_ring(cr, bounds, radius);
         }
         let inner = Rect(left + 6., top + 6., side - 12., side - 12.);
-        super::focus_sheen::mark(cr, inner, 3.);
         if let Some(entry) = self.library_entry(self.library.selected) {
             let shade = cairo::LinearGradient::new(0., top + side * 0.49, 0., top + side);
             shade.add_color_stop_rgba(0., 0., 0., 0., 0.);
@@ -748,7 +743,7 @@ impl Home {
             super::native::short_label(cr, &entry.label, (left + 30., top + side - 40.),
                 side - 60., 34., 350);
         }
-        self.focus_ring(cr, Rect(left + 2., top + 2., side - 4., side - 4.), 6., 3., 1.)
+        self.focus_ring(cr, Rect(left + 2., top + 2., side - 4., side - 4.), 6.)
     }
 
     pub(super) fn library_tile_selected(&self) -> bool {

@@ -437,22 +437,17 @@ impl Home {
             let (x, y) = layout.control_center(index);
             let selected = index == self.control && self.live_focus().is_none();
             if selected {
-                if self.control_power.is_none() {
-                    if self.control_panel.is_none() && self.editing_dock.is_none() {
-                        label(cr, item.caption(), (x, y - radius - layout.y(19.)), layout.y(36.),
-                            400, ON_PANEL, Align::Center);
-                    }
-                    super::focus_sheen::mark(cr, Rect(x - radius, y - radius, 2. * radius, 2. * radius), radius);
+                if self.control_power.is_none() && self.control_panel.is_none() && self.editing_dock.is_none() {
+                    label(cr, item.caption(), (x, y - radius - layout.y(19.)), layout.y(36.),
+                        400, ON_PANEL, Align::Center);
                 }
                 cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
                 cr.set_source_rgba(0.91, 0.93, 0.97, 0.98);
                 cr.fill()?;
-                orbit(
-                    cr,
-                    Rect(x - radius, y - radius, 2.0 * radius, 2.0 * radius),
-                    radius,
-                    layout.y(2.1 * CONTROL_ICON_SCALE),
-                )?;
+                if self.control_power.is_none() {
+                    let r = radius + 5.;
+                    orbit(cr, Rect(x - r, y - r, 2. * r, 2. * r), r)?;
+                }
             }
             let fallback = self.asset(item.icon());
             let art = if item == Control::Profile {
@@ -497,10 +492,7 @@ impl Home {
             for (index, title) in POWER_ACTIONS.into_iter().enumerate() {
                 let Rect(x, y, w, h) = layout.power_item(index);
                 if index == selected {
-                    super::focus_sheen::mark(cr, Rect(x, y, w, h), 0.);
-                    cr.set_source_rgb(0.27, 0.39, 0.62);
-                    cr.rectangle(x, y, w, h);
-                    cr.fill()?;
+                    super::visual::settings_highlight(cr, Rect(x + 3., y + 2., w - 6., h - 4.), self.high_contrast)?;
                 }
                 label(
                     cr,
@@ -893,7 +885,7 @@ impl Home {
             cr.restore()?;
         }
         for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
-            let rect @ Rect(x, y, w, h) = create_rect(layout, slot);
+            let Rect(x, y, w, h) = create_rect(layout, slot);
             let focused = action == self.control_row;
             self.paint_card(cr, x, y, w, h)?;
             cr.save()?;
@@ -971,8 +963,7 @@ impl Home {
                 if focused && action != 4 { ON_WHITE } else { ON_PANEL }, Align::Center);
             cr.restore()?;
             if focused {
-                super::focus_sheen::mark(cr, rect, 30.);
-                self.focus_ring(cr, Rect(x - 8., y - 8., w + 16., h + 16.), 38., 3., 1.)?;
+                self.focus_ring(cr, Rect(x - 8., y - 8., w + 16., h + 16.), 38.)?;
             }
         }
         Ok(())

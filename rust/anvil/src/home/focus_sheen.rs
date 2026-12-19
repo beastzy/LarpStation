@@ -2,7 +2,7 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 use cairo::{Context, LinearGradient, UserDataKey};
 
-use super::{rounded, visual::Rect, Home};
+use super::{rounded, visual::{self, Rect}, Home};
 
 const PERIOD: f64 = 6.0;
 const SWEEP: f64 = 1.5;
@@ -12,9 +12,29 @@ pub(super) struct Area {
     pub(super) bounds: Rect,
     pub(super) radius: f64,
     pub(super) clip: Rect,
+    // Design units outside a filled selection. The carousel paints its own
+    // interpolated outlines, so it requests only a sheen.
+    pub(super) border_gap: Option<f64>,
 }
 
 impl Area {
+    pub(super) fn border_bounds(self) -> Option<Rect> {
+        let gap = self.border_gap?;
+        let Rect(x, y, w, h) = self.bounds;
+        Some(Rect(x - gap, y - gap, w + gap * 2., h + gap * 2.))
+    }
+
+    pub(super) fn paint_border(self, cr: &Context, phase: u64, contrast: bool) -> Result<(), cairo::Error> {
+        let Some(bounds) = self.border_bounds() else { return Ok(()) };
+        let Rect(left, top, width, height) = self.clip;
+        cr.save()?;
+        cr.rectangle(left, top, width, height);
+        cr.clip();
+        let radius = self.radius + self.border_gap.unwrap_or_default();
+        visual::paint_focus_border(cr, bounds, radius, 1., phase, contrast)?;
+        cr.restore()
+    }
+
     pub(super) fn map(self, origin: (f64, f64), scale: (f64, f64)) -> Self {
         let transform = |Rect(x, y, width, height)| Rect(
             origin.0 + x * scale.0, origin.1 + y * scale.1,
@@ -24,6 +44,7 @@ impl Area {
             bounds: transform(self.bounds),
             radius: self.radius * scale.0.min(scale.1),
             clip: transform(self.clip),
+            border_gap: self.border_gap,
         }
     }
 }
@@ -43,11 +64,20 @@ pub(super) fn paint_with_focus(
 // Record the geometry alongside the cached artwork, including any scale or
 // clipping applied by its painter. Previews without a collector stay static.
 pub(super) fn mark(cr: &Context, bounds: Rect, radius: f64) {
-    let Some(target) = cr.target().user_data(&FOCUS) else { return };
-    let Ok((left, top, right, bottom)) = cr.clip_extents() else { return };
+    record(cr, bounds, radius, 5.);
+}
+
+pub(super) fn record_border(cr: &Context, bounds: Rect, radius: f64) -> bool {
+    record(cr, bounds, radius, 0.)
+}
+
+fn record(cr: &Context, bounds: Rect, radius: f64, gap: f64) -> bool {
+    let Some(target) = cr.target().user_data(&FOCUS) else { return false };
+    let Ok((left, top, right, bottom)) = cr.clip_extents() else { return false };
     let matrix = cr.matrix();
-    let area = Area { bounds, radius, clip: Rect(left, top, right - left, bottom - top) };
+    let area = Area { bounds, radius, border_gap: Some(gap), clip: Rect(left, top, right - left, bottom - top) };
     target.set(Some(area.map(cr.user_to_device(0., 0.), (matrix.xx(), matrix.yy()))));
+    true
 }
 
 impl Home {
@@ -99,6 +129,7 @@ mod tests {
             let area = Area {
                 bounds: Rect(10., 10., 100., 100.),
                 radius: 16.,
+                border_gap: None,
                 clip: Rect(10., 10., 100., 100.),
             };
             {

@@ -1251,6 +1251,7 @@ impl Home {
             || (!self.reduced_motion && self.status.volume_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (self.overlay == Overlay::Hubs && self.hub_progress(now) < 1.0)
             || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0 || self.live_moving(now)))
+            || (self.scene.border_animating && (self.visible || self.control_open()))
             || self.focus_sheen_phase(now).is_some()
             || (self.visible
                 && (!self.intro.done
@@ -1952,14 +1953,22 @@ impl Home {
             self.paint_warm_gradient(&cr, layout)?;
             visual::paint_welcome(&cr, layout, 5.15, &self.particles)?;
         } else {
-            self.paint_full(&cr, layout, &time, Instant::now())?;
-            if matches!(view, "control" | "control-live" | "create") {
-                for edge in VignetteEdge::ALL {
-                    edge.paint(&cr, layout)?;
+            let now = Instant::now();
+            let selection = focus_sheen::paint_with_focus(&cr, |cr| {
+                self.paint_full(cr, layout, &time, now)?;
+                if matches!(view, "control" | "control-live" | "create") {
+                    for edge in VignetteEdge::ALL {
+                        edge.paint(cr, layout)?;
+                    }
+                    self.paint_control_scrim(cr, layout)?;
+                    self.paint_control(cr, layout)?;
+                    if self.has_control_panel() { self.paint_control_panel(cr, layout)?; }
                 }
-                self.paint_control_scrim(&cr, layout)?;
-                self.paint_control(&cr, layout)?;
-                if self.has_control_panel() { self.paint_control_panel(&cr, layout)?; }
+                Ok(())
+            })?;
+            if let Some(area) = selection {
+                let phase = if self.reduced_motion { 0 } else { self.orbit_phase(now) };
+                area.map((0., 0.), (1. / scale, 1. / scale)).paint_border(&cr, phase, self.high_contrast)?;
             }
         }
         surface.write_to_png(&mut fs::File::create(file)?)?;
@@ -2076,8 +2085,7 @@ impl Home {
         label(cr, source, (x + 16., y + 224.), 13., 450, (0.84, 0.85, 0.88), Align::Left);
         cr.restore()?;
         if focused {
-            focus_sheen::mark(cr, rect, 3.);
-            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 5., 2., 1.)?;
+            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 5.)?;
         }
         Ok(())
     }
@@ -2105,8 +2113,7 @@ impl Home {
         }
         cr.restore()?;
         if focused {
-            focus_sheen::mark(cr, rect, 4.);
-            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 8., 2., 1.)?;
+            self.focus_ring(cr, visual::Rect(x - 4., y - 4., w + 8., h + 8.), 8.)?;
         }
         Ok(())
     }

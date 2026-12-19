@@ -696,7 +696,7 @@ impl Home {
                 }
                 cr.fill()?;
                 if focused {
-                    self.focus_ring(cr, Rect(x - 6., y - 6., d + 12., d + 12.), d / 2. + 6., 3., 1.)?;
+                    self.focus_ring(cr, Rect(x - 6., y - 6., d + 12., d + 12.), d / 2. + 6.)?;
                 }
                 paint_tool(cr, i, rect, focused)?;
             }

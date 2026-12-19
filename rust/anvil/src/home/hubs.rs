@@ -1440,13 +1440,8 @@ fn paint_pill(
 ) -> Result<(), cairo::Error> {
     let Rect(x, y, w, h) = rect;
     if active {
-        super::focus_sheen::mark(cr, rect, 4.);
-        super::rounded(cr, x, y, w, h, 4.);
-        cr.set_source_rgba(1., 1., 1., 0.10);
-        cr.fill_preserve()?;
-        cr.set_line_width(1.5);
-        cr.set_source_rgba(1., 1., 1., 0.93);
-        cr.stroke()?;
+        rect.fill(cr, 4., (1., 1., 1., 0.10))?;
+        super::visual::orbit(cr, rect, 4.)?;
     } else {
         cr.rectangle(x, y + h + 3., w, 0.75);
         cr.set_source_rgba(1., 1., 1., 0.18);
@@ -2211,14 +2206,13 @@ impl Home {
 
     pub(super) fn paint_welcome_focus(&self, cr: &Context, rect: Rect) -> Result<(), cairo::Error> {
         let Rect(x, y, w, h) = rect;
-        super::focus_sheen::mark(cr, rect, 25.);
         if self.welcome_lifted() {
             super::rounded(cr, x, y, w, h, 24.);
             cr.set_source_rgba(0.68, 0.83, 1., 0.19);
             cr.fill()?;
-            return self.focus_ring(cr, Rect(x - 8., y - 8., w + 16., h + 16.), 32., 7., 1.);
+            return self.focus_ring(cr, Rect(x - 8., y - 8., w + 16., h + 16.), 32.);
         }
-        self.focus_ring(cr, Rect(x - 5., y - 5., w + 10., h + 10.), 30., 4., 1.)
+        self.focus_ring(cr, Rect(x - 5., y - 5., w + 10., h + 10.), 30.)
     }
 
     // Only immutable data crosses the login worker boundary. Cairo surfaces

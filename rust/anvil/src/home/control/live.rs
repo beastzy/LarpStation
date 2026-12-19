@@ -163,7 +163,7 @@ impl Home {
         cr: &Context,
         layout: Layout,
         card: LiveCard,
-        rect @ Rect(x, y, w, h): Rect,
+        Rect(x, y, w, h): Rect,
     ) -> Result<(), cairo::Error> {
         let active = self.live_focus();
         let u = (layout.height / 1800.).min(1.);
@@ -300,8 +300,7 @@ impl Home {
         }
         cr.restore()?;
         if focused {
-            super::super::focus_sheen::mark(cr, rect, 30.);
-            self.focus_ring(cr, Rect(x - 7., y - 7., w + 14., h + 14.), 37., 4., 1.)?;
+            self.focus_ring(cr, Rect(x - 7., y - 7., w + 14., h + 14.), 37.)?;
         }
         Ok(())
     }

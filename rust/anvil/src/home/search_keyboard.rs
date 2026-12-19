@@ -71,14 +71,11 @@ impl SearchKeyboard {
     }
 
     pub(super) fn paint_focus(self, cr: &Context, panel: Rect) -> Result<(), cairo::Error> {
-        let key @ Rect(x, y, w, h) = self.focused_rect(panel);
-        super::focus_sheen::mark(cr, key, 2.);
+        let Rect(x, y, w, h) = self.focused_rect(panel);
         super::rounded(cr, x + 1., y + 1., w - 2., h - 2., 2.);
         cr.set_source_rgba(1., 1., 1., 0.14);
-        cr.fill_preserve()?;
-        cr.set_source_rgba(1., 1., 1., 0.95);
-        cr.set_line_width(1.4);
-        cr.stroke()
+        cr.fill()?;
+        super::visual::orbit(cr, Rect(x + 1., y + 1., w - 2., h - 2.), 2.)
     }
 
     fn character(self) -> String {
