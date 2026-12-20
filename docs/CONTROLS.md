@@ -85,11 +85,11 @@ and press Enter. With a controller, select Connect on the bottom row.
 Back cancels password entry. Leaving after submitting lets the connection
 finish in the background. Select Refresh to scan again.
 
-The list uses the first managed Wi-Fi adapter. PS5-WC supports visible
+The list uses the first managed Wi-Fi adapter. LarpStation supports visible
 open and WPA/WPA2/WPA3 Personal networks. New profiles are private to
 the signed-in user and are saved by NetworkManager after activation.
 Hidden networks, enterprise authentication and other network services
-still need separate setup. PS5-WC leaves the radio and system permissions
+still need separate setup. LarpStation leaves the radio and system permissions
 unchanged.
 
 ### Bluetooth Accessories
@@ -114,7 +114,7 @@ titles sorted by the installed sizes reported in Steam's manifests.
 Back restores the previous row. Refresh takes another snapshot.
 
 Drive totals include other files on the same filesystem. The individual
-PS5-WC rows show allocated file blocks, count hard links once and report
+LarpStation rows show allocated file blocks, count hard links once and report
 temporary replay segments separately from recordings. Steam totals can
 include shared content and tools. These estimates do not predict how
 much space deleting a file would free. The page has no delete actions.
@@ -205,7 +205,7 @@ mode. Back or 15 seconds without confirmation restores the previous mode.
 Confirmed modes are saved per output, including disconnected monitors.
 VRR is offered when the native DRM output reports support.
 
-System and Control Center both offer Suspend. PS5-WC parks the active game
+System and Control Center both offer Suspend. LarpStation parks the active game
 before requesting system sleep and restores its window and input when its
 seat session becomes active again. Physical suspend/resume and USB/Bluetooth
 controller wake depend on the machine and need an in-session check.
@@ -301,7 +301,7 @@ local track, switch to Home music or restore automatic matching.
 See [Game theme music](GAME-THEMES.md) for supported sources and setup.
 
 Settings → Notifications → App Alerts is off by default. Enable it and log
-back in to let native PS5-WC handle basic Linux desktop notifications when
+back in to let native LarpStation handle basic Linux desktop notifications when
 no other notification service owns the session bus name. Nested mode never
 claims it. The banner shows the app and summary for about 3.6 seconds.
 Summaries can contain sensitive information. Message bodies, app-specific

@@ -58,7 +58,7 @@ for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.
     "assets/sfx/Open Control Center.mp3" "assets/sfx/Close Control Center.mp3" \
     "assets/sfx/Take Screenshot.mp3" assets/sfx/achievement.wav assets/sfx/notification.wav \
     assets/sfx/record-start.wav assets/sfx/record-saved.wav assets/sfx/error.wav; do
-    [ -r "$root/$asset" ] || die "Missing $asset. Use a complete PS5-WC checkout."
+    [ -r "$root/$asset" ] || die "Missing $asset. Use a complete LarpStation checkout."
 done
 
 [ "$(id -u)" -ne 0 ] || die 'Run ./install.sh as your regular user. It uses sudo for system changes.'
@@ -130,7 +130,7 @@ install_dependencies() {
                 set --
                 if [ "$theme" = yes ]; then
                     if [ "$ID" = debian ] && [ "${VERSION_ID:-}" = 12 ]; then
-                        die 'Debian 12 ships Qt 5 SDDM. The PS5-WC theme requires the Qt 6 greeter and SDL3 provided by Debian 13 or later.'
+                        die 'Debian 12 ships Qt 5 SDDM. The LarpStation theme requires the Qt 6 greeter and SDL3 provided by Debian 13 or later.'
                     fi
                     # Debian's recommended Breeze theme pulls in Plasma Workspace.
                     set -- --no-install-recommends sddm libpam-systemd libgl1-mesa-dri \
@@ -276,7 +276,7 @@ run "$root/build-rust" "$@"
 if ! "$dry_run"; then
     build=debug
     if [ -n "$profile" ]; then build=release; fi
-    binary="$root/rust/target/$build/ps5-wc"
+    binary="$root/rust/target/$build/larpstation"
     [ -x "$binary" ] || die "Build did not produce $binary."
     revision=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || printf 'unknown')
     installed=$("$binary" --build-revision) || die 'Could not run the newly built compositor.'
@@ -318,7 +318,7 @@ progress 98
 run "$root/bin/ps5-wc-updates" configure
 
 if ! "$dry_run"; then
-    printf '\nSign out and select PS5-WC in your session picker.\n'
+    printf '\nSign out and select LarpStation in your session picker.\n'
     if [ "$theme" = yes ]; then
         printf 'The theme appears when SDDM is the active login manager. See docs/INSTALLATION.md for Debian setup.\n'
     fi

@@ -1,5 +1,5 @@
 [Unit]
-Description=PS5-WC @GREETER@ greeter switch socket
+Description=LarpStation @GREETER@ greeter switch socket
 
 [Socket]
 ListenStream=/run/ps5-wc-login-manager-@GREETER@.sock

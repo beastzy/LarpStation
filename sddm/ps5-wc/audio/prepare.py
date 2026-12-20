@@ -44,7 +44,7 @@ def prepare_stream(server, pid):
         return False
     for stream in inputs:
         props = stream.get("properties", {})
-        if str(props.get("application.process.id")) == pid and props.get("media.name") == "PS5-WC Login":
+        if str(props.get("application.process.id")) == pid and props.get("media.name") == "LarpStation Login":
             return set_unity(server, "sink-input", str(stream["index"]))
     return False
 

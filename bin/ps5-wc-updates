@@ -76,11 +76,11 @@ def check(quiet, revision_only):
     branch = source["ref"].removeprefix("refs/heads/")
     if tip == installed or git("merge-base", "--is-ancestor", tip, installed, check=False).returncode == 0:
         if not quiet and not revision_only:
-            print(f"PS5-WC is up to date on {branch}.")
+            print(f"LarpStation is up to date on {branch}.")
     elif revision_only:
         print(tip)
     else:
-        print(f"PS5-WC update available on {branch} ({tip[:8]}).")
+        print(f"LarpStation update available on {branch} ({tip[:8]}).")
     return 0
 
 
@@ -135,7 +135,7 @@ def apply_update(expected):
         branch == source["ref"].removeprefix("refs/heads/") or tracked == source["ref"]
     )
     if head.returncode or not matching:
-        raise ValueError("Switch to the branch PS5-WC was installed from and try again.")
+        raise ValueError("Switch to the branch LarpStation was installed from and try again.")
     if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
         raise ValueError("Save or commit your local changes before updating.")
     if not expected or remote_tip(source) != expected:
@@ -163,7 +163,7 @@ def answer(prompt):
 
 def finish_interactive(status):
     if status:
-        answer("Update failed. Press Enter to return to PS5-WC.")
+        answer("Update failed. Press Enter to return to LarpStation.")
         return status
 
     while True:
@@ -173,7 +173,7 @@ def finish_interactive(status):
         if choice in ("y", "yes"):
             reboot = subprocess.run(["systemctl", "reboot"], check=False)
             if reboot.returncode:
-                answer("Could not reboot. Press Enter to return to PS5-WC.")
+                answer("Could not reboot. Press Enter to return to LarpStation.")
             return reboot.returncode
 
 
@@ -198,8 +198,8 @@ if __name__ == "__main__":
             sys.exit(finish_interactive(installed) if args.interactive else installed)
         sys.exit(check(args.quiet, args.revision_only))
     except ValueError as error:
-        print(f"PS5-WC update: {error}", file=sys.stderr)
+        print(f"LarpStation update: {error}", file=sys.stderr)
         sys.exit(finish_interactive(1) if args.interactive else 1)
     except (OSError, KeyError, subprocess.SubprocessError):
-        print("Could not access the PS5-WC install source or upstream branch.", file=sys.stderr)
+        print("Could not access the LarpStation install source or upstream branch.", file=sys.stderr)
         sys.exit(finish_interactive(1) if args.interactive else 1)

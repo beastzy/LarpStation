@@ -144,7 +144,7 @@ impl Usage {
 pub(super) fn scan(root: &Path, job: &Job) -> Report {
     let mut list = vec![];
     let mut disks = HashSet::new();
-    if let Some(r) = disk(root, "PS5-WC drive") {
+    if let Some(r) = disk(root, "LarpStation drive") {
         list.push(r);
         if let Ok(meta) = root.metadata() {
             disks.insert(meta.dev());
@@ -208,7 +208,7 @@ pub(super) fn scan(root: &Path, job: &Job) -> Report {
 }
 
 pub(super) fn preview() -> Vec<Row> {
-    let mut drive = Row::new("PS5-WC drive", "160.0 GiB free of 512.0 GiB", Item::Info);
+    let mut drive = Row::new("LarpStation drive", "160.0 GiB free of 512.0 GiB", Item::Info);
     drive.bar = Some(0.6875);
     vec![
         drive,

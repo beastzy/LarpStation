@@ -103,7 +103,7 @@ def main():
                     or not (labwc_config / "rc.xml").is_file()
                     or not marker.is_file()
                     or marker.read_text().splitlines()[:1] != [owner]):
-                return unsupported("Install and select the PS5-WC SDDM theme before enabling Wayland.")
+                return unsupported("Install and select the LarpStation SDDM theme before enabling Wayland.")
             local = configparser.ConfigParser(strict=False, interpolation=None)
             local.read([*sorted(dropin.parent.glob("*.conf")), "/etc/sddm.conf"])
             if (local.has_option("General", "DisplayServer")

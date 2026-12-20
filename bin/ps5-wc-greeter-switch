@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install PS5-WC's local, greeter-only GDM and SDDM switch."""
+"""Install LarpStation's local, greeter-only GDM and SDDM switch."""
 import argparse
 import ast
 import configparser

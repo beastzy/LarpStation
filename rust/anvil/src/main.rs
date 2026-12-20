@@ -1,10 +1,10 @@
 static POSSIBLE_BACKENDS: &[&str] = &[
     #[cfg(feature = "winit")]
-    "--winit : Run PS5-WC as a X11 or Wayland client using winit.",
+    "--winit : Run LarpStation as a X11 or Wayland client using winit.",
     #[cfg(feature = "udev")]
-    "--tty-udev : Run PS5-WC as a tty udev client (requires root if without logind).",
+    "--tty-udev : Run LarpStation as a tty udev client (requires root if without logind).",
     #[cfg(feature = "x11")]
-    "--x11 : Run PS5-WC as an X11 client.",
+    "--x11 : Run LarpStation as an X11 client.",
 ];
 
 #[cfg(feature = "profile-with-tracy-mem")]
@@ -36,7 +36,7 @@ fn main() {
     let arg = args.next().and_then(|arg| arg.into_string().ok());
     if arg.as_deref() == Some("--render-home") {
         let Some(file) = args.next() else {
-            eprintln!("Usage: ps5-wc --render-home PATH [welcome|games|apps|header|library|app-library|library-tile|app-library-tile|search|keyboard|settings|sound|control|control-live|create|hub|collections|gallery|welcome-hub|welcome-open|welcome-edit|showcase|displays]");
+            eprintln!("Usage: larpstation --render-home PATH [welcome|games|apps|header|library|app-library|library-tile|app-library-tile|search|keyboard|settings|sound|control|control-live|create|hub|collections|gallery|welcome-hub|welcome-open|welcome-edit|showcase|displays]");
             std::process::exit(2);
         };
         let view = args.next();
@@ -53,18 +53,18 @@ fn main() {
         return;
     }
     if arg.as_deref() == Some("--version") {
-        println!("PS5-WC (Smithay 0.7.0, build {revision})");
+        println!("LarpStation (Smithay 0.7.0, build {revision})");
         return;
     }
     match arg.as_ref().map(|s| &s[..]) {
         #[cfg(feature = "winit")]
         Some("--winit") => {
-            tracing::info!("Starting PS5-WC with winit backend");
+            tracing::info!("Starting LarpStation with winit backend");
             anvil::winit::run_winit();
         }
         #[cfg(feature = "udev")]
         Some("--tty-udev") => {
-            tracing::info!("Starting PS5-WC on a tty using udev");
+            tracing::info!("Starting LarpStation on a tty using udev");
             if let Err(error) = anvil::udev::run_udev() {
                 tracing::error!("{error}");
                 std::process::exit(1);
@@ -72,7 +72,7 @@ fn main() {
         }
         #[cfg(feature = "x11")]
         Some("--x11") => {
-            tracing::info!("Starting PS5-WC with x11 backend");
+            tracing::info!("Starting LarpStation with x11 backend");
             anvil::x11::run_x11();
         }
         Some(other) => {
@@ -82,7 +82,7 @@ fn main() {
         None => {
             #[allow(clippy::disallowed_macros)]
             {
-                println!("USAGE: ps5-wc --backend");
+                println!("USAGE: larpstation --backend");
                 println!();
                 println!("Possible backends are:");
                 for b in POSSIBLE_BACKENDS {

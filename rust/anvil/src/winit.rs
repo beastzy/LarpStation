@@ -110,7 +110,7 @@ pub fn run_winit() {
     #[cfg_attr(not(feature = "egl"), allow(unused_mut))]
     let (mut backend, winit) = match winit::init_from_attributes::<GlesRenderer>(
         smithay::reexports::winit::window::WindowAttributes::default()
-            .with_title("PS5-WC")
+            .with_title("LarpStation")
             .with_inner_size(smithay::reexports::winit::dpi::LogicalSize::new(1280, 720)),
     ) {
         Ok(ret) => ret,

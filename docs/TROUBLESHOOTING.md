@@ -1,10 +1,10 @@
 # Troubleshooting
 
-## PS5-WC is missing from the session picker
+## LarpStation is missing from the session picker
 
 Run `./install.sh --dry-run` to check the selected session ID and path.
 GDM and SDDM usually look under `/usr/share/wayland-sessions`. Sign out and
-look for **PS5-WC** in the session menu. On GDM, select your user before
+look for **LarpStation** in the session menu. On GDM, select your user before
 opening the gear menu.
 
 The entry uses an absolute checkout path. After moving the checkout,
@@ -14,11 +14,11 @@ the entry.
 
 ## Stutter after signing in
 
-A native SDDM handoff writes `state/login-timing.log` in the installed PS5-WC
+A native SDDM handoff writes `state/login-timing.log` in the installed LarpStation
 directory after the Home entrance. Each login replaces the previous sample.
 The wallpaper, display device setup, catalog and entrance start times are
 milliseconds from compositor entry. `deferred_cards` counts secondary GPUs
-whose display ports were all disconnected. PS5-WC waits for a hotplug event
+whose display ports were all disconnected. LarpStation waits for a hotplug event
 before opening their display devices. The remaining timings are in
 microseconds. Compare the longest render time
 with the refresh period. Long gaps count primary display presentations more
@@ -52,7 +52,7 @@ GDM again if it is installed.
 
 ## Steam or controllers do not appear
 
-Confirm Steam is installed and can open under your account. PS5-WC starts
+Confirm Steam is installed and can open under your account. LarpStation starts
 Steam minimized after XWayland is ready. If Steam is still running on
 another desktop, close it there and retry. Steam output is written to
 `state/steam.log`; launch and frame timing are logged to the session

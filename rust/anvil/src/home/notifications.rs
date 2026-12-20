@@ -57,7 +57,7 @@ fn serve(tx: SyncSender<Message>) {
                     .register_object(PATH, &info)
                     .method_call(move |conn, _, _, _, method, args, call| {
                         let result = match method {
-                            "GetServerInformation" => ("PS5-WC", "PS5-WC", "1", "1.2").to_variant(),
+                            "GetServerInformation" => ("LarpStation", "LarpStation", "1", "1.2").to_variant(),
                             "GetCapabilities" => (Vec::<String>::new(),).to_variant(),
                             "Notify" => {
                                 let id = args.child_get::<u32>(1);
@@ -113,7 +113,7 @@ fn serve(tx: SyncSender<Message>) {
                     failed.quit();
                 }
             },
-            |_, _| tracing::info!("PS5-WC desktop notifications active"),
+            |_, _| tracing::info!("LarpStation desktop notifications active"),
             move |_, _| stop.quit(),
         );
         main.run();

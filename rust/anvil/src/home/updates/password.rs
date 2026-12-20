@@ -266,7 +266,7 @@ impl Keyboard {
             if wifi.is_some() {
                 "Enter the Wi-Fi password."
             } else {
-                "Enter your system password to continue updating PS5-WC."
+                "Enter your system password to continue updating LarpStation."
             },
             (center, mid - layout.y(242.)),
             32.,

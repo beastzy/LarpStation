@@ -247,7 +247,7 @@ impl Device {
                     let driver = SDL_GetCurrentAudioDriver();
                     let name = SDL_GetAudioDeviceName(id);
                     if !driver.is_null() && !name.is_null() {
-                        tracing::info!(driver = ?CStr::from_ptr(driver), output = ?CStr::from_ptr(name), "PS5-WC audio connected");
+                        tracing::info!(driver = ?CStr::from_ptr(driver), output = ?CStr::from_ptr(name), "LarpStation audio connected");
                     }
                     return Some(Self(id));
                 }
@@ -444,7 +444,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let mut attempts = 0;
     loop {
         if reconnect {
-            tracing::warn!("PS5-WC audio output stopped responding, reconnecting");
+            tracing::warn!("LarpStation audio output stopped responding, reconnecting");
             streams.clear();
             music = None;
             device = None;

@@ -1,114 +1,96 @@
-# PS5-WC: A PS5-like Wayland Compositor
+<p align="center">
+  <img src="docs/media/larpstation.png" width="100%" alt="LarpStation — A Wayland desktop for Linux">
+</p>
 
-![Linux](https://img.shields.io/badge/platform-Linux-4c9aff)
-![Wayland](https://img.shields.io/badge/session-Wayland-7c4dff)
-![Rust](https://img.shields.io/badge/built_with-Rust-b7410e)
-![GDM and SDDM](https://img.shields.io/badge/login-GDM%20%2F%20SDDM-444c56)
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> &nbsp; · &nbsp;
+  <a href="#tour">Watch the demos</a> &nbsp; · &nbsp;
+  <a href="docs/CONTROLS.md">Controls</a> &nbsp; · &nbsp;
+  <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a> &nbsp; · &nbsp;
+  <a href="https://github.com/beastzy/LarpStation/tree/main">Main branch</a>
+</p>
 
-**A controller-first Wayland desktop environment for Linux.**
+**LarpStation** is a controller-first Wayland desktop for Linux. Launch a Steam game, bring up Control Center, save a replay, and switch back to your apps without leaving the couch. The shell, window manager, and input handling run together in one Rust compositor built on Smithay.
 
-PS5-WC is a Wayland compositor with an integrated desktop shell. It uses
-Smithay for display, window, and input management and renders Games, Apps,
-Settings, and Control Center directly. Start it from GDM, SDDM, a Linux TTY,
-or in nested preview mode.
+**Beta** includes the optional SDDM profile picker, controller setup, Wi-Fi, Bluetooth, game theme music, and a customizable Welcome Hub. [See the beta controls](docs/CONTROLS.md).
 
-[Install](#install) · [Demos and screenshots](#demos-and-screenshots) · [Controls](docs/CONTROLS.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
-
-![PS5-WC Games dashboard with the Silksong tile selected](docs/media/games.png)
-
-## Beta login experience
-
-The SDDM theme opens on a profile picker with an animated background. Select a Linux user, enter the account password, and choose a desktop session. The theme applies to the machine’s SDDM login screen, including when signing into another desktop.
-
-![PS5-WC beta login screen preview](docs/media/beta-login.png)
-
-## Demos and screenshots
-
-These demos were captured from the Rust build in a nested Wayland session.
-
-### Welcome and Games
-
-![Animated demo of startup, the Games carousel, and Game Library](docs/media/welcome-and-games.gif)
-
-### Apps, Settings, and Control Center
-
-![Animated demo of the Apps carousel, Settings, and Control Center](docs/media/apps-and-control-center.gif)
-
-Full-resolution MP4s are also available for download
-([Welcome and Games](docs/media/welcome-and-games.mp4) ·
-[Apps, Settings, and Control Center](docs/media/apps-and-control-center.mp4)).
-
-| Welcome | Game Library |
-| --- | --- |
-| ![Welcome screen and particles](docs/media/welcome.png) | ![Game Library grid](docs/media/game-library.png) |
-| **Apps** | **Settings** |
-| ![Apps carousel](docs/media/apps.png) | ![Display settings](docs/media/settings.png) |
-
-![Control Center with Home highlighted](docs/media/control-center.png)
+![LarpStation Games dashboard with Hollow Knight Silksong selected](docs/media/games.png)
 
 ## Install
 
-Clone the repository into a directory owned by the user who will run PS5-WC.
+Clone the beta branch as the user who will run the desktop.
 
 ```sh
-git clone --branch beta https://github.com/beastzy/PS5-WC.git PS5-WC-beta
-cd PS5-WC-beta
+git clone --branch beta https://github.com/beastzy/LarpStation.git LarpStation-beta
+cd LarpStation-beta
 ./install.sh
 ```
 
-The beta installer sets up dependencies, builds PS5-WC, and registers one **PS5-WC**
-session for the checkout. Sign out and choose it in GDM or SDDM. Run
-`./install.sh --dry-run` to preview the installation steps.
+The installer checks dependencies, builds the compositor, and registers **LarpStation** in your login manager. Sign out and select it in GDM or SDDM. To keep your current login theme, use `./install.sh --no-sddm-theme` instead. Use `./install.sh --dry-run` to preview the changes.
 
-See [Installation and updates](docs/INSTALLATION.md) for supported
-distributions, manual dependencies, and TTY and preview commands.
-
-### Uninstall
-
-Run `./uninstall.sh` from the installed checkout to remove its session
-entries and compiled launchers. Use `./uninstall.sh --dry-run` to preview
-the changes.
-
-## What it includes
-
-- Games and Apps carousels, a searchable library, pinning, and keyboard or
-  controller navigation.
-- Steam launch integration, fullscreen game windows, and an artwork
-  transition while games start.
-- Control Center with a window Switcher, audio and microphone controls,
-  media playback controls, and screenshots.
-- [Game theme music](docs/GAME-THEMES.md) with local soundtrack discovery,
-  one-time opt-in YouTube lookups for new games or on first focus, offline previews and adjustable crossfades.
-- Steam achievement progress on the Games carousel and in Game Hubs, with
-  playtime, collections, and per-game display presets.
-- Create with screenshots, manual recording, an opt-in replay buffer, and
-  a Media Gallery with fullscreen playback.
-- Controller testing, Wi-Fi setup, Bluetooth pairing, default audio device
-  selection, and a read-only storage breakdown in [Settings](docs/CONTROLS.md#controllers-and-network).
-- Per-output resolution and refresh selection with timed rollback, plus
-  VRR controls on supporting native outputs.
-- Welcome Hub with recent playtime, Steam downloads, achievements, controller
-  battery, capture previews, and customizable widgets.
-- Game suspension and audio muting on Home, with Continue and Switcher
-  resuming the same game.
-- Native Wayland and XDG Shell applications, XWayland for X11 applications
-  and games, and DRM/KMS output in a native session.
-- Welcome and carousel animations, menu audio, and accessibility options
-  such as reduced motion and high contrast.
-
-## Documentation
-
-| Guide | What it covers |
+| From the checkout | Command |
 | --- | --- |
-| [Installation and updates](docs/INSTALLATION.md) | Dependencies, session registration, preview, and removal |
-| [Keyboard and controller controls](docs/CONTROLS.md) | Dashboard, Steam games, app switching, and captures |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | Missing session, Steam, graphics, audio, and input |
-| [Project layout and development](docs/DEVELOPMENT.md) | Rust source, assets, build commands, and preview rendering |
+| Preview inside your desktop | `./start --nested` |
+| Start from a Linux TTY | `./start --tty` |
+| Preview removal | `./uninstall.sh --dry-run` |
+| Remove the installed session | `./uninstall.sh` |
 
-## Source and assets
+**Already installed as PS5-WC?** Update from **Settings → System → Updates**. Keep your checkout in its current directory so the launcher, captures, and settings stay together. [Installation and upgrade guide](docs/INSTALLATION.md)
 
-PS5-WC is an independent project inspired by the PlayStation interface.
-The vendored [Smithay and Anvil source](rust/LICENSE.txt) retains its MIT
-license. Demo game artwork and bundled console-style media have separate
-rights. Review those assets before redistributing them or making a public
-mirror.
+## Tour
+
+### Home and Games
+
+Browse games by cover, check your Steam achievements, and launch into fullscreen play.
+
+![Animated tour of startup, Games and the Game Library](docs/media/welcome-and-games.gif)
+
+### Apps and Control Center
+
+Switch windows, adjust sound, and capture the last moments of a game from the controller.
+
+![Animated tour of Apps, Settings and Control Center](docs/media/apps-and-control-center.gif)
+
+[Watch Home and Games in MP4](docs/media/welcome-and-games.mp4) &nbsp; · &nbsp; [Watch Apps and Control Center in MP4](docs/media/apps-and-control-center.mp4)
+
+### Sign in with a controller
+
+The optional SDDM theme includes a profile picker and an on-screen keyboard. The theme applies to everyone using this machine’s SDDM login screen.
+
+![LarpStation sign-in preview with sample profiles](docs/media/beta-login.png)
+
+<details>
+<summary><strong>Screenshot gallery</strong></summary>
+
+| Welcome | Game Library |
+| --- | --- |
+| ![Welcome screen](docs/media/welcome.png) | ![Game Library](docs/media/game-library.png) |
+| **Apps** | **Settings** |
+| ![Apps carousel](docs/media/apps.png) | ![Settings](docs/media/settings.png) |
+
+![Control Center](docs/media/control-center.png)
+
+The demos show earlier builds. Layouts and available actions vary by branch, hardware, and installed games.
+
+</details>
+
+## Inside LarpStation
+
+| Area | What you can do |
+| --- | --- |
+| Home | Browse Games and Apps, pin favorites, search your library, and check Welcome Hub. |
+| Game Hubs | Review playtime and achievements, organize collections, and choose display presets. |
+| Control Center | Switch windows, control media, change audio devices, or return to a running game. |
+| Create | Take screenshots, record gameplay, and save recent moments with the optional replay buffer. |
+| Displays | Choose resolution, refresh rate, and variable refresh on supported native outputs. |
+| Linux sessions | Run Wayland and XWayland clients on DRM/KMS or preview in a window. |
+| Game themes | Play a local soundtrack or opt in to [automatic music discovery](docs/GAME-THEMES.md). |
+| Devices | Test controller buttons, pair Bluetooth accessories, set up Wi-Fi, and check storage. |
+
+[Controls](docs/CONTROLS.md) · [Supported distributions](docs/INSTALLATION.md) · [Development](docs/DEVELOPMENT.md) · [Report an issue](https://github.com/beastzy/LarpStation/issues)
+
+---
+
+<p align="center"><img src="docs/media/larpstation.svg" alt="LarpStation" width="58"></p>
+
+LarpStation is an independent project inspired by the PlayStation interface. It is unaffiliated with Sony Interactive Entertainment. The vendored [Smithay and Anvil source](rust/LICENSE.txt) retains its MIT license. Game artwork and bundled media have separate rights.

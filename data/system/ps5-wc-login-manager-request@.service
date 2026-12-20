@@ -1,5 +1,5 @@
 [Unit]
-Description=PS5-WC login manager switch request
+Description=LarpStation login manager switch request
 CollectMode=inactive-or-failed
 
 [Service]

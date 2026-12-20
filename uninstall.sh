@@ -29,7 +29,7 @@ if [ -z "${PS5_WC_SESSION_DIR:-}" ]; then
 fi
 for entry do
     [ -f "$entry" ] && [ ! -L "$entry" ] || continue
-    grep -Fxq -e 'Name=PS5-WC' -e 'Name=PS5-WC Beta' "$entry" || continue
+    grep -Fxq -e 'Name=LarpStation' -e 'Name=PS5-WC' -e 'Name=PS5-WC Beta' "$entry" || continue
     grep -Fxq -e "$launcher" -e "$legacy_launcher" -- "$entry" || continue
     if "$dry_run"; then
         printf 'Would remove session: %s\n' "$entry"
@@ -41,7 +41,7 @@ done
 
 rule=/etc/udev/rules.d/70-ps5-wc-cyclone.rules
 if [ -f "$root/state/installed-cyclone-rule" ] &&
-    ! grep -Fxl -e 'Name=PS5-WC' -e 'Name=PS5-WC Beta' "$session_dir"/*.desktop >/dev/null 2>&1 &&
+    ! grep -Fxl -e 'Name=LarpStation' -e 'Name=PS5-WC' -e 'Name=PS5-WC Beta' "$session_dir"/*.desktop >/dev/null 2>&1 &&
     cmp -s "$root/data/udev/70-ps5-wc-cyclone.rules" "$rule"; then
     if "$dry_run"; then
         printf 'Would remove GameSir access rule: %s\n' "$rule"
@@ -67,8 +67,8 @@ else
     rm -f -- "$root/state/update-source.json" "$root/state/installed-cyclone-rule" "$root/state/installed-profile"
 fi
 
-for build in debug release; do
-    binary="$root/rust/target/$build/ps5-wc"
+for binary in "$root"/rust/target/debug/larpstation "$root"/rust/target/release/larpstation \
+    "$root"/rust/target/debug/ps5-wc "$root"/rust/target/release/ps5-wc; do
     [ -f "$binary" ] || continue
     if "$dry_run"; then
         printf 'Would remove launcher: %s\n' "$binary"

@@ -2509,7 +2509,7 @@ const SETTINGS: [(&str, &[&str]); 9] = [
         ],
     ),
     ("System", &["Log Out", "Shut Down", "Terminal", "Suspend", "Updates", "Storage"]),
-    ("About", &["PS5-WC", "Installed Build", "Resolution"]),
+    ("About", &["LarpStation", "Installed Build", "Resolution"]),
     (
         "Performance",
         &["System Load", "System Memory", "DE Process Memory", "Process ID"],

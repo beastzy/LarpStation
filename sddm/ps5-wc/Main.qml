@@ -382,7 +382,7 @@ Rectangle {
     Text {
         anchors.horizontalCenter: parent.horizontalCenter
         y: root.height * 0.139
-        text: qsTr("Welcome Back to PS5-WC")
+        text: qsTr("Welcome Back to LarpStation")
         font.pixelSize: Math.round(root.height * 0.05)
         font.weight: Font.Light
         color: "#f4f4f6"
@@ -743,7 +743,7 @@ Rectangle {
                     wrapMode: Text.WordWrap
                     text: root.managerMessage ||
                           (root.requestedManager ? qsTr("Switch to %1 and restart?").arg(root.requestedManager) :
-                          (root.managerAvailable ? "" : qsTr("Switching requires both managers and the PS5-WC greeter switch service.")))
+                          (root.managerAvailable ? "" : qsTr("Switching requires both managers and the LarpStation greeter switch service.")))
                     font.pixelSize: 17 * root.u
                 }
                 ActionButton {

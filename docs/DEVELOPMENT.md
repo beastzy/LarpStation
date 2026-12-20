@@ -7,8 +7,8 @@ assets/
   sfx/         Menu music and sound effects
 bin/           Runtime helper for Steam game suspension and audio
 docs/          Installation, controls, troubleshooting, and demo media
-rust/          Smithay workspace and the PS5-WC compositor
-rust/anvil/    PS5-WC binary, Wayland seat, and compositor-owned dashboard
+rust/          Smithay workspace and the LarpStation compositor
+rust/anvil/    LarpStation binary, Wayland seat, and compositor-owned dashboard
 build-rust     Cargo build wrapper
 install.sh     Dependency setup, build, and session registration
 install-session

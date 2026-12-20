@@ -1199,7 +1199,7 @@ pub trait Backend {
         _output: &Output,
         _mode: smithay::output::Mode,
     ) -> Result<(), String> {
-        Err("Display modes can be changed in the native PS5-WC session.".into())
+        Err("Display modes can be changed in the native LarpStation session.".into())
     }
     fn output_vrr(&self, _output: &Output) -> Option<bool> {
         None

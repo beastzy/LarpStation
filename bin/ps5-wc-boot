@@ -83,7 +83,7 @@ def main():
         run("rm", "-f", "--", SDDM_ORDER)
     if managed_file(GRUB_DROPIN, GRUB_SETTINGS):
         if not shutil.which("update-grub"):
-            raise ValueError("update-grub is required to remove the old PS5-WC splash flag.")
+            raise ValueError("update-grub is required to remove the old LarpStation splash flag.")
         run("rm", "-f", "--", GRUB_DROPIN)
         try:
             run("update-grub")
@@ -98,11 +98,11 @@ def main():
     ))
     run("rmdir", "--ignore-fail-on-non-empty", "--", THEME)
     run("systemctl", "daemon-reload")
-    print("Removed the old PS5-WC boot intro.")
+    print("Removed the old LarpStation boot intro.")
 
 
 if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f"PS5-WC boot cleanup: {error}")
+        raise SystemExit(f"LarpStation boot cleanup: {error}")

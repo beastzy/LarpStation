@@ -1,7 +1,7 @@
 [SddmGreeterTheme]
-Name=PS5-WC
-Description=Console profile picker for PS5-WC
-Author=PS5-WC contributors
+Name=LarpStation
+Description=Console profile picker for LarpStation
+Author=LarpStation contributors
 License=GPL-3.0-or-later
 Type=sddm-theme
 Version=1.0

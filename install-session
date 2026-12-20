@@ -40,7 +40,7 @@ esac
 entry() {
     cat <<EOF
 [Desktop Entry]
-Name=PS5-WC
+Name=LarpStation
 Comment=Console-style Wayland compositor
 Exec=$launcher --session-picker
 Type=Application
@@ -61,7 +61,7 @@ privileged() {
 
 is_registered() {
     [ -f "$1" ] && [ ! -L "$1" ] &&
-        grep -Fxq -e 'Name=PS5-WC' -e 'Name=PS5-WC Beta' -- "$1" &&
+        grep -Fxq -e 'Name=LarpStation' -e 'Name=PS5-WC' -e 'Name=PS5-WC Beta' -- "$1" &&
         grep -Fxq 'Comment=Console-style Wayland compositor' -- "$1" &&
         grep -Fxq -e "$exec_line" -e "$legacy_exec" -- "$1"
 }
@@ -136,14 +136,14 @@ fi
 
 if ! cmp -s "$desktop/ps5-wc.desktop" "$destination"; then
     privileged install -Dm644 -- "$desktop/ps5-wc.desktop" "$destination"
-    printf 'Registered PS5-WC in %s\n' "$destination"
+    printf 'Registered LarpStation in %s\n' "$destination"
 fi
 
 for directory do
     for candidate in "$directory"/*.desktop; do
         if [ "$candidate" != "$destination" ] && is_registered "$candidate"; then
             privileged rm -- "$candidate"
-            printf 'Removed duplicate PS5-WC entry: %s\n' "$candidate"
+            printf 'Removed duplicate LarpStation entry: %s\n' "$candidate"
         fi
     done
 done

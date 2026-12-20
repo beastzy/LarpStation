@@ -1072,7 +1072,7 @@ impl AnvilState<UdevData> {
                 allocator.prefer_format(format);
             }
             eprintln!(
-                "PS5-WC sign-in: inherited AMD framebuffer {:?} ({:?})",
+                "LarpStation sign-in: inherited AMD framebuffer {:?} ({:?})",
                 format.code, format.modifier,
             );
         }
@@ -2091,7 +2091,7 @@ fn render_surface<'a>(
                     if first_greeter_frame {
                         let format = element.buffer().format();
                         eprintln!(
-                            "PS5-WC sign-in: first {} buffer {:?} ({:?})",
+                            "LarpStation sign-in: first {} buffer {:?} ({:?})",
                             output.name(), format.code, format.modifier,
                         );
                     }

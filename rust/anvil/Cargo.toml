@@ -7,7 +7,7 @@ publish = false
 version = "0.0.1"
 
 [[bin]]
-name = "ps5-wc"
+name = "larpstation"
 path = "src/main.rs"
 
 [dependencies]

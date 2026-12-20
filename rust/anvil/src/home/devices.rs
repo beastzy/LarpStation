@@ -160,7 +160,7 @@ impl Devices {
         } else if matches!(network.security, Security::Personal(_)) {
             self.screen = Screen::Password(Keyboard::default());
         } else {
-            self.message = "This security type requires setup outside PS5-WC.";
+            self.message = "This security type requires setup outside LarpStation.";
         }
     }
 

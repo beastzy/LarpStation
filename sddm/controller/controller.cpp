@@ -357,7 +357,7 @@ private:
     }
 
     bool connectDevice() {
-        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_NAME, "PS5-WC Login");
+        SDL_SetHint(SDL_HINT_AUDIO_DEVICE_STREAM_NAME, "LarpStation Login");
         // Use the same per-user server for playback and volume commands.
         if (preferPulse) {
             qputenv("PULSE_SERVER", "unix:" + qgetenv("XDG_RUNTIME_DIR") + "/pulse/native");
@@ -505,7 +505,7 @@ private:
                     timer.start(attempts < 8 ? 100 : 350);
                 else {
                     timer.stop();
-                    qWarning("PS5-WC login audio: %s", SDL_GetError());
+                    qWarning("LarpStation login audio: %s", SDL_GetError());
                 }
                 return;
             }
@@ -530,7 +530,7 @@ private:
                 while (!stopping.load()) {
                     int queued = SDL_GetAudioStreamQueued(music);
                     if (queued < 0) {
-                        qWarning("PS5-WC login audio queue: %s", SDL_GetError());
+                        qWarning("LarpStation login audio queue: %s", SDL_GetError());
                         return;
                     }
                     // Exclude buffered frames and the boot-only portion of the crossfade.
@@ -540,7 +540,7 @@ private:
                     while (queued < 3 * chunkBytes && !stopping.load()) {
                         mixChunk();
                         if (!SDL_PutAudioStreamData(music, buffer.data(), chunkBytes)) {
-                            qWarning("PS5-WC login audio write: %s", SDL_GetError());
+                            qWarning("LarpStation login audio write: %s", SDL_GetError());
                             return;
                         }
                         queued += chunkBytes;

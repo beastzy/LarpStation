@@ -19,6 +19,18 @@ The installer limits parallel Rust compilation using available memory, Linux
 cgroup v2 memory limits, and the CPUs available to the session. It uses
 one to eight jobs. Set `CARGO_BUILD_JOBS=1 ./install.sh` to force a single job.
 
+## Upgrading from PS5-WC
+
+Keep the existing checkout in place. Use **Settings → System → Updates** or run the following from your existing checkout if its origin is the official repository.
+
+```sh
+git remote set-url origin https://github.com/beastzy/LarpStation.git
+git pull --ff-only
+./install.sh --skip-deps
+```
+
+The launcher now runs `larpstation`. The previous session ID, settings, captures, and internal `ps5-wc` paths stay compatible. Session registration changes the display name to **LarpStation**. Updates continue to follow the installed branch.
+
 ## Distributions
 
 Automatic dependency installation supports Arch and CachyOS, Fedora, and
@@ -44,7 +56,7 @@ controls, and Foot for the terminal shortcut. Then run:
 
 ## Session registration
 
-After installing, sign out and choose **PS5-WC** from the session picker.
+After installing, sign out and choose **LarpStation** from the session picker.
 The entry is normally installed under `/usr/share/wayland-sessions`.
 Updates reuse the checkout's registered session ID and remove duplicate entries for that checkout.
 
@@ -58,15 +70,15 @@ desktop, use `./start --nested`.
 
 ## SDDM login theme
 
-When SDDM is installed, the beta installer offers the PS5-WC theme to everyone at the login screen. Use `./install.sh --no-sddm-theme` for the desktop session alone. Use `./install.sh --sddm-theme` to request SDDM and its theme dependencies explicitly. Choose GDM or SDDM through **Change Login Manager** when both are available. The desktop session is listed as **PS5-WC** in either manager.
+When SDDM is installed, the beta installer offers the LarpStation theme to everyone at the login screen. Use `./install.sh --no-sddm-theme` for the desktop session alone. Use `./install.sh --sddm-theme` to request SDDM and its theme dependencies explicitly. Choose GDM or SDDM through **Change Login Manager** when both are available. The desktop session is listed as **LarpStation** in either manager.
 
 Use `./install.sh --sddm-theme-only` to install the theme and SDDM without
-rebuilding PS5-WC. On Debian, the theme requires Debian 13 or later for a
+rebuilding LarpStation. On Debian, the theme requires Debian 13 or later for a
 Qt 6 SDDM greeter and SDL3.
 
 After installing the theme on Debian,
 run `sudo dpkg-reconfigure sddm` in the guest and select **sddm**.
-Reboot the guest when ready. At the SDDM screen, select **PS5-WC**
+Reboot the guest when ready. At the SDDM screen, select **LarpStation**
 from the session picker.
 
 In the SDDM profile picker, use the D-pad to choose a profile and Cross/A
@@ -88,11 +100,11 @@ Set `AudioEnabled=false` in the theme’s `theme.conf.user` to mute it.
 The SDDM theme plays the Welcome animation once per boot before revealing
 the profile picker. Signing out brings the picker back immediately.
 Press a key, use the D-pad or a controller button, or click to skip the intro.
-Signing in through this theme then opens the PS5-WC dashboard. Set
+Signing in through this theme then opens the LarpStation dashboard. Set
 `StartupIntroEnabled=false` in the theme’s `theme.conf.user` to reveal the
 picker immediately. Reduced Motion controls the compositor's own intro
 when another login path is used. Updating removes the
-retired PS5-WC boot intro and restores the previous boot theme when this
+retired LarpStation boot intro and restores the previous boot theme when this
 checkout installed it.
 
 ### Wayland greeter handoff
@@ -100,12 +112,12 @@ checkout installed it.
 Use `./install.sh --sddm-theme-only --sddm-wayland` with labwc installed
 to run the SDDM theme on Wayland. The greeter keeps its wallpaper surface
 mapped after authentication so the display can retain that frame while
-GNOME or PS5-WC starts. The login manager still owns authentication and
+GNOME or LarpStation starts. The login manager still owns authentication and
 starts the selected session normally. This setting takes effect the next
 time SDDM starts.
 
 Beta updates from **Settings → System → Updates** enable this handoff
-for the active PS5-WC SDDM theme when labwc and the Qt 6 Wayland platform
+for the active LarpStation SDDM theme when labwc and the Qt 6 Wayland platform
 plugin are available and SDDM uses its default X11 configuration. Existing
 display server overrides are respected. Run `./bin/ps5-wc-sddm-theme disable-wayland`
 from the installed checkout to restore the prior setting and keep it on
@@ -114,7 +126,7 @@ future updates.
 ### Switch between GDM and SDDM
 
 On systemd installations with both managers present, the beta installer
-enables **Change Login Manager** on the PS5-WC SDDM screen and adds a
+enables **Change Login Manager** on the LarpStation SDDM screen and adds a
 labeled **Change Login Manager** button to GDM's top bar on supported GNOME Shell versions.
 Choose **GDM** or **SDDM**, then confirm **Switch and Restart** at the
 login screen. The switch is available to the active local greeter on
@@ -128,7 +140,7 @@ login manager.
 
 ## Update or remove
 
-The installer records the upstream repository, branch and installed commit. In a native PS5-WC session the first check runs after 30 seconds, then every six hours. An available update appears in **Control Center → Notifications**. Offline checks retry after 15 minutes. You can also run `./bin/ps5-wc-updates check` from the checkout. Detached-commit installations have no branch to follow.
+The installer records the upstream repository, branch and installed commit. In a native LarpStation session the first check runs after 30 seconds, then every six hours. An available update appears in **Control Center → Notifications**. Offline checks retry after 15 minutes. You can also run `./bin/ps5-wc-updates check` from the checkout. Detached-commit installations have no branch to follow.
 
 To check immediately from the desktop, open **Settings → System → Updates**.
 If an update is available, choose **Update** to watch installation progress
