@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="#install"><strong>Install</strong></a> &nbsp; · &nbsp;
-  <a href="#tour">Watch the demos</a> &nbsp; · &nbsp;
+  <a href="#tour">Watch the tour</a> &nbsp; · &nbsp;
   <a href="docs/CONTROLS.md">Controls</a> &nbsp; · &nbsp;
   <a href="docs/TROUBLESHOOTING.md">Troubleshooting</a> &nbsp; · &nbsp;
   <a href="https://github.com/beastzy/LarpStation/tree/main">Main branch</a>
@@ -14,7 +14,25 @@
 
 **Beta** includes the optional SDDM profile picker, controller setup, Wi-Fi, Bluetooth, game theme music, and a customizable Welcome Hub. [See the beta controls](docs/CONTROLS.md).
 
-![LarpStation Games dashboard with Hollow Knight Silksong selected](docs/media/games.png)
+## Tour
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/beastzy/LarpStation/beta/docs/media/larpstation-tour.mp4">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/beastzy/LarpStation/beta/docs/media/welcome.png">
+      <source type="image/webp" srcset="https://raw.githubusercontent.com/beastzy/LarpStation/beta/docs/media/larpstation-tour.webp">
+      <img src="docs/media/larpstation-tour.gif" width="100%" alt="LarpStation tour from the Welcome Hub through Games, Control Center, Create, both libraries, Search and Settings">
+    </picture>
+  </a>
+</p>
+
+<p align="center">
+  <a href="https://raw.githubusercontent.com/beastzy/LarpStation/beta/docs/media/larpstation-tour.mp4"><strong>Watch with sound · 1080p60</strong></a> &nbsp; · &nbsp;
+  <a href="https://raw.githubusercontent.com/beastzy/LarpStation/beta/docs/media/larpstation-tour.gif">Open the HD GIF</a> &nbsp; · &nbsp;
+  <a href="#screenshots">Screenshots</a>
+</p>
+
+In 32.5 seconds, go from the Welcome Hub to a game, open Control Center, and explore both libraries, Search, and controller settings. Captured on [LarpStation beta](https://github.com/beastzy/LarpStation/tree/beta) with sample activity.
 
 ## Install
 
@@ -37,42 +55,32 @@ The installer checks dependencies, builds the compositor, and registers **LarpSt
 
 **Already installed as PS5-WC?** Update from **Settings → System → Updates**. Keep your checkout in its current directory so the launcher, captures, and settings stay together. [Installation and upgrade guide](docs/INSTALLATION.md)
 
-## Tour
+## Screenshots
 
-### Home and Games
+| Welcome Hub | Games |
+| --- | --- |
+| ![Welcome Hub with Steam downloads, achievements and controller status](docs/media/welcome.png) | ![Hollow Knight Silksong selected with achievement progress](docs/media/games.png) |
+| **Control Center** | **Create** |
+| ![Control Center over the Games carousel](docs/media/control-center.png) | ![Create menu with screenshot and recording controls](docs/media/create.png) |
+| **Game Library** | **App Library** |
+| ![Installed games in the Game Library](docs/media/game-library.png) | ![Installed apps in the App Library](docs/media/app-library.png) |
 
-Browse games by cover, check your Steam achievements, and launch into fullscreen play.
+<details>
+<summary><strong>Apps, Search, Settings and controller testing</strong></summary>
 
-![Animated tour of startup, Games and the Game Library](docs/media/welcome-and-games.gif)
+| Apps | Search |
+| --- | --- |
+| ![Apps carousel with Spotify selected](docs/media/apps.png) | ![Search with the on-screen keyboard](docs/media/keyboard.png) |
+| **Settings** | **Controller test** |
+| ![Settings categories](docs/media/settings.png) | ![Controller test showing four detected buttons](docs/media/controller.png) |
 
-### Apps and Control Center
-
-Switch windows, adjust sound, and capture the last moments of a game from the controller.
-
-![Animated tour of Apps, Settings and Control Center](docs/media/apps-and-control-center.gif)
-
-[Watch Home and Games in MP4](docs/media/welcome-and-games.mp4) &nbsp; · &nbsp; [Watch Apps and Control Center in MP4](docs/media/apps-and-control-center.mp4)
+</details>
 
 ### Sign in with a controller
 
 The optional SDDM theme includes a profile picker and an on-screen keyboard. The theme applies to everyone using this machine’s SDDM login screen.
 
 ![LarpStation sign-in preview with sample profiles](docs/media/beta-login.png)
-
-<details>
-<summary><strong>Screenshot gallery</strong></summary>
-
-| Welcome | Game Library |
-| --- | --- |
-| ![Welcome screen](docs/media/welcome.png) | ![Game Library](docs/media/game-library.png) |
-| **Apps** | **Settings** |
-| ![Apps carousel](docs/media/apps.png) | ![Settings](docs/media/settings.png) |
-
-![Control Center](docs/media/control-center.png)
-
-The demos show earlier builds. Layouts and available actions vary by branch, hardware, and installed games.
-
-</details>
 
 ## Inside LarpStation
 
