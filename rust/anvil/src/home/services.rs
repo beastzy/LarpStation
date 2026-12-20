@@ -156,7 +156,7 @@ fn adjust_output(key: VolumeKey) -> Option<VolumeNotice> {
     Some(VolumeNotice { percent: percent as u8, muted })
 }
 
-fn audio_devices(audio: Audio) -> Vec<Device> {
+pub(super) fn audio_devices(audio: Audio) -> Vec<Device> {
     let default = command("pactl", &[&format!("get-default-{}", audio.device())]);
     let Some(text) = command("pactl", &["list", audio.devices()]) else {
         return Vec::new();
@@ -233,6 +233,10 @@ fn media() -> Option<Media> {
         .max_by_key(|track| track.playing)
 }
 
+pub(super) fn select_device(kind: Audio, id: &str) -> Option<String> {
+    command("pactl", &[&format!("set-default-{}", kind.device()), id])
+}
+
 fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &'static str> {
     const UNAVAILABLE: &str = "The device or media player is unavailable.";
     let result = match request {
@@ -240,9 +244,7 @@ fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &
             *watch = active;
             return Ok(None);
         }
-        Request::Select(kind, id) => {
-            command("pactl", &[&format!("set-default-{}", kind.device()), &id])
-        }
+        Request::Select(kind, id) => select_device(kind, &id),
         Request::Volume(kind, id, step) => command(
             "pactl",
             &[

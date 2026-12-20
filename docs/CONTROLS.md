@@ -92,6 +92,33 @@ Hidden networks, enterprise authentication and other network services
 still need separate setup. PS5-WC leaves the radio and system permissions
 unchanged.
 
+### Bluetooth Accessories
+
+Open Settings → Controllers and Network → Bluetooth Accessories. Wake a
+saved device and select it to reconnect. For a new device, put it in
+pairing mode and choose **Find Nearby Accessories**. Select the accessory
+as it appears during the ten-second scan. Confirm Pair and, if prompted,
+check that the six digits match before selecting Matches. Back cancels
+a code prompt. Use Options, F10 or the Forget button on a saved accessory
+to review removal. Keep another input device available before confirming.
+
+This uses the first powered BlueZ adapter for discovery. It leaves radio
+power, global pairing settings and the default pairing agent alone.
+Devices requiring you to type a legacy PIN into the computer still need
+the system Bluetooth tools. Battery level appears when BlueZ reports it.
+
+## Storage
+
+Open Settings → System → Storage. Choose a Steam library for a list of
+titles sorted by the installed sizes reported in Steam's manifests.
+Back restores the previous row. Refresh takes another snapshot.
+
+Drive totals include other files on the same filesystem. The individual
+PS5-WC rows show allocated file blocks, count hard links once and report
+temporary replay segments separately from recordings. Steam totals can
+include shared content and tools. These estimates do not predict how
+much space deleting a file would free. The page has no delete actions.
+
 ## Game Hubs and collections
 
 In Game Library, press Triangle, Y, F6, or C to open Collections. Back
@@ -253,6 +280,12 @@ Opening another panel or closing the dock cancels an unfinished move.
   Steam controls when these become available.
 
 ## Sound and app notifications
+
+Settings → Sound → Output Device or Microphone lists devices with their
+current levels or mute status. Select a device to set the system default
+using pactl. Select Refresh after plugging in a new headset. Apps with
+their own routing may keep using the previous device. Choosing a microphone
+leaves it muted if it was already muted.
 
 Settings → Sound provides independent Home Music and Sound Effects levels.
 Use Left and Right to change them in five-percent steps. Opening Control

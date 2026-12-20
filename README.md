@@ -83,6 +83,8 @@ the changes.
   playtime, collections, and per-game display presets.
 - Create with screenshots, manual recording, an opt-in replay buffer, and
   a Media Gallery with fullscreen playback.
+- Controller testing, Wi-Fi setup, Bluetooth pairing, default audio device
+  selection, and a read-only storage breakdown in [Settings](docs/CONTROLS.md#controllers-and-network).
 - Per-output resolution and refresh selection with timed rollback, plus
   VRR controls on supporting native outputs.
 - Welcome Hub with recent playtime, Steam downloads, achievements, controller

@@ -52,7 +52,11 @@ Do Not Disturb suppresses achievement and background update chimes.
 
 ## Controller and Wi-Fi checks
 
-The `controller-test` and `wifi` views for `--render-home` use sample data.
+The `controller-test`, `wifi`, `bluetooth`, `audio-output` and `storage`
+views for `--render-home` use sample data. Run
+`python3 tests/accessories.py PATH_TO_ANVIL_TEST_BINARY` to exercise
+discovery, pairing confirmation, connection and removal on a private
+bus and verify audio selection against a temporary pactl stand-in.
 Run `python3 tests/wifi.py PATH_TO_ANVIL_TEST_BINARY` with PyGObject and
 dbus-daemon installed. The test uses a private bus for scanning, saved
 connections, new profiles and failed activation cleanup.

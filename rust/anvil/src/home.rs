@@ -912,6 +912,10 @@ impl Home {
             }
             (8, 0) => self.open_controller_test(),
             (8, 1) => self.open_wifi(),
+            (8, 2) => self.open_device_panel(devices::Kind::Bluetooth),
+            (6, 3) => self.open_device_panel(devices::Kind::Sound(services::Audio::Output)),
+            (6, 4) => self.open_device_panel(devices::Kind::Sound(services::Audio::Input)),
+            (1, 5) => self.open_device_panel(devices::Kind::Storage),
             (5, 1) => self.customize_welcome(),
             (5, 2) => self.open_collections(),
             (5, 3) => self.open_gallery(),
@@ -972,6 +976,9 @@ impl Home {
                 .unwrap_or_default(),
             (8, 0) => self.controller_summary(),
             (8, 1) => "Browse Networks".into(),
+            (8, 2) => "Manage".into(),
+            (6, 3 | 4) => "Choose Device".into(),
+            (1, 5) => "View Usage".into(),
             (7, 0) => if self.do_not_disturb { "On" } else { "Off" }.into(),
             (7, 1) => if self.desktop_notifications { "On" } else { "Off" }.into(),
             (6, 2) => self.themes.setting_value().into(),
@@ -1063,6 +1070,7 @@ impl Home {
             (1, Some(2)) => "Open a terminal in this Wayland session.",
             (1, Some(3)) => "Put the computer to sleep and keep this session open.",
             (1, Some(4)) => "Check the installed branch for updates and review before installing.",
+            (1, Some(5)) => "Review Steam libraries, captures and local disk usage.",
             (1, _) => "Manage power, end this session or check for updates.",
             (2, _) => "View the compositor version, build and active resolution.",
             (3, _) => "View current system load and compositor memory usage.",
@@ -1074,11 +1082,15 @@ impl Home {
             (5, Some(3)) => "Browse saved screenshots and recordings by game.",
             (5, _) => "Customize your Welcome Hub and browse collections and captures.",
             (6, Some(2)) => "Choose music for games on the Home carousel.",
+            (6, Some(3)) => "Choose the default speakers or headset for this session.",
+            (6, Some(4)) => "Choose the default microphone. This leaves its mute state unchanged.",
             (6, _) => "Use Left and Right to change Home audio without changing game volume.",
             (7, Some(0)) => "Silence notification banners while keeping notification history.",
             (7, _) => "Choose which alerts appear during your session.",
             (8, Some(0)) => "Check the D-pad, face buttons, triggers, stick clicks and shoulder buttons.",
-            (8, _) => "Find and connect to nearby Wi-Fi networks using NetworkManager.",
+            (8, Some(1)) => "Find and connect to nearby Wi-Fi networks using NetworkManager.",
+            (8, Some(2)) => "Find, pair or reconnect Bluetooth controllers and headsets.",
+            (8, _) => "Test controls, manage Bluetooth accessories and connect to Wi-Fi.",
             _ => "",
         }
     }
@@ -1888,10 +1900,10 @@ impl Home {
             "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
-            "settings" | "sound" | "themes" | "controller-test" | "wifi" => Page::Settings,
+            "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1918,7 +1930,7 @@ impl Home {
                 self.load_welcome_preview();
                 self.open_create();
             }
-            "controller-test" | "wifi" => self.preview_devices(view),
+            "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => self.preview_devices(view),
             "themes" => self.open_theme_settings(),
             "sound" => {
                 self.select_category(6);
@@ -2496,7 +2508,7 @@ const SETTINGS: [(&str, &[&str]); 9] = [
             "HDR",
         ],
     ),
-    ("System", &["Log Out", "Shut Down", "Terminal", "Suspend", "Updates"]),
+    ("System", &["Log Out", "Shut Down", "Terminal", "Suspend", "Updates", "Storage"]),
     ("About", &["PS5-WC", "Installed Build", "Resolution"]),
     (
         "Performance",
@@ -2519,9 +2531,9 @@ const SETTINGS: [(&str, &[&str]); 9] = [
             "Media Gallery",
         ],
     ),
-    ("Sound", &["Home Music", "Sound Effects", "Game Theme Music"]),
+    ("Sound", &["Home Music", "Sound Effects", "Game Theme Music", "Output Device", "Microphone"]),
     ("Notifications", &["Do Not Disturb", "App Alerts (next login)"]),
-    ("Controllers and Network", &["Test Controller Buttons", "Wi-Fi"]),
+    ("Controllers and Network", &["Test Controller Buttons", "Wi-Fi", "Bluetooth Accessories"]),
 ];
 
 fn read_choice<T: Copy + PartialEq + std::str::FromStr>(

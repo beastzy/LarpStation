@@ -1,4 +1,6 @@
-//! Controller checks and Wi-Fi are modal Settings pages. No polling while browsing Home.
+//! On-demand Settings pages. No polling while browsing Home.
+mod panel;
+pub(super) use panel::Kind;
 mod wifi;
 
 use super::{
@@ -42,6 +44,7 @@ enum Screen {
         seen: u16,
         last: Option<usize>,
     },
+    Panel(panel::Panel),
     Networks,
     Confirm,
     Password(Keyboard),
@@ -56,6 +59,7 @@ pub(super) struct Devices {
     busy: bool,
     message: &'static str,
     replies: Option<Sender<Reply>>,
+    panels: Option<Sender<panel::Update>>,
 }
 
 impl std::fmt::Debug for Devices {
@@ -68,6 +72,16 @@ impl std::fmt::Debug for Devices {
 }
 
 pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
+    let (send, receive) = channel::<panel::Update>();
+    if state.handle.insert_source(receive, |event, _, state| {
+        if let (Event::Msg(update), Screen::Panel(panel)) = (event, &mut state.home.devices.screen) {
+            if panel.apply(update) {
+                state.home.changed();
+            }
+        }
+    }).is_ok() {
+        state.home.devices.panels = Some(send);
+    }
     let (send, receive) = channel();
     if state
         .handle
@@ -195,6 +209,12 @@ impl Home {
         self.devices.screen = Screen::Buttons { seen: 0, last: None };
     }
 
+    pub(super) fn open_device_panel(&mut self, kind: Kind) {
+        self.devices.screen = Screen::Panel(panel::Panel::open(
+            kind, self.root.clone(), self.devices.panels.clone(),
+        ));
+    }
+
     pub(super) fn open_wifi(&mut self) {
         let devices = &mut self.devices;
         devices.screen = Screen::Networks;
@@ -265,6 +285,15 @@ impl Home {
         }
         let d = &mut self.devices;
         match &mut d.screen {
+            Screen::Panel(_) if controller => {
+                // Route non-text pages through the same feedback path as keyboard navigation.
+                return false;
+            }
+            Screen::Panel(panel) => {
+                if panel.press(sym) {
+                    self.close_devices();
+                }
+            }
             Screen::Password(keys) => {
                 let action = keys.press(
                     sym,
@@ -308,6 +337,7 @@ impl Home {
         }
         let d = &mut self.devices;
         match &mut d.screen {
+            Screen::Panel(panel) => panel.click(layout, x, y),
             Screen::Password(keys) => {
                 let action = keys.click(layout, x, y);
                 d.password(action);
@@ -332,7 +362,9 @@ impl Home {
     pub(super) fn preview_devices(&mut self, view: &str) {
         self.select_category(8);
         self.settings_options = true;
-        if view == "controller-test" {
+        if let Some(panel) = panel::preview(view) {
+            self.devices.screen = Screen::Panel(panel);
+        } else if view == "controller-test" {
             self.devices.count = 1;
             self.open_controller_test();
             for key in [Keysym::Up, Keysym::Right, Keysym::Return, Keysym::F23] {
@@ -355,16 +387,17 @@ impl Home {
             label(cr, s, (x, layout.y(y)), layout.font(size), weight, color, align)
         };
         let center = |s: &str, y: f64, size: f64, color| text(s, 1440., y, size, 400, color, Align::Center);
-        let title = if matches!(d.screen, Screen::Buttons { .. }) {
-            "Test Controller Buttons"
-        } else {
-            "Wi-Fi"
+        let title = match &d.screen {
+            Screen::Buttons { .. } => "Test Controller Buttons",
+            Screen::Panel(panel) => panel.title(),
+            _ => "Wi-Fi",
         };
         text(title, 470., 240., 64., 500, WHITE, Align::Left);
         let b = back(layout);
         b.fill(cr, b.3 / 2., (1., 1., 1., 0.10))?;
         text("‹   Back", b.0 + b.2 / 2., 1568., 38., 500, WHITE, Align::Center);
         match &d.screen {
+            Screen::Panel(panel) => panel.paint(cr, layout, self.high_contrast)?,
             Screen::Buttons { seen, last } => {
                 text(&self.controller_summary(), 470., 344., 39., 400, DIM, Align::Left);
                 text(
