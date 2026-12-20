@@ -24,7 +24,7 @@ desktop=$("$root/install-session" --print)
 launcher=$(printf '%s\n' "$desktop" | sed -n '/^Exec=/p')
 for entry in "$session_dir"/*.desktop; do
     [ -f "$entry" ] && [ ! -L "$entry" ] || continue
-    grep -Fxq 'Name=PS5-WC' "$entry" && grep -Fxq -- "$launcher" "$entry" || continue
+    grep -Fxq -e 'Name=LarpStation' -e 'Name=PS5-WC' "$entry" && grep -Fxq -- "$launcher" "$entry" || continue
     if "$dry_run"; then
         printf 'Would remove session: %s\n' "$entry"
     else
@@ -43,8 +43,8 @@ if cmp -s "$root/data/udev/70-ps5-wc-cyclone.rules" "$rule"; then
     fi
 fi
 
-for build in debug release; do
-    binary="$root/rust/target/$build/ps5-wc"
+for binary in "$root"/rust/target/debug/larpstation "$root"/rust/target/release/larpstation \
+    "$root"/rust/target/debug/ps5-wc "$root"/rust/target/release/ps5-wc; do
     [ -f "$binary" ] || continue
     if "$dry_run"; then
         printf 'Would remove launcher: %s\n' "$binary"

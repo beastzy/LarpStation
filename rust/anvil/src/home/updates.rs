@@ -317,7 +317,7 @@ impl Home {
                     0..=21 => "Checking the installed branch",
                     22..=41 => "Downloading the update",
                     42..=64 => "Installing dependencies",
-                    65..=89 => "Building PS5-WC",
+                    65..=89 => "Building LarpStation",
                     _ => "Finishing installation",
                 };
                 ("Updating", Some(status))

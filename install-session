@@ -40,7 +40,7 @@ esac
 entry() {
     cat <<EOF
 [Desktop Entry]
-Name=PS5-WC
+Name=LarpStation
 Comment=Console-style Wayland compositor
 Exec=$launcher --session-picker
 Type=Application
@@ -74,7 +74,7 @@ install_entry() {
     else
         sudo install -Dm644 -- "$desktop/$id.desktop" "$1"
     fi
-    printf 'Registered PS5-WC in %s\n' "$1"
+    printf 'Registered LarpStation in %s\n' "$1"
 }
 
 install_entry "$session_dir/$id.desktop"
@@ -83,7 +83,7 @@ install_entry "$session_dir/$id.desktop"
 if [ -z "${PS5_WC_SESSION_DIR:-}" ]; then
     legacy="/usr/local/share/wayland-sessions/$id.desktop"
     if [ -f "$legacy" ] && [ ! -L "$legacy" ] &&
-        grep -Fxq 'Name=PS5-WC' "$legacy" &&
+        grep -Fxq -e 'Name=LarpStation' -e 'Name=PS5-WC' "$legacy" &&
         grep -Fxq -- "Exec=\"$root/start\" --session-picker" "$legacy"; then
         install_entry "$legacy"
     fi

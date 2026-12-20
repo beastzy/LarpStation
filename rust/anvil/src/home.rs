@@ -1831,7 +1831,7 @@ const SETTINGS: [(&str, &[&str]); 6] = [
         ],
     ),
     ("System", &["Log Out", "Shut Down", "Terminal", "Suspend", "Updates"]),
-    ("About", &["PS5-WC", "Installed Build", "Resolution"]),
+    ("About", &["LarpStation", "Installed Build", "Resolution"]),
     (
         "Performance",
         &["System Load", "System Memory", "DE Process Memory", "Process ID"],

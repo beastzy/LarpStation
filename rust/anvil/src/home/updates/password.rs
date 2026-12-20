@@ -247,7 +247,7 @@ impl Password {
         );
         label(
             cr,
-            "Enter your system password to continue updating PS5-WC.",
+            "Enter your system password to continue updating LarpStation.",
             (center, mid - layout.y(242.)),
             32.,
             400,

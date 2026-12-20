@@ -49,7 +49,7 @@ done
 
 # Fail before installing packages if the checkout is missing its UI assets.
 for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.png assets/sfx/PS5_Home_Menu.mp3; do
-    [ -r "$root/$asset" ] || die "Missing $asset. Use a complete PS5-WC checkout."
+    [ -r "$root/$asset" ] || die "Missing $asset. Use a complete LarpStation checkout."
 done
 
 [ "$(id -u)" -ne 0 ] || die 'Run ./install.sh as your regular user. It uses sudo for system changes.'
@@ -57,10 +57,10 @@ done
 session_dir=${PS5_WC_SESSION_DIR:-/usr/share/wayland-sessions}
 if [ -z "$session_id" ]; then
     session_id=ps5-wc
-    # Reuse the ID of an existing PS5-WC entry for this checkout.
+    # Reuse the ID of an existing LarpStation entry for this checkout.
     previous="$session_dir/console-de-wayland.desktop"
     if [ ! -e "$session_dir/ps5-wc.desktop" ] && [ -r "$previous" ] &&
-        grep -Fxq 'Name=PS5-WC' "$previous" &&
+        grep -Fxq -e 'Name=LarpStation' -e 'Name=PS5-WC' "$previous" &&
         grep -Fxq -e "Exec=\"$root/start\" --session-picker" -e "Exec=$root/start --session-picker" "$previous"; then
         session_id=console-de-wayland
     fi
@@ -163,7 +163,7 @@ run "$root/build-rust" "$@"
 build=debug
 if [ -n "$profile" ]; then build=release; fi
 if ! "$dry_run"; then
-    binary="$root/rust/target/$build/ps5-wc"
+    binary="$root/rust/target/$build/larpstation"
     [ -x "$binary" ] || die "Build did not produce $binary."
     revision=$(git -C "$root" rev-parse --verify HEAD 2>/dev/null || printf 'unknown')
     installed=$("$binary" --build-revision) || die 'Could not run the newly built compositor.'
@@ -194,5 +194,5 @@ if [ "$build" = debug ]; then set -- "$@" --debug; fi
 run "$root/bin/ps5-wc-updates" configure "$@"
 
 if ! "$dry_run"; then
-    printf '\nSign out and select PS5-WC in GDM or SDDM.\n'
+    printf '\nSign out and select LarpStation in GDM or SDDM.\n'
 fi

@@ -175,7 +175,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         ),
                         "--force-window=yes".into(),
                         "--keep-open=no".into(),
-                        "--title=PS5-WC Media Player".into(),
+                        "--title=LarpStation Media Player".into(),
                         format!("--input-ipc-server={}", socket.display()),
                         "--".into(),
                         path.to_string_lossy().into_owned(),
@@ -643,7 +643,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             }
             return;
         }
-        if identity.label() == "PS5-WC Media Player"
+        if identity.label() == "LarpStation Media Player"
             || identity.matches_desktop("mpv.desktop", Some("mpv"))
         {
             if let Some(socket) = self.pending_media_socket.take() {

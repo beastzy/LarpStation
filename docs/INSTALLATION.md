@@ -12,6 +12,18 @@ Rust inside the checkout, then compiles a release build with the checked-in
 Cargo lockfile. Keep the checkout at its installed path because the session
 entry launches it there and settings, logs, and captures are stored there.
 
+## Upgrading from PS5-WC
+
+Keep the existing checkout in place. Use **Settings → System → Updates** or run the following from your existing checkout if its origin is the official repository.
+
+```sh
+git remote set-url origin https://github.com/beastzy/LarpStation.git
+git pull --ff-only
+./install.sh --skip-deps
+```
+
+The launcher now runs `larpstation`. The previous session ID, settings, captures, and internal `ps5-wc` paths stay compatible. Session registration changes the display name to **LarpStation**. Updates continue to follow the installed branch.
+
 ## Distributions
 
 Automatic dependency installation supports Arch and CachyOS, Fedora, and
@@ -32,9 +44,9 @@ controls, and Foot for the terminal shortcut. Then run:
 
 ## Session registration
 
-After installing, sign out and choose **PS5-WC** from the session picker.
+After installing, sign out and choose **LarpStation** from the session picker.
 The entry is normally installed under `/usr/share/wayland-sessions`.
-The installer reuses an existing PS5-WC entry that launches this checkout
+The installer reuses an existing LarpStation entry that launches this checkout
 under the older `console-de-wayland` session ID.
 
 - Preview system changes with `./install.sh --dry-run`.
@@ -48,7 +60,7 @@ desktop, use `./start --nested`.
 ## Update or remove
 
 The installer records the Git branch and remote it was installed from.
-In a native PS5-WC session, updates are checked in the background and
+In a native LarpStation session, updates are checked in the background and
 announced in **Control Center → Notifications**. Main installs follow
 main, and installations from other branches follow their recorded branch.
 

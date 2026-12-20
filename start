@@ -11,10 +11,14 @@ case "$profile" in
     debug|release) ;;
     *)
         profile=debug
-        if [ -x "$project/rust/target/release/ps5-wc" ]; then profile=release; fi
+        if [ -x "$project/rust/target/release/larpstation" ] || [ -x "$project/rust/target/release/ps5-wc" ]; then profile=release; fi
         ;;
 esac
-compositor="$project/rust/target/$profile/ps5-wc"
+compositor="$project/rust/target/$profile/larpstation"
+# Keep the previous installation launchable during an in-place upgrade.
+if [ ! -x "$compositor" ] && [ -x "$project/rust/target/$profile/ps5-wc" ]; then
+    compositor="$project/rust/target/$profile/ps5-wc"
+fi
 export CONSOLE_DE_WAYLAND_ROOT="$project" PATH="$project/bin:$PATH"
 export XDG_DATA_DIRS="${XDG_DATA_DIRS:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share}"
 
@@ -25,11 +29,11 @@ case "$mode" in
         printf '%s\n' 'Usage: start [--nested | --tty | --session-picker | --render-home PATH [welcome|games|apps|settings|control|hub|collections|gallery|welcome-hub|displays] | --version | --build-revision]'
         exit 0 ;;
     --render-home|--version|--build-revision)
-        [ -x "$compositor" ] || die 'Build PS5-WC first with ./build-rust --locked.'
+        [ -x "$compositor" ] || die 'Build LarpStation first with ./build-rust --locked.'
         exec "$compositor" "$mode" "$@"
         ;;
 esac
-[ -x "$compositor" ] || die 'Build PS5-WC first with ./build-rust --locked.'
+[ -x "$compositor" ] || die 'Build LarpStation first with ./build-rust --locked.'
 [ "$#" -eq 0 ] || die 'Unexpected arguments. Run start --help.'
 [ "$(id -u)" -ne 0 ] || die 'Run the compositor as your session user.'
 [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -O "$XDG_RUNTIME_DIR" ] && [ -w "$XDG_RUNTIME_DIR" ] ||
@@ -57,7 +61,7 @@ case "$mode" in
     *) die 'Unknown option. Run start --help.' ;;
 esac
 unset WAYLAND_SOCKET
-export XDG_CURRENT_DESKTOP=PS5-WC XDG_SESSION_DESKTOP=PS5-WC XDG_SESSION_TYPE=wayland
+export XDG_CURRENT_DESKTOP=LarpStation XDG_SESSION_DESKTOP=LarpStation XDG_SESSION_TYPE=wayland
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then
     export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 fi

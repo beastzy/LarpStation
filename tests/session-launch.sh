@@ -8,7 +8,7 @@ trap 'rm -r -- "$fixture"' 0
 cp "$source_dir/start" "$source_dir/install-session" "$fixture/"
 mkdir -p "$fixture/rust/target/debug" "$fixture/rust/target/release" "$fixture/state"
 for profile in debug release; do
-    binary="$fixture/rust/target/$profile/ps5-wc"
+    binary="$fixture/rust/target/$profile/larpstation"
     cat > "$binary" <<SCRIPT
 #!/bin/sh
 [ "\$1" = --build-revision ] || exit 2
@@ -24,6 +24,9 @@ printf '%s\n' release > "$fixture/state/installed-profile"
 test "$("$fixture/start" --build-revision)" = release
 
 entry=$("$fixture/install-session" --print)
+printf '%s\n' "$entry" | grep -Fxq 'Name=LarpStation'
+mv "$fixture/rust/target/release/larpstation" "$fixture/rust/target/release/ps5-wc"
+test "$("$fixture/start" --build-revision)" = release
 exec_value=$(printf '%s\n' "$entry" | sed -n 's/^Exec=//p')
 test "$exec_value" = "$fixture/start --session-picker"
 

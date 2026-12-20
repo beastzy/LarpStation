@@ -92,7 +92,7 @@ mode. Back or 15 seconds without confirmation restores the previous mode.
 Confirmed modes are saved per output, including disconnected monitors.
 VRR is offered when the native DRM output reports support.
 
-System and Control Center both offer Suspend. PS5-WC parks the active game
+System and Control Center both offer Suspend. LarpStation parks the active game
 before requesting system sleep and restores its window and input when its
 seat session becomes active again. Physical suspend/resume and USB/Bluetooth
 controller wake depend on the machine and need an in-session check.
