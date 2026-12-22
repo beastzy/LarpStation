@@ -13,7 +13,7 @@ impl Hubs {
             .map_or(&[], |items| items.as_ref())
     }
 
-    fn pin(&self, game: &str) -> Option<&str> {
+    pub(super) fn pin(&self, game: &str) -> Option<&str> {
         self.pins
             .get(&(self.account?, game.parse().ok()?))
             .map(String::as_str)
@@ -120,6 +120,8 @@ impl Home {
                 self.hubs.pins.insert(id, old);
             }
             self.notice = Some("Could not save the achievement pin".into());
+        } else {
+            self.invalidate_activities();
         }
     }
 

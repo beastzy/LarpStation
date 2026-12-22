@@ -30,9 +30,11 @@ To render a dashboard screenshot without opening a Wayland session:
 
 The accepted views are `welcome`, `games`, `apps`, `header`, `library`,
 `app-library`, `search`, `settings`, `sound`, `control`, `create`,
-`hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
+`play`, `activities`, `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
-Both live card previews supply sample media and recording states without
+Use `play` and `activities` to compare the two positions of the same game page.
+Both use the first game. The preview reads any cached headline without
+contacting Steam. Both live card previews supply sample media and recording states without
 starting a player or recorder. The `achievements` and `control-goal` previews
 use the first game's local Steam data. When a locked achievement is available
 and no pin exists, `control-goal` selects one in memory for the preview.

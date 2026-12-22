@@ -357,6 +357,15 @@ impl Home {
         entrance: Option<f64>,
     ) -> Result<(), cairo::Error> {
         self.paint_background(cr, layout)?;
+        cr.save()?;
+        cr.translate(0., self.activity_offset(layout, now));
+        self.paint_home_content(cr, layout, time, now, entrance)?;
+        cr.restore()
+    }
+
+    fn paint_home_content(
+        &mut self, cr: &Context, layout: Layout, time: &str, now: Instant, entrance: Option<f64>,
+    ) -> Result<(), cairo::Error> {
         let hub = self.welcome_phase(now);
         if hub.hidden >= 1.0 {
             return self.paint_showcase(cr, layout, time);
@@ -395,6 +404,13 @@ impl Home {
             return cr.restore();
         }
         self.paint_info(cr, layout)?;
+        if self.activity_row(now) {
+            self.paint_activity_heading(cr, layout)?;
+            if self.activity_offset(layout, now) < 0. {
+                self.paint_activity_cards(cr, layout)?;
+                if let Some(rect) = self.activity_focus(layout) { self.focus_ring(cr, rect, 24.)?; }
+            }
+        }
         if self.library_tile_selected() {
             self.paint_library_preview(cr, layout)?;
         } else if let Some(progress) = self.carousel_achievement_progress() {

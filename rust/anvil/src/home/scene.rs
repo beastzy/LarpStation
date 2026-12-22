@@ -55,6 +55,8 @@ pub(super) struct Scene {
     welcome_word_bounds: (f64, f64),
     welcome_particles: Vec<Option<Layer>>,
     header: Option<Layer>,
+    activity_heading: Option<Layer>,
+    activity_cards: Option<Layer>,
     carousel_focus: Option<Layer>,
     focus_sheen: Option<Layer>,
     focus_border: Option<Layer>,
@@ -398,6 +400,7 @@ impl Scene {
     pub(super) fn invalidate_games(&mut self) {
         self.invalidate_welcome_cards();
         self.carousel_tiles[0].clear();
+        self.activity_cards = None;
         self.library_preview[0] = None;
         self.carousel_title = None;
         self.details_cache.retain(|(key, _)| key.page != Page::Games);
@@ -810,6 +813,7 @@ impl Scene {
         self.panels = None;
         self.welcome_word = None;
         self.welcome_particles.clear();
+        let page_offset = home.activity_offset(layout, now);
         let hub = home.welcome_phase(now);
         let carousel_alpha = (1.0 - hub.entered * 1.4).max(0.0);
         let header = intro.map_or(1.0, |phase| phase.header) * carousel_alpha;
@@ -838,7 +842,7 @@ impl Scene {
             false,
             Revision::fixed(home.header_revision(), minute),
             header,
-            0.0,
+            page_offset,
             |cr| home.paint_header(cr, layout, time),
         );
         let index = home.selected();
@@ -879,7 +883,35 @@ impl Scene {
                 |cr| home.paint_showcase(cr, layout, time),
             );
         }
-        let offset = if control_open { 0.0 } else { layout.y(27.0) * (1.0 - info) };
+        let offset = page_offset + if control_open { 0.0 } else { layout.y(27.0) * (1.0 - info) };
+        if home.activity_row(now) && opacity > 0. {
+            let focused = home.activity_focus(layout);
+            output.add(
+                &mut elements, renderer, &mut self.activity_heading,
+                output.band(layout.y(1600.), layout.y(1760.)), 1, false,
+                Revision::fixed(u64::from(focused.is_some()), 0), opacity, offset,
+                |cr| home.paint_activity_heading(cr, layout),
+            );
+            // The cards start below the output. Move the cached texture together
+            // with the Play controls and place the animated border independently.
+            if page_offset < 0. {
+                if let Some(Rect(x,y,w,h)) = focused.filter(|r| r.1 + offset < layout.height) {
+                    output.mark_focus(PlacedFocus {
+                        area: focus_sheen::Area {
+                            bounds: Rect(x, y+offset, w, h), border_gap: Some(0.), radius: 24.,
+                            clip: Rect(0., 0., DESIGN_WIDTH, layout.height),
+                        },
+                        index: elements.len(), opacity,
+                    });
+                }
+                output.add(
+                    &mut elements, renderer, &mut self.activity_cards,
+                    output.strip(Home::activity_bounds(layout), 0), 1, false,
+                    Revision::fixed(home.activity_revision(), home.art_revision), opacity, offset,
+                    |cr| home.paint_activity_cards(cr, layout),
+                );
+            }
+        }
         let mut details = [None, None, None];
         if let Some((left, top, right, logo)) =
             (opacity > 0.0).then(|| home.info_bounds(layout)).flatten()
@@ -887,7 +919,7 @@ impl Scene {
             let key = DetailKey {
                 page: home.page,
                 index,
-                focus: home.action_focus,
+                focus: home.action_focus.min(3),
                 running: home.carousel_entry(index).is_some_and(|entry| home.running_games.contains(&entry.id)),
                 contrast: home.high_contrast,
                 logo,
@@ -1020,6 +1052,7 @@ impl Scene {
             entrance,
             moving,
             carousel_alpha,
+            page_offset,
         );
         // Apps share one wave texture throughout navigation. Only the metadata fades.
         if let Some(previous) = self.outgoing_tile.as_ref().filter(|_| home.page == Page::Games) {
@@ -1359,6 +1392,7 @@ impl Scene {
         entrance: Option<f64>,
         moving: bool,
         opacity: f64,
+        page_offset: f64,
     ) where
         R: Renderer + ImportAll + ImportMem,
         R::TextureId: Clone + Send + 'static,
@@ -1409,7 +1443,9 @@ impl Scene {
         // cached layer so the moving focus border does not redraw the text.
         let layer_start = elements.len();
         let mut focus_tiles = Vec::new();
-        for (index, rect @ Rect(x, y, size, _), grow) in layout.tiles(pose, count, entrance) {
+        for (index, Rect(x, y, size, _), grow) in layout.tiles(pose, count, entrance) {
+            let y = y + page_offset;
+            let rect = Rect(x, y, size, size);
             if ring_visible && index == home.selected() {
                 output.mark_focus(PlacedFocus {
                     area: focus_sheen::Area {
@@ -1786,6 +1822,45 @@ mod tests {
         let wave = scene.library_background.as_ref().unwrap();
         assert_eq!(wave.raster, (1280, 720));
         assert!(wave.opaque);
+    }
+
+    #[test]
+    fn activities_and_play_slide_as_one_cached_page() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.intro.notices = false;
+        home.reduced_motion = false;
+        home.games = vec![super::super::Entry {
+            id: "42".into(), label: "Game".into(), image: None,
+            hero: None, logo: None, description: None,
+        }];
+        home.game = 1;
+        home.press_inner(Keysym::Down);
+        home.press_inner(Keysym::Down);
+        let start = Instant::now();
+        let mut scene = Scene::default();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut frame = |home: &mut Home, ms| {
+            let layers = scene.render(home, &mut renderer, (1280, 720), 1.,
+                start + Duration::from_millis(ms), "12:34", 0);
+            layers.iter().map(|e| (e.id().clone(), e.current_commit(), e.geometry(1.0.into())))
+                .collect::<Vec<_>>()
+        };
+        let mid = frame(&mut home, 220);
+        let end = frame(&mut home, 500);
+        assert_eq!(mid.last(), end.last(), "keep the wallpaper fixed");
+        let moved: Vec<_> = mid.iter().filter_map(|(id, commit, rect)| {
+            let (_, later, pos) = end.iter().find(|(other, ..)| other == id)?;
+            if rect.loc.y == pos.loc.y { return None; }
+            assert_eq!(commit, later, "scroll cached content without painting");
+            Some(rect.loc.y - pos.loc.y)
+        }).collect();
+        assert!(moved.len() >= 3, "Play, heading and cards must all move");
+        assert!(moved.iter().all(|delta| (delta - moved[0]).abs() <= 1));
+        home.press_inner(Keysym::Right);
+        let next = frame(&mut home, 520);
+        let cards = end.iter().find(|(_, _, r)| r.size.w > 1000 && (225..240).contains(&r.size.h)).unwrap();
+        assert!(next.contains(cards), "changing focus must reuse card pixels");
     }
 
     #[test]

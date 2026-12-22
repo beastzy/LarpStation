@@ -125,9 +125,27 @@ In Game Library, press Triangle, Y, F6, or C to open Collections. Back
 returns to the same library position. Back from the library restores the
 carousel tile or Welcome Hub card that opened it.
 
-From a game tile, press Down to focus Play. The Options menu includes Game Hub
-and Collections. H opens the selected Game Hub, and C opens collections from
-Games or Game Library.
+From a Steam game tile, press Down to focus Play, then Down again to scroll
+to **Activities**. The title, Play controls and cards move together over the
+game wallpaper. Use Left and Right to choose a card, then confirm to open it.
+Up or Back returns to Play. You can also scroll with a mouse or trackpad,
+click the Activities heading, or click a card. Reduced Motion skips the slide.
+
+| Card | What it shows | Select to open |
+| --- | --- | --- |
+| Game Hub | Developer, playtime and last played date when available | Game actions and presets |
+| Achievements | Pinned or locked goal, earned count and progress | Steam achievement list and pin controls |
+| Official News | Latest developer announcement and date | The article or the game's news feed in Steam |
+| Media Gallery | Capture count and latest screenshot | Screenshots and recordings for this game |
+
+When you enter Activities, LarpStation requests public announcements from
+Steam using the numeric game ID. The news request includes no Steam account ID
+or credentials. Headlines are cached under `state/steam-news/` for an hour.
+Offline, the last saved headline stays visible. Play history and achievement
+data come from local Steam files. Captures come from LarpStation.
+
+The Options menu also includes Game Hub and Collections. H opens the selected
+Game Hub, and C opens collections from Games or Game Library.
 
 Game Hubs offer Play or Continue, captures, Steam achievements, collection
 membership, and a saved performance preset. Playtime comes from the most

@@ -1,4 +1,5 @@
 //! Controller-operated game, media, display, and welcome pages.
+mod activities;
 mod goals;
 mod welcome;
 use super::{
@@ -67,7 +68,8 @@ pub(super) struct Hubs {
     widgets: u8,
     theme: u8,
     wallpaper: PathBuf,
-    playtime: BTreeMap<String, Option<u64>>,
+    activities: activities::Activities,
+    game_data: BTreeMap<String, activities::GameData>,
     account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
     details: Details,
@@ -199,8 +201,9 @@ fn mode_name(mode: Mode) -> String {
 }
 
 pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
+    activities::install(state);
     enum Update {
-        Game(String, Option<u64>),
+        Game(String, activities::GameData),
         Welcome(WelcomeSnapshot),
     }
     let (send, receive) = channel();
@@ -208,8 +211,10 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
         .handle
         .insert_source(receive, |event, _, state| {
             match event {
-                Event::Msg(Update::Game(id, minutes)) => {
-                    state.home.hubs.playtime.insert(id, minutes);
+                Event::Msg(Update::Game(id, info)) => {
+                    if state.home.hubs.game_data.get(&id) == Some(&info) { return; }
+                    state.home.hubs.game_data.insert(id, info);
+                    state.home.invalidate_activities();
                 }
                 Event::Msg(Update::Welcome(snapshot)) => {
                     state.home.hubs.welcome_pending = false;
@@ -255,8 +260,8 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
         for request in jobs {
             let update = match request {
                 Request::Game(id) => {
-                    let minutes = steam.as_deref().and_then(|path| steam_minutes(path, &id));
-                    Update::Game(id, minutes)
+                    let info = steam.as_deref().and_then(|path| activities::game_data(path, &id)).unwrap_or_default();
+                    Update::Game(id, info)
                 }
                 Request::Playing(games) => {
                     let Some(dir) = steam.as_deref() else { continue };
@@ -507,15 +512,6 @@ fn account_config(steam: &std::path::Path, account: u32) -> Option<String> {
     fs::read_to_string(steam.join(format!("userdata/{account}/config/localconfig.vdf"))).ok()
 }
 
-fn steam_minutes(steam: &std::path::Path, id: &str) -> Option<u64> {
-    let config = account_config(steam, steam_account(steam)?)?;
-    section(section(&config, "apps")?, id)?
-        .lines()
-        .find_map(|line| super::field(line, "Playtime"))?
-        .parse()
-        .ok()
-}
-
 fn recent_games(config: &str) -> Vec<(String, u64)> {
     let Some(apps) = section(config, "apps") else { return Vec::new() };
     let mut games: Vec<_> = children(apps)
@@ -606,8 +602,17 @@ impl Home {
         if self.intro.done && snapshot.has_unlock(&self.hubs) {
             self.notify(&snapshot.unlock_message(&self.hubs), Cue::Achievement);
         }
+        self.invalidate_activities();
         self.hubs.restore_goal_focus(&snapshot);
         self.hubs.details = snapshot.details;
+        if self.hubs.account != snapshot.account {
+            self.hubs.game_data.clear();
+            if self.activity_row(std::time::Instant::now()) {
+                if let (Some(requests), Some(game)) = (&self.hubs.requests, self.carousel_entry(self.game)) {
+                    let _ = requests.send(Request::Game(game.id.clone()));
+                }
+            }
+        }
         self.hubs.account = snapshot.account;
         self.hubs.achievements = snapshot.achievements;
         self.hubs.downloads = snapshot.downloads;
@@ -658,6 +663,7 @@ impl Home {
             .find(|item| !item.video)
             .map(|item| item.path.clone());
         self.hubs.media = media;
+        self.invalidate_activities();
         if search_active {
             self.search_selection = search_path.and_then(|path|
                 self.capture_results().iter().position(|&i| self.hubs.media[i].path == path)).unwrap_or(0);
@@ -1296,7 +1302,7 @@ impl Home {
         }
         let (title, subtitle) = match &view {
             View::Game(entry) => {
-                let stats = match self.hubs.playtime.get(&entry.id) {
+                let stats = match self.hubs.game_data.get(&entry.id).map(|info| info.minutes) {
                     Some(Some(m)) => format!("{} h {} min played on Steam", m / 60, m % 60),
                     Some(None) => "Steam playtime unavailable".into(),
                     None => "Reading Steam playtime…".into(),
@@ -1760,7 +1766,7 @@ mod tests {
             welcome_snapshot(Some(&root), &mut WelcomeCache::default()).recent.as_ref(),
             &[("42".into(), 125)]
         );
-        assert_eq!(steam_minutes(&root, "42"), Some(125));
+        assert_eq!(activities::game_data(&root, "42").unwrap().minutes, Some(125));
         assert_eq!(
             downloads(&root, &mut WelcomeCache::default()),
             SteamDownloads {

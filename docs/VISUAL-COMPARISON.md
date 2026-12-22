@@ -25,7 +25,8 @@ Each name in the first column works with `--render-home`. A preview uses the loc
 | displays | Screen and Video | Local connectors, resolution and refresh settings. Preview uses an empty connector list. |
 | search | [Search](https://www.youtube.com/watch?v=baCpOEqBMSA&t=361s) | Three text tabs, full-width field and four square result columns. Keyboard input occupies the voice shortcut position. |
 | keyboard | [PS5 Search keyboard](https://medium.com/road-to-nextgen-gaming/ps5-user-interface-screenshots-551db45aff5d) | The English keyboard sits below the field and shifts results down by 441 px. Suggestions come from the local catalog. |
-| hub | Game page and [trophy guide](https://www.playstation.com/en-au/support/games/how-to-earn-trophies-on-playstation--consoles/) | Full game artwork with a list of local actions and Steam data. Open explicitly from Options. No extra menu below Play. |
+| hub | Game page and [trophy guide](https://www.playstation.com/en-au/support/games/how-to-earn-trophies-on-playstation--consoles/) | Full game artwork with a list of local actions and Steam data. Open from Options or the Game Hub card under Play. |
+| play, activities | Game Home | Down from Play scrolls the entire page by 714 of 1800 design units in 460 ms. The wallpaper stays fixed. The four cards share a single cached layer. |
 | control | [Control Center](https://www.playstation.com/en-us/support/games/customize-ps5-control-center/) | Bottom icon row with inverted selection. Cards appear only when local sources are available. |
 | control-live | [Activity cards](https://www.youtube.com/watch?v=7TBPrYJDoDE&t=208s) | Cards expand upward over 220 ms. First column at x 84. Focused size 446 × 535, peers 365 × 405. Baseline near 907. |
 | create | [Create](https://www.youtube.com/watch?v=7TBPrYJDoDE&t=486s) | One strip with the last capture on the left, capture controls centered and replay settings on the right. |

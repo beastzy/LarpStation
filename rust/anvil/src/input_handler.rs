@@ -1133,9 +1133,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if (horizontal_amount != 0.0 || vertical_amount != 0.0) && self.home.wake_welcome() {
             return;
         }
-        if self.home.scroll_library(
-            vertical_amount_discrete.map_or(vertical_amount / 15.0, |value| value / 120.0),
-        ) {
+        let steps = vertical_amount_discrete.map_or(vertical_amount / 15.0, |value| value / 120.0);
+        if self.home.scroll_activities(steps) || self.home.scroll_library(steps) {
             return;
         }
 

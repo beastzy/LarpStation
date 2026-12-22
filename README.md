@@ -87,6 +87,7 @@ The optional SDDM theme includes a profile picker and an on-screen keyboard. The
 | Area | What you can do |
 | --- | --- |
 | Home | Browse Games and Apps, pin favorites, search your library, and check Welcome Hub. |
+| Activities | Scroll below Play for game details, achievements, official Steam news and captures. |
 | Game Hubs | Review playtime, pin a Steam achievement, organize collections, and choose display presets. |
 | Control Center | Check a pinned goal, control playback, stop a recording, switch windows, and return to play. |
 | Create | Take screenshots, record gameplay, and save recent moments with the optional replay buffer. |

@@ -494,6 +494,7 @@ impl Home {
     }
 
     pub fn show(&mut self) {
+        self.reset_activities();
         self.close_devices();
         self.remember_search();
         self.reset_control();
@@ -571,6 +572,7 @@ impl Home {
     }
 
     pub fn refresh(&mut self) {
+        self.reset_activities();
         self.refresh_libraries();
         self.scan_themes();
         self.sync_theme(true);
@@ -666,6 +668,7 @@ impl Home {
     }
 
     fn open_page(&mut self, page: Page) {
+        self.reset_activities();
         self.close_devices();
         self.reset_welcome_focus();
         let from_library = std::mem::take(&mut self.library.open);
@@ -803,6 +806,7 @@ impl Home {
     }
 
     fn close_overlay(&mut self) {
+        self.reset_activities();
         self.remember_search();
         self.overlay = Overlay::None;
         self.action_focus = 0;
@@ -1021,6 +1025,7 @@ impl Home {
         if index == selected {
             return;
         }
+        self.reset_activities();
         let sample = self.last_frame_time.map_or(now, |last| last.max(now));
         let mut previous = self.carousel_pose(sample);
         if let Some(time) = self.intro_at(sample).and_then(|phase| phase.entrance) {
@@ -1285,6 +1290,7 @@ impl Home {
                     || self.status.moving(now)
                     || self.update_sheen_progress().is_some()
                     || self.welcome_panning(now)
+                    || self.activity_moving(now)
                     || self.library_animating(now)
                     || self.carousel_orbit(now).is_some()
                     || self
@@ -1533,6 +1539,9 @@ impl Home {
                 return self.press_settings(sym);
             }
         }
+        if self.overlay == Overlay::None {
+            if let Some(action) = self.press_activities(sym) { return action; }
+        }
         if self.hubs.welcome_focus.is_none() {
             if let Some(action) = self.press_welcome(sym) { return action; }
         }
@@ -1697,6 +1706,8 @@ impl Home {
             self.changed();
             return HomeAction::None;
         }
+        let y = y - self.activity_offset(layout, now);
+        if let Some(action) = self.click_activity(layout, x, y, now) { return action; }
         if self.welcome_selected() && self.hubs.welcome_focus.is_some() {
             return self.click_welcome(layout, x, y).unwrap_or(HomeAction::None);
         }
@@ -1899,13 +1910,13 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "control" | "control-live" | "control-goal" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "control" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-live, control-goal, create, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -1955,6 +1966,15 @@ impl Home {
             "games" | "control" if !self.games.is_empty() => {
                 self.game = 1;
                 self.load_welcome_preview();
+            }
+            "play" | "activities" if !self.games.is_empty() => {
+                self.game = 1;
+                self.load_welcome_preview();
+                self.action_focus = 1;
+                if view == "activities" {
+                    self.update_media(crate::capture::media_library(&self.root));
+                    self.preview_activities();
+                }
             }
             "hub" | "achievements" => {
                 self.game = 1;
@@ -2766,23 +2786,7 @@ fn steam_games(root: &Path) -> Vec<Entry> {
             {
                 continue;
             }
-            let game_cache = cache.join(id);
-            let art = |name: &str| {
-                let direct = game_cache.join(name);
-                if direct.is_file() {
-                    return Some(direct);
-                }
-                fs::read_dir(&game_cache)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .map(|entry| entry.path().join(name))
-                    .find(|path| path.is_file())
-                    .or_else(|| {
-                        let flat = cache.join(format!("{id}_{name}"));
-                        flat.is_file().then_some(flat)
-                    })
-            };
+            let art = |name: &str| steam_art(&cache, id, name);
             let fallback = |name: &str| {
                 let file = extra.as_ref()?.join(id).join(name);
                 file.is_file().then_some(file)
@@ -2823,14 +2827,38 @@ fn steam_games(root: &Path) -> Vec<Entry> {
     games
 }
 
-fn steam_snippet(path: &Path) -> Option<String> {
+fn steam_art(cache: &Path, id: &str, name: &str) -> Option<PathBuf> {
+    let game_cache = cache.join(id);
+    let direct = game_cache.join(name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    fs::read_dir(&game_cache)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path().join(name))
+        .find(|path| path.is_file())
+        .or_else(|| {
+            let flat = cache.join(format!("{id}_{name}"));
+            flat.is_file().then_some(flat)
+        })
+}
+
+fn steam_record(path: &Path, key: &str) -> Option<serde_json::Value> {
     if fs::metadata(path).ok()?.len() > 2 * 1024 * 1024 {
         return None;
     }
-    let records: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
-    let description = records.as_array()?.iter().find(|record| {
-        record.get(0).and_then(|key| key.as_str()) == Some("descriptions")
-    })?.get(1)?.pointer("/data/strSnippet")?.as_str()?;
+    let mut records: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let record = records.as_array_mut()?.iter_mut().find(|record| {
+        record.get(0).and_then(|v| v.as_str()) == Some(key)
+    })?;
+    Some(record.get_mut(1)?.get_mut("data")?.take())
+}
+
+fn steam_snippet(path: &Path) -> Option<String> {
+    let data = steam_record(path, "descriptions")?;
+    let description = data.get("strSnippet")?.as_str()?;
     let text = description.split_whitespace().collect::<Vec<_>>().join(" ");
     (!text.is_empty()).then(|| text.chars().take(600).collect())
 }
