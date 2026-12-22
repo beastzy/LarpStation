@@ -31,8 +31,11 @@ To render a dashboard screenshot without opening a Wayland session:
 The accepted views are `welcome`, `games`, `apps`, `header`, `library`,
 `app-library`, `search`, `settings`, `sound`, `control`, `create`,
 `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
-`showcase`, `control-live` and `displays`. The `control-live` preview supplies
-sample media and recording states without starting a player or recorder.
+`showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
+Both live card previews supply sample media and recording states without
+starting a player or recorder. The `achievements` and `control-goal` previews
+use the first game's local Steam data. When a locked achievement is available
+and no pin exists, `control-goal` selects one in memory for the preview.
 Demo captures live under `docs/media/`. The compositor loads its bundled
 art and sound from `assets/`. Keep user settings and captured
 screens outside committed media unless they are intentionally part of a demo.

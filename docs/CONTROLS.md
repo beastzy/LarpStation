@@ -130,9 +130,20 @@ and Collections. H opens the selected Game Hub, and C opens collections from
 Games or Game Library.
 
 Game Hubs offer Play or Continue, captures, Steam achievements, collection
-membership, and a saved performance preset. The achievements row starts on the
-current game. Select it to see the next game in the carousel. Playtime comes
-from the most recently signed-in Steam account's local registry when present.
+membership, and a saved performance preset. Playtime comes from the most
+recently signed-in Steam account's local registry when present.
+
+Open **Game Hub → Steam Achievements**. Move up or down to read the selected
+achievement's description and unlock date when available. Select a locked
+achievement to pin it. Select it again to remove the pin, or select another
+locked achievement to replace it. Each Steam account has one pin per game.
+The achievements card on Welcome Hub still cycles through games.
+
+The list uses Steam's local cache. Hidden details stay concealed until earned.
+If player data is unavailable, launch the game in Steam and let it sync.
+During play, LarpStation checks for changes to the running game's stats every
+five seconds. Unlock notifications depend on when Steam writes those changes.
+The first sync and account switches do not trigger unlock notifications.
 
 Choose Add to Collection, then New Collection, to name a collection using the
 controller keyboard. Choose Save to finish. Selecting an existing collection
@@ -259,6 +270,11 @@ to expand the live cards. Left and Right stop at the ends. Select the game
 to return, music for playback controls or the recording to stop and save.
 Back closes playback controls first. Down or Back from the row restores
 the previous dock item.
+
+The game card shows your pinned achievement and its description when focused.
+It changes to **Goal achieved** once Steam reports the unlock. Select **Return
+to game** or tap Guide to resume. Now Playing uses local album artwork when
+the player supplies a supported image and a music icon otherwise.
 
 Tap Guide to reopen Control Center at the previous selection. Press Options
 or the keyboard Menu key on the icon row, move a control with Left or Right,

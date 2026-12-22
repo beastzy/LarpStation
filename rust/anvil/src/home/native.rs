@@ -134,25 +134,29 @@ pub(super) fn load_art(path: &Path) -> Option<ImageSurface> {
         .ok()?
         .into_rgba8();
     // Trim transparent Steam logo margins once on the artwork worker.
-    let decoded = if path.file_name().is_some_and(|name| name == "logo.png"
+    let mut decoded = if path.file_name().is_some_and(|name| name == "logo.png"
         || name.as_encoded_bytes().ends_with(b"_logo.png")) {
         trim_logo(decoded)
     } else {
         decoded
     };
-    let (width, height) = decoded.dimensions();
-    let stride = Format::ARgb32.stride_for_width(width).ok()?;
-    let mut pixels = decoded.into_raw();
     if path.ends_with("assets/icons/game-library.png") {
         // The white glyph is baked onto a translucent tile. Recover its
         // antialiased coverage from the premultiplied red channel, where
         // the old background's red level is 24 out of 255.
-        for pixel in pixels.chunks_exact_mut(4) {
+        for pixel in decoded.chunks_exact_mut(4) {
             let red = (u32::from(pixel[0]) * u32::from(pixel[3]) + 127) / 255;
             let coverage = (red.saturating_sub(24) * 255 + 115) / 231;
             pixel.copy_from_slice(&[255, 255, 255, coverage as u8]);
         }
     }
+    rgba_surface(decoded)
+}
+
+pub(super) fn rgba_surface(decoded: image::RgbaImage) -> Option<ImageSurface> {
+    let (width, height) = decoded.dimensions();
+    let stride = Format::ARgb32.stride_for_width(width).ok()?;
+    let mut pixels = decoded.into_raw();
     // RGBA8 and Cairo ARGB32 both use four bytes per pixel. Reuse the
     // decoded storage and convert to native-endian, premultiplied color.
     for pixel in pixels.chunks_exact_mut(4) {
@@ -261,8 +265,18 @@ pub(super) fn wrapped_label(
     width: f64,
     size: f64,
 ) -> f64 {
+    bounded_label(cr, value, (x, y), width, size, 0)
+}
+
+pub(super) fn bounded_label(
+    cr: &Context, value: &str, (x, y): (f64, f64), width: f64, size: f64, lines: i32,
+) -> f64 {
     let layout = text_layout(cr, value, size, 500);
     unsafe {
+        if lines > 0 {
+            pango_layout_set_height(layout.as_ptr(), -lines);
+            pango_layout_set_ellipsize(layout.as_ptr(), 3);
+        }
         pango_layout_set_width(layout.as_ptr(), (width * PANGO_SCALE) as i32);
         pango_layout_set_wrap(layout.as_ptr(), 2); // PANGO_WRAP_WORD_CHAR
         pango_layout_set_alignment(layout.as_ptr(), 1); // PANGO_ALIGN_CENTER

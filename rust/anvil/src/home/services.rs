@@ -69,6 +69,7 @@ pub(super) struct Media {
     pub artist: String,
     pub title: String,
     pub playing: bool,
+    pub(super) artwork: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -211,16 +212,21 @@ fn media() -> Option<Media> {
             "-a",
             "metadata",
             "--format",
-            "{{playerInstance}}\t{{status}}\t{{artist}}\t{{title}}",
+            "{{playerInstance}}\t{{status}}\t{{mpris:artUrl}}\t{{artist}}\t{{title}}",
         ],
     )?;
+    media_track(&data)
+}
+
+fn media_track(data: &str) -> Option<Media> {
+    use gio::prelude::FileExt;
     data.lines()
         .filter_map(|line| {
-            let columns: Vec<_> = line.splitn(4, '\t').collect();
-            let [player, status, artist, title] = columns[..] else {
+            let columns: Vec<_> = line.splitn(5, '\t').collect();
+            let [player, status, url, artist, title] = columns[..] else {
                 return None;
             };
-            if player.is_empty() || title.is_empty() {
+            if player.is_empty() || title.is_empty() || !matches!(status, "Playing" | "Paused") {
                 return None;
             }
             Some(Media {
@@ -228,9 +234,31 @@ fn media() -> Option<Media> {
                 artist: artist.into(),
                 title: title.into(),
                 playing: status == "Playing",
+                artwork: url.starts_with("file:///").then(|| gio::File::for_uri(url).path()).flatten(),
             })
         })
         .max_by_key(|track| track.playing)
+}
+
+// Decode only a bounded, local raster on the service worker. A player may
+// supply remote URLs or reuse the same temporary file across many tracks.
+fn album_cover(path: &std::path::Path) -> Option<cairo::ImageSurfaceDataOwned> {
+    use std::io::Read;
+    const MAX_BYTES: u64 = 8 * 1024 * 1024;
+    let meta = path.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_BYTES {
+        return None;
+    }
+    let mut data = Vec::new();
+    std::fs::File::open(path).ok()?.take(MAX_BYTES).read_to_end(&mut data).ok()?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(&data)).with_guessed_format().ok()?;
+    let (w, h) = reader.into_dimensions().ok()?;
+    if w.checked_mul(h)? > 4096 * 1024 || w.max(h) > 4096 {
+        return None;
+    }
+    let decoded = image::load_from_memory(&data).ok()?;
+    let pixels = if w.max(h) > 720 { decoded.thumbnail(720, 720) } else { decoded };
+    super::native::rgba_surface(pixels.into_rgba8())?.take_data().ok()
 }
 
 pub(super) fn select_device(kind: Audio, id: &str) -> Option<String> {
@@ -269,7 +297,7 @@ fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &
 }
 
 enum Update {
-    Snapshot(Snapshot),
+    Snapshot(Snapshot, Option<cairo::ImageSurfaceDataOwned>),
     Error(&'static str),
     Volume(VolumeNotice),
 }
@@ -333,13 +361,18 @@ fn watch(
                 media: media(),
             };
             if snapshot != cached {
+                let cover = if cached.media != snapshot.media {
+                    snapshot.media.as_ref().and_then(|track| track.artwork.as_deref()).and_then(album_cover)
+                } else {
+                    None
+                };
                 cached = snapshot;
                 let update = Snapshot {
                     output: cached.output.clone(),
                     input: cached.input.clone(),
                     media: cached.media.clone(),
                 };
-                if updates.send(Update::Snapshot(update)).is_err() {
+                if updates.send(Update::Snapshot(update, cover)).is_err() {
                     break;
                 }
             }
@@ -352,7 +385,10 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg(update) = event {
             match update {
-                Update::Snapshot(snapshot) => {
+                Update::Snapshot(snapshot, cover) => {
+                    if state.home.services.media != snapshot.media {
+                        state.home.album_cover = cover.map(cairo::ImageSurfaceDataOwned::into_inner);
+                    }
                     state.home.services = snapshot;
                     state.home.changed();
                 }
@@ -377,6 +413,22 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playing_media_prefers_a_local_cover_and_never_fetches_remote_art() {
+        let track = media_track("a\tPaused\t\t\tPaused\nb\tPlaying\tfile:///tmp/Album%20art.jpg\tArtist\tTrack\nc\tStopped\t\t\tOld").unwrap();
+        assert_eq!(track.title, "Track");
+        assert_eq!(track.artist, "Artist");
+        assert_eq!(track.artwork.unwrap(), std::path::Path::new("/tmp/Album art.jpg"));
+        let remote = media_track("b\tPlaying\thttps://example.org/a.jpg\t\tSong").unwrap();
+        assert!(remote.artwork.is_none());
+        assert!(media_track("a\tStopped\t\t\tOld").is_none());
+        assert!(album_cover(std::path::Path::new("/dev/zero")).is_none());
+        let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/icons/search.png");
+        let cover = album_cover(&icon).unwrap().into_inner();
+        assert!((1..=720).contains(&cover.width()));
+        assert!((1..=720).contains(&cover.height()));
+    }
 
     #[test]
     fn pulse_devices_exclude_monitors_and_keep_focus_order() {

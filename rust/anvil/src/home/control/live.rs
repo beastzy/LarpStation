@@ -175,14 +175,27 @@ impl Home {
                     .iter()
                     .find(|e| Some(&e.id) == self.control_game.as_ref());
                 let name = game.map_or("Current game", |g| g.label.as_str());
-                let progress = self.control_achievements();
-                (
-                    "Playing",
-                    name.to_owned(),
-                    progress.unwrap_or_default(),
-                    "Return to game",
-                    Control::Controller,
-                )
+                if let Some(goal) = self.control_goal() {
+                    (
+                        if goal.earned == Some(true) {
+                            "Goal achieved"
+                        } else {
+                            "Pinned achievement"
+                        },
+                        goal.title.clone(),
+                        goal.description.clone(),
+                        "Return to game",
+                        Control::Controller,
+                    )
+                } else {
+                    (
+                        "Playing",
+                        name.to_owned(),
+                        self.control_achievements().unwrap_or_default(),
+                        "Return to game",
+                        Control::Controller,
+                    )
+                }
             }
             Music => {
                 let Some(media) = &self.services.media else {
@@ -211,17 +224,19 @@ impl Home {
         cr.save()?;
         super::super::rounded(cr, x, y, w, h, 30.);
         cr.clip();
-        let mut artwork = false;
-        if card == Game {
-            let hero = self
+        let cover = match card {
+            Game => self
                 .games
                 .iter()
                 .find(|e| Some(&e.id) == self.control_game.as_ref())
-                .and_then(|g| g.hero.clone().or_else(|| g.image.clone()));
-            if let Some(art) = hero.and_then(|path| self.art(&path)) {
-                super::super::image(cr, &art, (x, y, w, h), true)?;
-                artwork = true;
-            }
+                .and_then(|g| g.hero.clone().or_else(|| g.image.clone()))
+                .and_then(|path| self.art(&path)),
+            Music => self.album_cover.clone(),
+            Recording => None,
+        };
+        let artwork = cover.is_some();
+        if let Some(art) = cover {
+            super::super::image(cr, &art, (x, y, w, h), true)?;
         }
         {
             let gradient = LinearGradient::new(x, y, x, y + h);
@@ -248,7 +263,29 @@ impl Home {
             }
         }
         let inset = 32.;
-        let text_y = y + h * if focused { 0.68 } else { 0.93 };
+        let goal = card == Game && self.control_goal().is_some();
+        let text_y = y + h * if goal && focused {
+            0.59
+        } else if focused {
+            0.68
+        } else {
+            0.93
+        };
+        if goal {
+            cr.set_source_rgb(1., 1., 1.);
+            super::super::hubs::paint_goal_icon(cr, x + inset, y + layout.y(30.), 52. * u)?;
+            if let Some(counts) = self.control_achievements() {
+                label(
+                    cr,
+                    &counts,
+                    (x + w - inset, y + layout.y(68.)),
+                    28. * u,
+                    500,
+                    ON_PANEL,
+                    Align::Right,
+                );
+            }
+        }
         let heading_y = text_y - layout.y(70.);
         let extra = if card == Recording {
             cr.arc(
@@ -275,14 +312,25 @@ impl Home {
         );
         super::super::native::short_label(cr, &title, (x + inset, text_y), w - inset * 2., 43. * u, 600);
         if focused {
-            super::super::native::short_label(
-                cr,
-                &detail,
-                (x + inset, text_y + layout.y(52.)),
-                w - inset * 2.,
-                29. * u,
-                400,
-            );
+            if goal {
+                super::super::native::bounded_label(
+                    cr,
+                    &detail,
+                    (x + w / 2., y + h * 0.72),
+                    w - inset * 2.,
+                    29. * u,
+                    3,
+                );
+            } else {
+                super::super::native::short_label(
+                    cr,
+                    &detail,
+                    (x + inset, text_y + layout.y(52.)),
+                    w - inset * 2.,
+                    29. * u,
+                    400,
+                );
+            }
             let button_h = layout.y(84.);
             let top = y + h - button_h - layout.y(34.);
             super::super::rounded(cr, x + inset, top, w - 2. * inset, button_h, button_h * 0.5);

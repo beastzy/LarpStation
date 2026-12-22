@@ -263,6 +263,7 @@ pub struct Home {
     control_parent: Option<control::Panel>,
     control_message: Option<String>,
     services: services::Snapshot,
+    album_cover: Option<ImageSurface>,
     service_requests: Option<Sender<services::Request>>,
     pub(crate) running_games: HashSet<String>,
     favorites: favorites::Favorites,
@@ -409,6 +410,7 @@ impl Home {
             control_parent: None,
             control_message: None,
             services: services::Snapshot::default(),
+            album_cover: None,
             service_requests: None,
             running_games: HashSet::new(),
             favorites,
@@ -1897,26 +1899,27 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "control" | "control-live" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "control" | "control-live" | "control-goal" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-live, create, hub, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-live, control-goal, create, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "control-live" | "create") {
+        if matches!(view, "control" | "control-live" | "control-goal" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
-            "control-live" => {
+            "control-live" | "control-goal" => {
                 // Standalone preview only. Never start a recording or contact a player.
                 self.game = usize::from(!self.games.is_empty());
                 self.control_game = self.games.first().map(|g| g.id.clone());
                 self.load_welcome_preview();
+                if view == "control-goal" { self.preview_goal(); }
                 self.recording_manual = true;
                 self.services.media = Some(services::Media {
                     title: "Media preview".into(),
@@ -1953,7 +1956,16 @@ impl Home {
                 self.game = 1;
                 self.load_welcome_preview();
             }
-            "hub" => { self.game = 1; self.load_welcome_preview(); self.open_game_hub(); }
+            "hub" | "achievements" => {
+                self.game = 1;
+                self.load_welcome_preview();
+                self.open_game_hub();
+                if view == "achievements" {
+                    for key in [Keysym::Down, Keysym::Down, Keysym::Return] {
+                        self.press_hubs(key);
+                    }
+                }
+            }
             "gallery" => {
                 self.update_media(crate::capture::media_library(&self.root));
                 self.open_gallery();
@@ -1987,7 +1999,7 @@ impl Home {
             let now = Instant::now();
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "control-live" | "create") {
+                if matches!(view, "control" | "control-live" | "control-goal" | "create") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }

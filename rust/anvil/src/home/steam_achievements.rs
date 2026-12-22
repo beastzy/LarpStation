@@ -1,11 +1,5 @@
 //! Read Steam's local achievement cache for the selected account.
-use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::Read,
-    os::unix::fs::MetadataExt,
-    path::Path,
-};
+use std::{collections::BTreeMap, fs::File, io::Read, os::unix::fs::MetadataExt, path::Path, sync::Arc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct GameProgress {
@@ -13,11 +7,23 @@ pub(super) struct GameProgress {
     pub total: Option<usize>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Achievement {
+    pub key: String,
+    pub title: String,
+    pub description: String,
+    pub earned: Option<bool>,
+    pub timestamp: Option<u64>,
+}
+
+pub(super) type Details = BTreeMap<u32, Arc<[Achievement]>>;
+
 type Fields<'a> = Vec<(&'a str, Value<'a>)>;
 
 enum Value<'a> {
     Object(Fields<'a>),
     Number(u64),
+    Text(&'a str),
     Other,
 }
 
@@ -71,13 +77,8 @@ fn fields<'a>(input: &mut &'a [u8], depth: usize) -> Option<Fields<'a>> {
         let key = nul_string(input)?;
         let value = match kind {
             0 => Value::Object(fields(input, depth - 1)?),
-            1 => {
-                nul_string(input)?;
-                Value::Other
-            }
-            2 => Value::Number(u64::from(u32::from_le_bytes(
-                take(input, 4)?.try_into().ok()?,
-            ))),
+            1 => Value::Text(nul_string(input)?),
+            2 => Value::Number(u64::from(u32::from_le_bytes(take(input, 4)?.try_into().ok()?))),
             7 | 10 => Value::Number(u64::from_le_bytes(take(input, 8)?.try_into().ok()?)),
             3 | 4 | 6 => {
                 take(input, 4)?;
@@ -121,7 +122,64 @@ fn timed_unlocks(stat: &Fields<'_>) -> Option<u32> {
     })
 }
 
-fn game_progress(app: u32, schema: Option<&[u8]>, cached: Option<&[u8]>) -> Option<GameProgress> {
+fn text<'a>(obj: &Fields<'a>, key: &str) -> Option<&'a str> {
+    match field(obj, key)? {
+        Value::Text(s) if !s.trim().is_empty() => Some(s.trim()),
+        Value::Object(locales) => text(locales, "english"),
+        _ => None,
+    }
+}
+
+fn achievement(
+    bit: &Fields<'_>,
+    stat_id: &str,
+    index: u32,
+    earned: Option<bool>,
+    timestamp: Option<u64>,
+) -> Achievement {
+    let display = object(bit, "display").unwrap_or(bit);
+    let hidden = earned != Some(true)
+        && [bit, display]
+            .iter()
+            .any(|fields| number(fields, "hidden").unwrap_or(0) != 0 || text(fields, "hidden") == Some("1"));
+    let key = text(bit, "name")
+        .filter(|name| name.len() <= 256 && !name.chars().any(char::is_control))
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("#{stat_id}.{index}"));
+    let (title, description) = if hidden {
+        (
+            "Hidden achievement",
+            "Details will appear when you unlock this achievement.",
+        )
+    } else {
+        (
+            text(display, "name").unwrap_or("Steam achievement"),
+            text(display, "desc").unwrap_or_default(),
+        )
+    };
+    // Keep line counts bounded even for multi-paragraph publisher descriptions.
+    let single_line = |value: &str, limit| {
+        value
+            .chars()
+            .take(limit)
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect::<String>()
+    };
+    Achievement {
+        key,
+        title: single_line(title, 128),
+        description: single_line(description, 512),
+        earned,
+        timestamp: timestamp.filter(|&t| earned == Some(true) && t > 0),
+    }
+}
+
+fn game_progress(
+    app: u32,
+    schema: Option<&[u8]>,
+    cached: Option<&[u8]>,
+    details: &mut Vec<Achievement>,
+) -> Option<GameProgress> {
     let schema = schema.and_then(|mut bytes| fields(&mut bytes, 32));
     let app_key = app.to_string();
     let stats = schema
@@ -141,12 +199,38 @@ fn game_progress(app: u32, schema: Option<&[u8]>, cached: Option<&[u8]>) -> Opti
             };
             let declared = bit_mask(bits, |value| matches!(value, Value::Object(_)));
             total += declared.count_ones() as usize;
-            if let Some(stat) = cache.and_then(|cache| object(cache, id)) {
-                let flags = number(stat, "data")
-                    .map(|flags| flags as u32)
-                    .or_else(|| timed_unlocks(stat))
-                    .unwrap_or_default();
-                unlocked += (declared & flags).count_ones() as usize;
+            let player = cache.and_then(|cache| object(cache, id));
+            let flags = player
+                .and_then(|stat| {
+                    number(stat, "data")
+                        .map(|flags| flags as u32)
+                        .or_else(|| timed_unlocks(stat))
+                })
+                .unwrap_or_default();
+            unlocked += (declared & flags).count_ones() as usize;
+            if id.len() > 64 || id.chars().any(char::is_control) {
+                continue;
+            }
+            let times = player.and_then(|stat| object(stat, "AchievementTimes"));
+            let mut pending = declared;
+            for (key, bit) in bits {
+                let Value::Object(bit) = bit else { continue };
+                let Some(index) = key.parse::<u32>().ok().filter(|&i| i < 32) else {
+                    continue;
+                };
+                let mask = 1u32 << index;
+                if pending & mask == 0 {
+                    continue;
+                }
+                pending &= !mask;
+                let earned = cache.map(|_| flags & mask != 0);
+                details.push(achievement(
+                    bit,
+                    id,
+                    index,
+                    earned,
+                    times.and_then(|t| number(t, key)),
+                ));
             }
         }
         return Some(GameProgress {
@@ -171,8 +255,7 @@ fn game_progress(app: u32, schema: Option<&[u8]>, cached: Option<&[u8]>) -> Opti
     })
 }
 
-// Steam updates these files in place or replaces them. Keep only the counts
-// between polls, so unchanged schemas never need to be read or decoded again.
+// Reuse immutable display data between polls. Never send the binary cache to the renderer.
 #[derive(Default, PartialEq, Eq)]
 struct StatsFiles {
     schema: Option<FileStamp>,
@@ -202,15 +285,25 @@ impl From<std::fs::Metadata> for FileStamp {
 
 #[derive(Default)]
 pub(super) struct AchievementCache {
+    pub details: Details,
     account: Option<u32>,
     games: BTreeMap<u32, (StatsFiles, Option<GameProgress>)>,
 }
 
 impl AchievementCache {
+    // During gameplay, avoid walking the whole library until a player file changes.
+    pub(super) fn player_changed(&self, steam: &Path, app: u32) -> bool {
+        let Some(account) = self.account else { return false };
+        let path = steam.join(format!("appcache/stats/UserGameStats_{account}_{app}.bin"));
+        let stamp = std::fs::metadata(path).ok().map(FileStamp::from);
+        self.games.get(&app).and_then(|(files, _)| files.player.as_ref()) != stamp.as_ref()
+    }
+
     pub(super) fn read(&mut self, steam: &Path, account: u32) -> BTreeMap<u32, GameProgress> {
         if self.account != Some(account) {
             self.account = Some(account);
             self.games.clear();
+            self.details.clear();
         }
         let dir = steam.join("appcache/stats");
         let prefix = format!("UserGameStats_{account}_");
@@ -240,6 +333,7 @@ impl AchievementCache {
             }
         }
         self.games.retain(|id, _| files.contains_key(id));
+        self.details.retain(|id, _| files.contains_key(id));
         let mut results = BTreeMap::new();
         for (app, pair) in files {
             let progress = if let Some((_, progress)) = self.games.get(&app).filter(|(old, _)| *old == pair) {
@@ -253,7 +347,13 @@ impl AchievementCache {
                     .player
                     .as_ref()
                     .and_then(|_| read_cache(&dir.join(format!("{prefix}{app}.bin"))));
-                let progress = game_progress(app, schema.as_deref(), player.as_deref());
+                let mut details = Vec::new();
+                let progress = game_progress(app, schema.as_deref(), player.as_deref(), &mut details);
+                if details.is_empty() {
+                    self.details.remove(&app);
+                } else {
+                    self.details.insert(app, details.into());
+                }
                 // Retry a file that disappeared or could not be read during this poll.
                 if pair.schema.is_some() == schema.is_some() && pair.player.is_some() == player.is_some() {
                     self.games.insert(app, (pair, progress));
@@ -273,6 +373,30 @@ impl AchievementCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_details_stay_secret_until_earned() {
+        let bit = vec![
+            ("name", Value::Text("SECRET")),
+            (
+                "display",
+                Value::Object(vec![
+                    ("name", Value::Text("Spoiler")),
+                    ("desc", Value::Text("Secret task")),
+                    ("hidden", Value::Number(1)),
+                ]),
+            ),
+        ];
+        for earned in [None, Some(false)] {
+            let item = achievement(&bit, "1", 0, earned, None);
+            assert_eq!(item.title, "Hidden achievement");
+            assert!(!item.description.contains("Secret task"));
+            assert_eq!(item.key, "SECRET");
+        }
+        let item = achievement(&bit, "1", 0, Some(true), None);
+        assert_eq!(item.title, "Spoiler");
+        assert_eq!(item.description, "Secret task");
+    }
 
     #[test]
     fn counts_each_game_and_excludes_stale_unlocks_and_other_accounts() {
@@ -325,17 +449,31 @@ mod tests {
                 ),
             ])
         );
+        let items = cache.details[&42].clone();
+        assert_eq!(items[0].title, "First Win");
+        assert_eq!(items[0].earned, Some(true));
+        assert_eq!(items[0].timestamp, Some(20));
+        assert_eq!(items[2].earned, Some(false));
+        assert_eq!(items[2].timestamp, None);
+        assert_eq!(cache.details[&43][0].earned, None);
         assert_eq!(cache.read(&steam, 1), first);
+        assert!(Arc::ptr_eq(&items, &cache.details[&42]));
+        assert!(!cache.player_changed(&steam, 42));
+        assert!(!cache.player_changed(&steam, 43));
         let replacement = dir.join("replacement");
         let mut updated = stats.to_vec();
         let unlock_mask = updated.iter().position(|&byte| byte == 3).unwrap();
         updated[unlock_mask] = 0;
         std::fs::write(&replacement, updated).unwrap();
         std::fs::rename(replacement, dir.join("UserGameStats_1_42.bin")).unwrap();
+        assert!(cache.player_changed(&steam, 42));
         assert_eq!(cache.read(&steam, 1)[&42].unlocked, Some(0));
+        assert!(!cache.player_changed(&steam, 42));
         std::fs::remove_file(dir.join("UserGameStats_1_42.bin")).unwrap();
         assert_eq!(cache.read(&steam, 1)[&42].unlocked, None);
         assert_eq!(cache.read(&steam, 2)[&43].unlocked, Some(2));
+        assert_eq!(cache.details[&42][0].earned, None);
+        assert_eq!(cache.details[&43][0].earned, Some(true));
         assert!(!cache.read(&steam, 2).contains_key(&44));
         std::fs::remove_dir_all(steam).unwrap();
     }

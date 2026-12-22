@@ -1,9 +1,10 @@
 //! Controller-operated game, media, display, and welcome pages.
+mod goals;
 mod welcome;
 use super::{
     bounded, image, Cue,
     native::{label, Align},
-    steam_achievements::{AchievementCache, FileStamp, GameProgress},
+    steam_achievements::{AchievementCache, Details, FileStamp, GameProgress},
     visual::{paint_hub_panel, Layout, Rect},
     Entry, Home, HomeAction, Overlay, Page,
 };
@@ -23,7 +24,8 @@ use std::{
 
 #[derive(Clone, Debug)]
 enum View {
-    Game(Entry, Option<String>),
+    Game(Entry),
+    Achievements(Entry),
     Collections(Option<Entry>),
     Collection(String),
     Name(Entry),
@@ -38,6 +40,7 @@ enum View {
 #[derive(Debug)]
 enum Request {
     Game(String),
+    Playing(Vec<u32>),
     Welcome,
 }
 
@@ -67,7 +70,9 @@ pub(super) struct Hubs {
     playtime: BTreeMap<String, Option<u64>>,
     account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
+    details: Details,
     welcome_achievement: Option<String>,
+    pins: BTreeMap<(u32, u32), String>,
     downloads: Option<SteamDownloads>,
     pub(super) recent: SteamHistory,
     requests: Option<Sender<Request>>,
@@ -118,6 +123,11 @@ impl Hubs {
                             .collect(),
                     );
                 }
+                ["goal", account, app, key] if !key.is_empty() && key.len() <= 256 => {
+                    if let (Ok(account), Ok(app)) = (account.parse(), app.parse()) {
+                        hubs.pins.insert((account, app), (*key).into());
+                    }
+                }
                 ["preset", id, value] if numeric(id) => {
                     hubs.presets
                         .insert((*id).into(), value.parse::<u8>().unwrap_or(0).min(2));
@@ -153,6 +163,9 @@ impl Hubs {
                 let _ = write!(text, "\t{id}");
             }
             text.push('\n');
+        }
+        for ((account, app), key) in &self.pins {
+            let _ = writeln!(text, "goal\t{account}\t{app}\t{key}");
         }
         for (id, preset) in &self.presets {
             let _ = writeln!(text, "preset\t{id}\t{preset}");
@@ -200,7 +213,9 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                 }
                 Event::Msg(Update::Welcome(snapshot)) => {
                     state.home.hubs.welcome_pending = false;
-                    if !state.home.apply_welcome_snapshot(snapshot) {
+                    let was_loading = matches!(state.home.hubs.view(), Some(View::Achievements(entry))
+                        if state.home.hubs.goals(&entry.id).is_empty());
+                    if !state.home.apply_welcome_snapshot(snapshot) && !was_loading {
                         return;
                     }
                 }
@@ -223,9 +238,14 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
             state.home.welcome_idle(std::time::Instant::now());
             if state.home.control_open() || state.home.visible
                 && ((state.home.page == Page::Games && state.home.overlay == Overlay::None)
-                    || matches!(state.home.hubs.view(), Some(View::Game(..))))
+                    || matches!(state.home.hubs.view(), Some(View::Game(_) | View::Achievements(_))))
             {
                 state.home.refresh_welcome();
+            } else if !state.home.running_games.is_empty() && !state.home.hubs.welcome_pending {
+                if let Some(requests) = &state.home.hubs.requests {
+                    let games = state.home.running_games.iter().filter_map(|id| id.parse().ok()).collect();
+                    let _ = requests.send(Request::Playing(games));
+                }
             }
             TimeoutAction::ToDuration(interval)
         });
@@ -237,6 +257,13 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                 Request::Game(id) => {
                     let minutes = steam.as_deref().and_then(|path| steam_minutes(path, &id));
                     Update::Game(id, minutes)
+                }
+                Request::Playing(games) => {
+                    let Some(dir) = steam.as_deref() else { continue };
+                    if !games.iter().any(|&app| cache.achievements.player_changed(dir, app)) {
+                        continue;
+                    }
+                    Update::Welcome(welcome_snapshot(Some(dir), &mut cache))
                 }
                 Request::Welcome => Update::Welcome(welcome_snapshot(steam.as_deref(), &mut cache)),
             };
@@ -283,6 +310,7 @@ impl SteamDownloads {
 struct WelcomeSnapshot {
     account: Option<u32>,
     achievements: BTreeMap<u32, GameProgress>,
+    details: Details,
     downloads: Option<SteamDownloads>,
     recent: SteamHistory,
 }
@@ -328,6 +356,7 @@ fn welcome_snapshot(steam: Option<&std::path::Path>, cache: &mut WelcomeCache) -
             .zip(account)
             .map(|(steam, account)| cache.achievements.read(steam, account))
             .unwrap_or_default(),
+        details: account.map(|_| cache.achievements.details.clone()).unwrap_or_default(),
         downloads: steam.map(|path| downloads(path, cache)),
         recent: steam.zip(account).and_then(|(path, account)| cache.recent(path, account)).unwrap_or_default(),
     }
@@ -532,7 +561,7 @@ impl Home {
             let _ = requests.send(Request::Game(entry.id.clone()));
         }
         self.refresh_welcome();
-        self.open_hub(View::Game(entry, None));
+        self.open_hub(View::Game(entry));
     }
     pub(super) fn open_collections(&mut self) {
         self.open_hub(View::Collections(None));
@@ -567,12 +596,18 @@ impl Home {
             &snapshot.achievements,
             snapshot.downloads.as_ref(),
             &snapshot.recent,
-        ) {
+        ) && snapshot.details.len() == self.hubs.details.len()
+            && snapshot.details.iter().all(|(app, items)| {
+                self.hubs.details.get(app).is_some_and(|old| std::sync::Arc::ptr_eq(items, old) || items == old)
+            })
+        {
             return false;
         }
         if self.intro.done && snapshot.has_unlock(&self.hubs) {
-            self.notify("New Steam achievements earned", Cue::Achievement);
+            self.notify(&snapshot.unlock_message(&self.hubs), Cue::Achievement);
         }
+        self.hubs.restore_goal_focus(&snapshot);
+        self.hubs.details = snapshot.details;
         self.hubs.account = snapshot.account;
         self.hubs.achievements = snapshot.achievements;
         self.hubs.downloads = snapshot.downloads;
@@ -717,6 +752,7 @@ impl Home {
 
     fn row_count(&self, view: &View) -> usize {
         match view {
+            View::Achievements(entry) => self.hubs.goals(&entry.id).len(),
             View::Gallery(group) => self.hubs.filtered_media(group.as_deref()).count(),
             View::Collection(name) => self.collection_entries(name).count(),
             _ => self.rows(view).len(),
@@ -909,7 +945,7 @@ impl Home {
     fn rows(&self, view: &View) -> Vec<(String, String)> {
         let option = |title: &str| (title.to_owned(), String::new());
         match view {
-            View::Game(entry, achievement) => vec![
+            View::Game(entry) => vec![
                 option(if self.running_games.contains(&entry.id) {
                     "Continue"
                 } else {
@@ -922,16 +958,7 @@ impl Home {
                         .count()
                         .to_string(),
                 ),
-                {
-                    let game = achievement
-                        .as_ref()
-                        .and_then(|id| self.achievement_games().iter().find(|game| game.id == *id))
-                        .unwrap_or(entry);
-                    (
-                        game.label.clone(),
-                        achievement_counts(self.achievement_progress(game)),
-                    )
-                },
+                ("Steam Achievements".into(), achievement_counts(self.achievement_progress(entry))),
                 option("Add to Collection"),
                 (
                     "Performance Preset".into(),
@@ -1019,7 +1046,7 @@ impl Home {
                 rows
             }
             View::Confirm(_) => vec![option("Keep Changes"), option("Restore Previous Mode")],
-            View::Name(_) | View::Image(_) => Vec::new(),
+            View::Achievements(_) | View::Name(_) | View::Image(_) => Vec::new(),
         }
     }
     pub(super) fn press_hubs(&mut self, sym: Keysym) -> HomeAction {
@@ -1093,7 +1120,8 @@ impl Home {
     fn activate_hub(&mut self, view: View, row: usize) -> HomeAction {
         self.notice = None;
         match view {
-            View::Game(entry, achievement) => match row {
+            View::Achievements(entry) => self.toggle_pin(&entry.id, row),
+            View::Game(entry) => match row {
                 0 => {
                     return HomeAction::LaunchGame {
                         id: entry.id,
@@ -1102,13 +1130,7 @@ impl Home {
                     }
                 }
                 1 => self.open_hub(View::Gallery(Some(format!("Steam-{}", entry.id)))),
-                2 => {
-                    let next =
-                        self.next_achievement_game(achievement.as_deref().unwrap_or(&entry.id));
-                    if let Some((View::Game(_, selected), _)) = self.hubs.stack.last_mut() {
-                        *selected = next;
-                    }
-                }
+                2 => self.open_goals(entry),
                 3 => self.open_hub(View::Collections(Some(entry))),
                 _ => {
                     let old = self.game_preset(&entry.id);
@@ -1232,6 +1254,9 @@ impl Home {
         let first = self.hubs.row.min(count.saturating_sub(1)).saturating_sub(6);
         for (offset, index) in (first..count).take(7).enumerate() {
             if row_rect(offset).contains(x, y) {
+                if self.hubs.row != index {
+                    self.changed();
+                }
                 self.hubs.row = index;
                 return self.activate_hub(view, index);
             }
@@ -1246,10 +1271,10 @@ impl Home {
             View::Customize if self.welcome_uses_wave() => {
                 Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
             }
-            View::Gallery(_) | View::Collections(_) | View::Collection(_) => {
+            View::Achievements(_) | View::Gallery(_) | View::Collections(_) | View::Collection(_) => {
                 Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
             }
-            View::Game(entry, _) => {
+            View::Game(entry) => {
                 let hero = entry.hero.as_deref().and_then(|path| self.art(path));
                 self.paint_background_art(cr, layout, hero.as_ref(), true)?;
             }
@@ -1270,7 +1295,7 @@ impl Home {
             cr.paint()?;
         }
         let (title, subtitle) = match &view {
-            View::Game(entry, _) => {
+            View::Game(entry) => {
                 let stats = match self.hubs.playtime.get(&entry.id) {
                     Some(Some(m)) => format!("{} h {} min played on Steam", m / 60, m % 60),
                     Some(None) => "Steam playtime unavailable".into(),
@@ -1280,6 +1305,10 @@ impl Home {
                     image(cr, &art, (733., 220., 432., 256.), false)?;
                 }
                 (entry.label.clone(), stats)
+            }
+            View::Achievements(entry) => {
+                self.paint_goals(cr, entry)?;
+                return cr.restore();
             }
             View::Collections(_) => ("Collections".into(), "Choose a collection".into()),
             View::Collection(name) => (name.clone(), "Installed games".into()),
@@ -1883,6 +1912,10 @@ const PAN_DURATION: f64 = 0.32;
 
 pub(super) fn paint_gallery_icon(cr: &Context, cx: f64, cy: f64, size: f64) -> Result<(), cairo::Error> {
     paint_card_icon(cr, WelcomeCard::Captures, cx - size / 2., cy - size / 2., size)
+}
+
+pub(super) fn paint_goal_icon(cr: &Context, x: f64, y: f64, size: f64) -> Result<(), cairo::Error> {
+    paint_card_icon(cr, WelcomeCard::Achievements, x, y, size)
 }
 
 fn paint_card_icon(
