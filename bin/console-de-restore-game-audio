@@ -200,7 +200,7 @@ class Game:
     def set_mode(self, mode):
         with self.changed:
             self.mode = mode
-            self.was_parked |= mode == b"P"
+            self.was_parked |= mode in (b"P", b"M")
             self.events.notify()
 
     def park(self):
@@ -255,14 +255,20 @@ class Game:
                 if not commands:
                     break
                 mode = commands[-1:]
-                if mode not in (b"P", b"R", b"C"):
+                if mode not in (b"P", b"M", b"R", b"C"):
                     continue
                 self.set_mode(mode)
                 if mode == b"P":
                     self.park()
                 else:
-                    # A polite Close still needs the client to process events.
+                    # Muting alone and a polite Close both need a live client.
                     self.thaw()
+                    if mode == b"M":
+                        pid = self.window_pid if self.same_window_process() else 0
+                        members = {p: start for p, (start, _) in game_processes(pid, self.app_id)}
+                        with self.changed:
+                            self.members = members
+                            self.events.notify()
         finally:
             self.thaw()
             with self.changed:
@@ -308,7 +314,7 @@ class Game:
                 mode, members, finished = self.mode, self.members, self.finished
                 if self.was_parked:
                     recover_until = 0
-            parked = mode in (b"P", b"C") and not finished
+            parked = mode in (b"P", b"M", b"C") and not finished
             recovering = time.monotonic() < recover_until and not finished
             active = bool(parked or muted or recovering)
             starting = self.events.watch(active and not finished)
@@ -324,7 +330,7 @@ class Game:
                         existing.add(identity)
                         # Observe rapid Home/Continue changes before writing.
                         with self.changed:
-                            still_parked = self.mode in (b"P", b"C") and not self.finished
+                            still_parked = self.mode in (b"P", b"M", b"C") and not self.finished
                         if parked != still_parked:
                             break
                         if parked:

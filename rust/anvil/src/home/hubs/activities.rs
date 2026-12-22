@@ -419,14 +419,20 @@ impl Home {
         HomeAction::None
     }
 
+    pub(in crate::home) fn preview_game_data(&mut self) {
+        let Some(id) = self.carousel_entry(self.game).map(|g| g.id.clone()) else {
+            return;
+        };
+        if let Some(info) = crate::home::steam_directory().and_then(|dir| game_data(&dir, &id)) {
+            self.hubs.game_data.insert(id, info);
+        }
+    }
+
     pub(in crate::home) fn preview_activities(&mut self) {
         let Some(app) = self.activity_app() else {
             return;
         };
-        let id = app.to_string();
-        if let Some(info) = crate::home::steam_directory().and_then(|dir| game_data(&dir, &id)) {
-            self.hubs.game_data.insert(id, info);
-        }
+        self.preview_game_data();
         let cached = cached_news(&news_file(&self.root, app), app);
         self.hubs.activities.news.insert(app, cached);
         self.action_focus = FIRST;

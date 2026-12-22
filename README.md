@@ -88,8 +88,8 @@ The optional SDDM theme includes a profile picker and an on-screen keyboard. The
 | --- | --- |
 | Home | Browse Games and Apps, pin favorites, search your library, and check Welcome Hub. |
 | Activities | Scroll below Play for game details, achievements, official Steam news and captures. |
-| Game Hubs | Review playtime, pin a Steam achievement, organize collections, and choose display presets. |
-| Control Center | Check a pinned goal, control playback, stop a recording, switch windows, and return to play. |
+| Game Hubs | Review playtime, pin a Steam achievement, choose display presets, and set how each game behaves at Home. |
+| Control Center | Check a pinned goal, reconnect a controller, control playback, switch windows, and return to play. |
 | Create | Take screenshots, record gameplay, and save recent moments with the optional replay buffer. |
 | Displays | Choose resolution, refresh rate, and variable refresh on supported native outputs. |
 | Linux sessions | Run Wayland and XWayland clients on DRM/KMS or preview in a window. |

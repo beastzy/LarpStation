@@ -61,6 +61,7 @@ pub(super) struct Hubs {
     entered: Option<std::time::Instant>,
     pub(super) collections: BTreeMap<String, BTreeSet<String>>,
     presets: BTreeMap<String, u8>,
+    keep_running: BTreeSet<String>,
     pub(super) welcome_focus: Option<usize>,
     welcome: welcome::Welcome,
     welcome_scroll: Option<(std::time::Instant, f64)>,
@@ -130,6 +131,9 @@ impl Hubs {
                         hubs.pins.insert((account, app), (*key).into());
                     }
                 }
+                ["keep-running", id] if numeric(id) => {
+                    hubs.keep_running.insert((*id).into());
+                }
                 ["preset", id, value] if numeric(id) => {
                     hubs.presets
                         .insert((*id).into(), value.parse::<u8>().unwrap_or(0).min(2));
@@ -168,6 +172,9 @@ impl Hubs {
         }
         for ((account, app), key) in &self.pins {
             let _ = writeln!(text, "goal\t{account}\t{app}\t{key}");
+        }
+        for id in &self.keep_running {
+            let _ = writeln!(text, "keep-running\t{id}");
         }
         for (id, preset) in &self.presets {
             let _ = writeln!(text, "preset\t{id}\t{preset}");
@@ -543,6 +550,14 @@ impl Home {
         });
         1.0 - (1.0 - t).powi(3)
     }
+    pub(crate) fn game_home_mode(&self, id: &str) -> crate::game_session::Mode {
+        if self.hubs.keep_running.contains(id) {
+            crate::game_session::Mode::Muted
+        } else {
+            crate::game_session::Mode::Parked
+        }
+    }
+
     pub(crate) fn game_preset(&self, id: &str) -> u8 {
         self.hubs.preset(id)
     }
@@ -857,7 +872,7 @@ impl Home {
     pub(super) fn carousel_achievement_rect(layout: Layout) -> Rect {
         let bottom = layout.home_controls_bottom();
         let height = layout.y(170.0);
-        Rect(2067.0, bottom - height, 555.0, height)
+        Rect(1995.0, bottom - height, 627.0, height)
     }
 
     pub(super) fn paint_carousel_achievements(
@@ -906,24 +921,14 @@ impl Home {
         cr.fill()?;
         cr.restore()?;
 
-        let percent = progress
-            .unlocked
-            .zip(progress.total)
-            .filter(|&(_, total)| total > 0)
-            .map_or_else(
-                || "—".into(),
-                |(unlocked, total)| {
-                    let percent = (100.0 * unlocked.min(total) as f64 / total as f64).round();
-                    format!("{percent:.0}%")
-                },
-            );
+        let percent = progress.percent().map_or_else(|| "—".into(), |n| format!("{n}%"));
         let earned = format!(
             "{}/{}",
             achievement_count(progress.unlocked),
             achievement_count(progress.total),
         );
         for (anchor, align, caption, value) in [
-            (x + 132.0, Align::Left, "Progress", percent),
+            (x + 132.0, Align::Left, "Achievements", percent),
             (x + w - 38.0, Align::Right, "Earned", earned),
         ] {
             label(
@@ -971,6 +976,12 @@ impl Home {
                     ["Display Settings", "Low Latency", "Compatibility"]
                         [self.game_preset(&entry.id) as usize]
                         .into(),
+                ),
+                (
+                    "When I Go Home".into(),
+                    if self.hubs.keep_running.contains(&entry.id) {
+                        "Keep running and mute"
+                    } else { "Park and mute" }.into(),
                 ),
             ],
             View::Collections(entry) => {
@@ -1138,6 +1149,15 @@ impl Home {
                 1 => self.open_hub(View::Gallery(Some(format!("Steam-{}", entry.id)))),
                 2 => self.open_goals(entry),
                 3 => self.open_hub(View::Collections(Some(entry))),
+                5 => {
+                    let id = entry.id;
+                    let old = self.hubs.keep_running.remove(&id);
+                    if !old { self.hubs.keep_running.insert(id.clone()); }
+                    if !self.save_hubs() {
+                        if old { self.hubs.keep_running.insert(id); } else { self.hubs.keep_running.remove(&id); }
+                        self.notice = Some("Could not save Home behavior".into());
+                    }
+                }
                 _ => {
                     let old = self.game_preset(&entry.id);
                     self.hubs.presets.insert(entry.id.clone(), (old + 1) % 3);
@@ -1403,6 +1423,10 @@ impl Home {
                     first + offset == active,
                     icon,
                 )?;
+            }
+            if matches!(view, View::Game(_)) && active == 5 {
+                label(cr, "Parking can disconnect online games. Keeping a game running uses more power.",
+                    (72., 621.), 20., 400, GREY, Align::Left);
             }
             if count == 0 {
                 label(
@@ -1779,6 +1803,27 @@ mod tests {
     }
 
     #[test]
+    fn game_home_policy_is_opt_in_and_scoped_to_one_steam_game() {
+        use crate::game_session::Mode;
+        let mut home = Home::new_before_catalog();
+        home.root = root();
+        home.hubs = Hubs::load(&home.root);
+        let entry = Entry { id: "42".into(), label: "Fixture".into(), image: None,
+            hero: None, logo: None, description: None };
+        home.game_hub(entry);
+        assert_eq!(home.game_home_mode("42"), Mode::Parked);
+        for _ in 0..5 { home.press_hubs(Keysym::Down); }
+        home.press_hubs(Keysym::Return);
+        assert_eq!(home.game_home_mode("42"), Mode::Muted);
+        assert_eq!(home.game_home_mode("43"), Mode::Parked);
+        assert!(Hubs::load(&home.root).keep_running.contains("42"));
+        home.press_hubs(Keysym::Return);
+        assert_eq!(home.game_home_mode("42"), Mode::Parked);
+        assert!(Hubs::load(&home.root).keep_running.is_empty());
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
     fn collections_and_preferences_survive_restart() {
         let root = root();
         let mut hubs = Hubs::load(&root);
@@ -1789,12 +1834,14 @@ mod tests {
         hubs.collections
             .insert("Empty collection".into(), BTreeSet::new());
         hubs.presets.insert("42".into(), 2);
+        hubs.keep_running.insert("42".into());
         hubs.widgets = 5;
         hubs.theme = 2;
         hubs.save(&root).unwrap();
         let read = Hubs::load(&root);
         assert_eq!(read.collections, hubs.collections);
         assert_eq!(read.presets, hubs.presets);
+        assert_eq!(read.keep_running, hubs.keep_running);
 
         assert_eq!((read.widgets, read.theme), (5, 2));
         fs::remove_dir_all(root).unwrap();

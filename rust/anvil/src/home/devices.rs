@@ -53,6 +53,7 @@ enum Screen {
 #[derive(Default)]
 pub(super) struct Devices {
     screen: Screen,
+    guide: Option<Screen>,
     count: usize,
     networks: Vec<Network>,
     index: usize,
@@ -74,10 +75,16 @@ impl std::fmt::Debug for Devices {
 pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
     let (send, receive) = channel::<panel::Update>();
     if state.handle.insert_source(receive, |event, _, state| {
-        if let (Event::Msg(update), Screen::Panel(panel)) = (event, &mut state.home.devices.screen) {
-            if panel.apply(update) {
-                state.home.changed();
-            }
+        if let Event::Msg(update) = event {
+            let devices = &mut state.home.devices;
+            let target = match &mut devices.guide {
+                Some(Screen::Panel(panel)) if panel.accepts(&update) => panel,
+                _ => match &mut devices.screen {
+                    Screen::Panel(panel) => panel,
+                    _ => return,
+                }
+            };
+            if target.apply(update) { state.home.changed(); }
         }
     }).is_ok() {
         state.home.devices.panels = Some(send);
@@ -197,6 +204,32 @@ fn connect(layout: Layout) -> Rect {
 }
 
 impl Home {
+    // Guide can open over a game or a partially completed Settings task.
+    // Keep that task and the game's return target intact.
+    pub(super) fn guide_device_open(&self) -> bool {
+        self.control_open() && self.devices.guide.is_some()
+    }
+
+    pub(super) fn open_guide_device(&mut self, bluetooth: bool) {
+        self.devices.guide = Some(if bluetooth {
+            Screen::Panel(panel::Panel::open(Kind::Bluetooth, self.root.clone(), self.devices.panels.clone()))
+        } else {
+            Screen::Buttons { seen: 0, last: None }
+        });
+    }
+
+    pub(super) fn close_guide_device(&mut self) {
+        self.devices.guide = None;
+    }
+
+    fn device_input(&self) -> bool {
+        self.guide_device_open() || (self.devices_open() && self.overlay == Overlay::None)
+    }
+
+    fn leave_device(&mut self) {
+        if self.guide_device_open() { self.close_guide_device(); } else { self.close_devices(); }
+    }
+
     pub(super) fn devices_open(&self) -> bool {
         self.page == Page::Settings && !matches!(self.devices.screen, Screen::Closed)
     }
@@ -229,6 +262,12 @@ impl Home {
         let changed = self.devices.count != count;
         if changed || self.status.battery != battery {
             self.devices.count = count;
+            if self.control_panel == Some(super::control::Panel::Controller) {
+                if changed && matches!(self.devices.guide, Some(Screen::Buttons { .. })) {
+                    self.open_guide_device(false);
+                }
+                self.changed();
+            }
             if self.page == Page::Settings && self.category == 8 {
                 if changed && matches!(self.devices.screen, Screen::Buttons { .. }) {
                     self.open_controller_test();
@@ -249,9 +288,8 @@ impl Home {
     }
 
     pub(crate) fn testing_controller(&self) -> bool {
-        self.devices_open()
-            && self.overlay == Overlay::None
-            && matches!(self.devices.screen, Screen::Buttons { .. })
+        self.device_input()
+            && matches!(self.devices.guide.as_ref().unwrap_or(&self.devices.screen), Screen::Buttons { .. })
     }
 
     // Record physical mappings before the accessibility Confirm/Back swap.
@@ -262,14 +300,14 @@ impl Home {
         let Some(i) = BUTTONS.iter().position(|(k, _)| *k == key) else {
             return true;
         };
-        if let Screen::Buttons { seen, last } = &mut self.devices.screen {
+        if let Screen::Buttons { seen, last } = self.devices.guide.as_mut().unwrap_or(&mut self.devices.screen) {
             let cancel = if self.swap_confirm {
                 Keysym::Return
             } else {
                 Keysym::Escape
             };
             if key == cancel && *last == Some(i) {
-                self.close_devices();
+                self.leave_device();
             } else {
                 *seen |= 1 << i;
                 *last = Some(i);
@@ -280,18 +318,18 @@ impl Home {
     }
 
     pub(super) fn press_devices(&mut self, sym: Keysym, controller: bool) -> bool {
-        if !self.devices_open() || self.overlay != Overlay::None {
+        if !self.device_input() {
             return false;
         }
         let d = &mut self.devices;
-        match &mut d.screen {
+        match d.guide.as_mut().unwrap_or(&mut d.screen) {
             Screen::Panel(_) if controller => {
                 // Route non-text pages through the same feedback path as keyboard navigation.
                 return false;
             }
             Screen::Panel(panel) => {
                 if panel.press(sym) {
-                    self.close_devices();
+                    self.leave_device();
                 }
             }
             Screen::Password(keys) => {
@@ -311,7 +349,7 @@ impl Home {
                 }
                 _ => return true,
             },
-            _ if sym == Keysym::Escape => self.close_devices(),
+            _ if sym == Keysym::Escape => self.leave_device(),
             Screen::Networks if !d.busy => match sym {
                 Keysym::Up => d.index = d.index.saturating_sub(1),
                 Keysym::Down => d.index = (d.index + 1).min(d.networks.len()),
@@ -325,7 +363,7 @@ impl Home {
     }
 
     pub(super) fn click_devices(&mut self, x: f64, y: f64) -> bool {
-        if !self.devices_open() || self.overlay != Overlay::None {
+        if !self.device_input() {
             return false;
         }
         let layout = Layout {
@@ -336,7 +374,7 @@ impl Home {
             return self.press_devices(Keysym::Escape, false);
         }
         let d = &mut self.devices;
-        match &mut d.screen {
+        match d.guide.as_mut().unwrap_or(&mut d.screen) {
             Screen::Panel(panel) => panel.click(layout, x, y),
             Screen::Password(keys) => {
                 let action = keys.click(layout, x, y);
@@ -387,7 +425,7 @@ impl Home {
             label(cr, s, (x, layout.y(y)), layout.font(size), weight, color, align)
         };
         let center = |s: &str, y: f64, size: f64, color| text(s, 1440., y, size, 400, color, Align::Center);
-        let title = match &d.screen {
+        let title = match d.guide.as_ref().unwrap_or(&d.screen) {
             Screen::Buttons { .. } => "Test Controller Buttons",
             Screen::Panel(panel) => panel.title(),
             _ => "Wi-Fi",
@@ -396,7 +434,7 @@ impl Home {
         let b = back(layout);
         b.fill(cr, b.3 / 2., (1., 1., 1., 0.10))?;
         text("‹   Back", b.0 + b.2 / 2., 1568., 38., 500, WHITE, Align::Center);
-        match &d.screen {
+        match d.guide.as_ref().unwrap_or(&d.screen) {
             Screen::Panel(panel) => panel.paint(cr, layout, self.high_contrast)?,
             Screen::Buttons { seen, last } => {
                 text(&self.controller_summary(), 470., 344., 39., 400, DIM, Align::Left);

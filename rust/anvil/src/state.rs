@@ -890,7 +890,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         dmabuf_feedback: Option<SurfaceDmabufFeedback>,
         render_element_states: &RenderElementStates,
     ) {
-        if self.home.cover_underlay() {
+        if self.home.inspecting_steam() && self.home.launch_expired(std::time::Instant::now()) {
+            self.return_to_launch();
+        }
+        if self.home.cover_underlay() && !self.home.inspecting_steam() {
             if let Some(window) = self.launching_console_window().cloned() {
                 let mut shown = false;
                 window.with_surfaces(|surface, _| {

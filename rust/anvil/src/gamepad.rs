@@ -492,7 +492,7 @@ pub(crate) fn install<B: Backend + 'static>(state: &AnvilState<B>, native: bool)
 }
 
 fn owns_gamepad<B: Backend>(state: &AnvilState<B>) -> bool {
-    state.controller_active && state.home.uses_keyboard() && state.home.launch.is_none()
+    state.controller_active && (state.home.uses_keyboard() || state.home.owns_launch_input())
 }
 
 fn owns_red_gamepad<B: Backend>(state: &AnvilState<B>) -> bool {

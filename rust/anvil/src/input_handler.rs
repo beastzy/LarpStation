@@ -83,6 +83,9 @@ use smithay::{
 #[derive(Default)]
 struct Shown;
 
+#[derive(Default)]
+struct SteamInterface;
+
 struct LaunchProbe {
     serial: u64,
     steam_requested: bool,
@@ -272,11 +275,27 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 self.steam_ui_requested = false;
                 let serial = self.home.begin_launch(id.clone(), title, art);
                 self.clear_console_client_focus();
+                let available = self.steam_prompt().is_some();
+                if let Some(launch) = &mut self.home.launch { launch.steam_window = available; }
                 if self.steam.as_ref().is_none_or(|steam| !steam.play(serial, id)) {
                     self.home.launch_error(
                         serial,
                         "Steam needs XWayland to finish starting. Try again shortly.".into(),
                     );
+                }
+            }
+            HomeAction::InspectSteam => {
+                // Only surface an existing Steam client. Never repeat -applaunch.
+                let prompt = self.steam_prompt();
+                if let Some(launch) = self.home.launch.as_mut().filter(|l| l.ready_at.is_none()) {
+                    launch.steam_window = prompt.is_some();
+                    if let Some(window) = prompt {
+                        launch.inspecting = true;
+                        self.home.visible = false;
+                        self.focus_console_target(window, SCOUNTER.next_serial());
+                        self.sync_console_pointer_focus(false);
+                    }
+                    self.home.changed();
                 }
             }
             HomeAction::CancelGame => {
@@ -318,7 +337,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                         if let Some(game) = self.console_games.iter_mut().find(|g| g.window == previous) {
                             if game.session.mode == Mode::Playing {
                                 game.window.set_hidden(true);
-                                game.session.set_mode(Mode::Parked);
+                                game.session.set_mode(self.home.game_home_mode(&game.app_id));
                             }
                         } else if let Some(player) = previous.0.user_data().get::<crate::apps::MediaWindow>() {
                             player.pause(true);
@@ -336,7 +355,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             HomeAction::CloseWindow(index) => {
                 if let Some(window) = self.switcher_windows.get(index).filter(|window| self.console_window_ready(window)).cloned() {
                     if let Some(game) = self.console_games.iter_mut().find(|game| game.window == window) {
-                        if game.session.mode == Mode::Parked {
+                        if matches!(game.session.mode, Mode::Parked | Mode::Muted) {
                             game.session.set_mode(Mode::Closing);
                         }
                     }
@@ -453,7 +472,33 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             && window.wl_surface().is_some_and(|surface| has_buffer(&surface))
     }
 
+    fn steam_prompt(&self) -> Option<WindowElement> {
+        self.space.elements().rev().find(|window| {
+            window.0.user_data().get::<SteamInterface>().is_some() && window.alive()
+                && window.is_normal_toplevel() && window.wl_surface().is_some_and(|s| has_buffer(&s))
+        }).cloned()
+    }
+
+    pub(crate) fn return_to_launch(&mut self) {
+        if !self.home.inspecting_steam() { return; }
+        for window in self.space.elements().filter(|w| w.0.user_data().get::<SteamInterface>().is_some()) {
+            window.set_hidden(true);
+        }
+        let available = self.steam_prompt().is_some();
+        if let Some(launch) = &mut self.home.launch {
+            launch.inspecting = false;
+            launch.steam_window = available;
+        }
+        self.home.visible = true;
+        self.clear_console_client_focus();
+        self.home.changed();
+    }
+
     fn toggle_console_control(&mut self) {
+        if self.home.inspecting_steam() {
+            self.return_to_launch();
+            return;
+        }
         // The launch cover owns the transition until the first game frame.
         if self.home.launch.is_some() {
             return;
@@ -481,6 +526,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let identity = Identity::read(window, &surface, &self.display_handle);
             let status = if self.control_return.as_ref() == Some(window) {
                 "Current"
+            } else if window.hidden() && self.console_games.iter().any(|g| g.window == *window && g.session.mode == Mode::Muted) {
+                "Running · Muted"
             } else if window.hidden() && self.is_parked_game(window) {
                 "Parked"
             } else {
@@ -494,6 +541,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     pub(crate) fn show_console_home(&mut self) {
+        self.return_to_launch();
         if self.home.launch.as_ref().is_some_and(|launch| launch.ready_at.is_some()) {
             return;
         }
@@ -524,7 +572,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         for game in &mut self.console_games {
             if game.session.mode == Mode::Playing {
                 game.window.set_hidden(true);
-                game.session.set_mode(Mode::Parked);
+                game.session.set_mode(self.home.game_home_mode(&game.app_id));
             }
         }
     }
@@ -556,6 +604,16 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         if let Some(index) = self.switcher_windows.iter().position(|item| item == window) {
             self.switcher_windows.remove(index);
             self.home.remove_switcher_row(index);
+        }
+        if window.0.user_data().get::<SteamInterface>().is_some() && self.home.launch.is_some() {
+            let available = self.space.elements().any(|other| other != window && other.alive()
+                && other.0.user_data().get::<SteamInterface>().is_some() && other.is_normal_toplevel()
+                && other.wl_surface().is_some_and(|s| has_buffer(&s)));
+            if let Some(launch) = &mut self.home.launch { launch.steam_window = available; }
+            if self.home.inspecting_steam() && (!available || self.seat.get_keyboard().is_some_and(|kb|
+                matches!(kb.current_focus(), Some(KeyboardFocusTarget::Window(f)) if f == window.0))) {
+                self.return_to_launch();
+            }
         }
         let under_control = self.control_return.as_ref() == Some(window);
         if under_control {
@@ -631,8 +689,24 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 time: now,
             });
         }
-        if !self.steam_ui_requested && identity.is_steam_ui() {
+        let steam_ui = identity.is_steam_ui();
+        if steam_ui {
+            window.0.user_data().insert_if_missing(SteamInterface::default);
+        }
+        if !self.steam_ui_requested && steam_ui {
             window.0.user_data().insert_if_missing(Shown::default);
+            if window.is_normal_toplevel() {
+                if let Some(launch) = &mut self.home.launch {
+                    launch.steam_window = true;
+                    if launch.inspecting {
+                        if !already_shown {
+                            self.focus_console_target(window, SCOUNTER.next_serial());
+                            self.sync_console_pointer_focus(false);
+                        }
+                        return;
+                    }
+                }
+            }
             window.set_hidden(true);
             return;
         }
@@ -642,6 +716,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 && identity.matches_game(&launch.id, &launch.title)
             {
                 let (id, title) = (launch.id.clone(), launch.title.clone());
+                self.return_to_launch();
                 if !window.has_fullscreen_placement() {
                     self.fullscreen_window(&window, None);
                 }
@@ -711,9 +786,10 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     }
 
     fn focus_console_target(&mut self, window: WindowElement, serial: Serial) {
-        if let Some(game) = self.console_games.iter_mut().find(|game| game.window == window) {
+        let game_id = self.console_games.iter_mut().find(|game| game.window == window).map(|game| {
             game.session.set_mode(Mode::Playing);
-        }
+            game.app_id.clone()
+        });
         self.raise_console_window(&window);
         if let Some(keyboard) = self.seat.get_keyboard() {
             let target = crate::focus::KeyboardFocusTarget::from(window);
@@ -723,7 +799,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             let started = std::time::Instant::now();
             keyboard.set_focus(self, Some(target.clone()), serial);
             let focused = keyboard.current_focus().as_ref() == Some(&target);
-            debug!(focused, focus_us = started.elapsed().as_micros(), "Client keyboard handoff");
+            if let Some(app_id) = game_id {
+                info!(%app_id, focused, focus_us = started.elapsed().as_micros(), "Game keyboard focus assigned");
+            } else {
+                debug!(focused, focus_us = started.elapsed().as_micros(), "Client keyboard handoff");
+            }
         }
     }
 
@@ -940,7 +1020,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
 
         let state = wl_pointer::ButtonState::from(evt.state());
 
-        if self.home.uses_keyboard() || self.home.launch.is_some() {
+        if self.home.owns_launch_input() || self.home.uses_keyboard() {
             if wl_pointer::ButtonState::Pressed == state && button == 273 {
                 let action = self.home.press(Keysym::Menu);
                 self.apply_home_action(action);
@@ -1064,7 +1144,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             geometry.contains(pos.to_i32_round())
         })?;
         let output_geo = self.space.output_geometry(output).unwrap();
-        if (self.home.uses_keyboard() || self.home.launch.is_some())
+        if (self.home.owns_launch_input() || self.home.uses_keyboard())
             && self.space.outputs().next() == Some(output)
         {
             return None;

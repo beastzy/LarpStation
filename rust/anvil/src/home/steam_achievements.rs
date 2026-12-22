@@ -7,6 +7,27 @@ pub(super) struct GameProgress {
     pub total: Option<usize>,
 }
 
+impl GameProgress {
+    pub(super) fn percent(self) -> Option<usize> {
+        let (earned, total) = self.unlocked.zip(self.total)?;
+        if total == 0 || earned > total { return None; }
+        if earned == total { return Some(100); }
+        Some(((earned as f64 / total as f64 * 100.).round() as usize).min(99))
+    }
+}
+
+#[test]
+fn incomplete_achievement_sets_never_read_as_complete() {
+    let percent = |earned, total| GameProgress { unlocked: Some(earned), total: Some(total) }.percent();
+    assert_eq!(percent(0, 0), None);
+    assert_eq!(percent(0, 56), Some(0));
+    assert_eq!(percent(7, 56), Some(13));
+    assert_eq!(percent(199, 200), Some(99));
+    assert_eq!(percent(200, 200), Some(100));
+    assert_eq!(percent(201, 200), None);
+    assert_eq!(GameProgress::default().percent(), None);
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Achievement {
     pub key: String,
@@ -363,6 +384,10 @@ impl AchievementCache {
                 progress
             };
             if let Some(progress) = progress {
+                if progress.unlocked.zip(progress.total).is_some_and(|(earned, total)| earned > total) {
+                    self.details.remove(&app);
+                    continue;
+                }
                 results.insert(app, progress);
             }
         }

@@ -542,6 +542,11 @@ impl Home {
         }
     }
 
+    pub(super) fn preview_controller_panel(&mut self) {
+        self.control = self.dock.iter().position(|&c| c == Control::Controller).unwrap_or_default();
+        self.open_panel(Panel::Controller);
+    }
+
     fn open_panel(&mut self, panel: Panel) {
         self.cancel_dock_edit();
         self.panel_opened = Some(Instant::now());
@@ -555,6 +560,7 @@ impl Home {
     }
 
     pub(crate) fn open_create(&mut self) {
+        self.close_guide_device();
         self.open_panel(Panel::Create);
         if let Some(index) = self.dock.iter().position(|&item| item == Control::Create) {
             self.control = index;
@@ -644,7 +650,7 @@ impl Home {
             }
             Panel::Downloads => 1,
             Panel::Profile => 3,
-            Panel::Controller => 0,
+            Panel::Controller => 2,
             Panel::Notifications => self.notifications.len() + 1,
             Panel::Create => 5,
             Panel::Gallery => self.hubs.media.len(),
@@ -809,6 +815,7 @@ impl Home {
                     self.control_row = index.min(self.notifications.len());
                 }
                 Panel::Downloads if confirm => return HomeAction::SteamPage("steam://open/downloads".into()),
+                Panel::Controller if confirm => self.open_guide_device(index == 1),
                 Panel::Profile if confirm => match index {
                     0 => return HomeAction::SteamPage("steam://open/friends".into()),
                     1 => self.open_panel(Panel::Notifications),
@@ -1058,10 +1065,12 @@ impl Home {
             ON_PANEL,
             Align::Left,
         );
+        let summary = (panel == Panel::Controller).then(|| self.controller_summary());
         let footer = if let Some(message) = &self.control_message {
             message.as_str()
         } else {
             match panel {
+                Panel::Controller => summary.as_deref().unwrap_or_default(),
                 Panel::Audio(_) if count > 0 => "← / → Level     Enter Default     Options Mute",
                 Panel::Switcher if self.confirming_close => "Select Close again to confirm     Back to cancel",
                 Panel::Switcher if count > 0 => "← / → Resume or Close",
@@ -1106,19 +1115,6 @@ impl Home {
                 ON_PANEL,
                 Align::Left,
             );
-            if panel == Panel::Controller {
-                if let Some(battery) = self.status.battery {
-                    label(
-                        cr,
-                        &format!("{battery}%"),
-                        (card.x + card.width - 40.0, y + h * 0.67),
-                        layout.y(37.0),
-                        400,
-                        ON_PANEL,
-                        Align::Right,
-                    );
-                }
-            }
             return Ok(());
         }
         let start = self.panel_start(count);
@@ -1167,7 +1163,10 @@ impl Home {
                         (self.notifications[index - 1].clone(), String::new())
                     }
                 }
-                Panel::Controller => unreachable!("controller panel has no selections"),
+                Panel::Controller => (
+                    ["Test Buttons", "Reconnect Accessory"][index].into(),
+                    if index == 1 { "Bluetooth".into() } else { String::new() },
+                ),
             };
             if focused && panel != Panel::Switcher {
                 super::focus_sheen::mark(cr, Rect(x, y + 3., w, h - 6.), ((h - 6.) / 2.).min(24.));
@@ -1259,6 +1258,30 @@ fn card_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controller_tools_return_to_guide_and_preserve_the_game() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.hide();
+        home.control_game = Some("42".into());
+        home.toggle_control();
+        home.preview_controller_panel();
+        home.press(Keysym::Return);
+        assert!(home.testing_controller());
+        home.press_gamepad(Keysym::Up);
+        home.press(Keysym::Escape);
+        assert!(!home.testing_controller());
+        assert_eq!(home.control_row, 0);
+        home.press(Keysym::Down);
+        home.press(Keysym::Return);
+        assert!(home.guide_device_open());
+        home.press(Keysym::Escape);
+        assert!(!home.guide_device_open());
+        assert_eq!(home.control_row, 1);
+        assert_eq!(home.control_game.as_deref(), Some("42"));
+        assert!(matches!(home.toggle_control(), HomeAction::ResumeControl));
+    }
 
     #[test]
     fn create_follows_screen_order_and_returns_to_gallery_button() {

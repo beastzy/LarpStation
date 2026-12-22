@@ -200,6 +200,10 @@ impl Panel {
         self.pending.is_some() && !self.scanning
     }
 
+    pub(super) fn accepts(&self, update: &Update) -> bool {
+        self.pending.as_ref().is_some_and(|current| Arc::ptr_eq(current, &update.0))
+    }
+
     pub(super) fn apply(&mut self, Update(id, msg): Update) -> bool {
         if !self
             .pending
@@ -602,6 +606,17 @@ mod tests {
         p.pending = Some(Arc::new(AtomicBool::new(false)));
         assert!(!p.apply(Update(old, Message::Done(Err("old result")))));
         assert_eq!(p.list.len(), 2);
+    }
+
+    #[test]
+    fn removed_bluetooth_target_does_not_select_a_neighbor() {
+        let mut panel = preview("bluetooth").unwrap();
+        let mut list = bluetooth::preview();
+        list.remove(panel.index - 1);
+        panel.replace_list(list);
+        assert_eq!(panel.index, 0);
+        assert!(panel.selected().is_none());
+        assert!(panel.prompt.is_none());
     }
 
     #[test]

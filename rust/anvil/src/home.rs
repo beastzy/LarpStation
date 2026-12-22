@@ -152,6 +152,7 @@ pub enum HomeAction {
         art: Option<PathBuf>,
     },
     CancelGame,
+    InspectSteam,
     ToggleControl,
     OpenCreate,
     Capture,
@@ -523,6 +524,7 @@ impl Home {
     }
 
     fn reset_control(&mut self) {
+        self.close_guide_device();
         if self.control_open() {
             self.watch_services(false);
         }
@@ -1209,7 +1211,10 @@ impl Home {
         self.scene.invalidate_welcome_cards();
         self.status.revision = self.status.revision.wrapping_add(1);
         if disconnected && self.intro.notices {
-            self.notify("Controller disconnected", Cue::Notification);
+            let message = if self.visible { "Controller disconnected" } else {
+                "Controller disconnected · Home opens Control Center"
+            };
+            self.notify(message, Cue::Notification);
         } else if low && self.intro.notices {
             self.notify("Controller battery low", Cue::Notification);
         } else if just_connected && self.intro.notices {
@@ -1354,12 +1359,7 @@ impl Home {
 
     pub fn press(&mut self, sym: Keysym) -> HomeAction {
         if self.launch.is_some() {
-            if sym == Keysym::Escape {
-                self.cancel_launch();
-                self.cue(Cue::Cancel);
-                return HomeAction::CancelGame;
-            }
-            return HomeAction::None;
+            return self.launch_key(sym, Instant::now());
         }
         let now = Instant::now();
         if !self.input_ready(sym == Keysym::Escape, now) {
@@ -1369,6 +1369,13 @@ impl Home {
         let search = self.search.clone();
         let action = self.press_inner(sym);
         if previous.0 != self.version {
+            if self.intro.first_direction.is_none() && previous.1 == Overlay::None
+                && matches!(sym, Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down)
+            {
+                self.intro.first_direction = Some(now);
+                tracing::info!(since_intro_ms = self.intro.started.map(|start|
+                    now.saturating_duration_since(start).as_millis()), "Home accepted first direction");
+            }
             self.finish_intro();
         }
         let cue = match sym {
@@ -1903,6 +1910,13 @@ impl Home {
             &time,
             minute,
         );
+        if !self.intro.first_response && !elements.is_empty() {
+            if let Some(at) = self.intro.first_direction {
+                self.intro.first_response = true;
+                tracing::info!(input_to_scene_us = at.elapsed().as_micros(),
+                    "First Home scene prepared after navigation");
+            }
+        }
         self.clock_text = Some((minute, time));
         self.scene = scene;
         elements
@@ -1910,21 +1924,22 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "control" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "launch" | "control" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "control-live" | "control-goal" | "create") {
+        if matches!(view, "control" | "control-controller" | "control-live" | "control-goal" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
+            "control-controller" => self.preview_controller_panel(),
             "control-live" | "control-goal" => {
                 // Standalone preview only. Never start a recording or contact a player.
                 self.game = usize::from(!self.games.is_empty());
@@ -1979,6 +1994,7 @@ impl Home {
             "hub" | "achievements" => {
                 self.game = 1;
                 self.load_welcome_preview();
+                self.preview_game_data();
                 self.open_game_hub();
                 if view == "achievements" {
                     for key in [Keysym::Down, Keysym::Down, Keysym::Return] {
@@ -2012,14 +2028,16 @@ impl Home {
         let scale = f64::from(width) / DESIGN_WIDTH;
         cr.scale(scale, scale);
         let layout = Layout { height: f64::from(height) / scale };
-        if view == "welcome" {
+        if view == "launch" {
+            self.preview_launch(&cr, layout)?;
+        } else if view == "welcome" {
             self.paint_warm_gradient(&cr, layout)?;
             visual::paint_welcome(&cr, layout, 5.15, &self.particles)?;
         } else {
             let now = Instant::now();
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "control-live" | "control-goal" | "create") {
+                if matches!(view, "control" | "control-controller" | "control-live" | "control-goal" | "create") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }

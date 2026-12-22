@@ -13,6 +13,7 @@ use smithay::reexports::rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 pub(crate) enum Mode {
     Playing,
     Parked,
+    Muted,
     Closing,
 }
 
@@ -83,6 +84,7 @@ impl GameSession {
             let command = match mode {
                 Mode::Playing => b"R",
                 Mode::Parked => b"P",
+                Mode::Muted => b"M",
                 Mode::Closing => b"C",
             };
             if let Err(error) = pipe.write_all(command) {

@@ -19,6 +19,8 @@ pub(super) struct Intro {
     pub(super) home_cue: bool,
     pub(super) notices: bool,
     pub(super) done: bool,
+    pub(super) first_direction: Option<Instant>,
+    pub(super) first_response: bool,
     particle_detail: u8,
     sustained_lateness: u8,
     detail_changed_at: f64,

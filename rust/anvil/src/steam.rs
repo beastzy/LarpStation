@@ -384,9 +384,15 @@ pub(crate) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, display: 
     };
     let (events, receiver) = channel::channel::<(Option<u64>, Result<(), String>)>();
     if let Err(error) = state.handle.insert_source(receiver, |event, _, data| {
-        if let channel::Event::Msg((serial, Err(error))) = event {
-            if let Some(serial) = serial {
-                data.home.launch_error(serial, error);
+        if let channel::Event::Msg((Some(serial), result)) = event {
+            match result {
+                Ok(()) => data.home.steam_acknowledged(serial),
+                Err(error) => {
+                    if data.home.launch.as_ref().is_some_and(|l| l.serial == serial) {
+                        data.return_to_launch();
+                    }
+                    data.home.launch_error(serial, error);
+                }
             }
         }
     }) {

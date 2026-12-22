@@ -779,12 +779,16 @@ impl DrmSyncobjHandler for AnvilState<UdevData> {
 }
 smithay::delegate_drm_syncobj!(AnvilState<UdevData>);
 
-pub type RenderSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, Option<OutputPresentationFeedback>>;
+// Attach timing to the exact buffer submitted to DRM. A later page flip may
+// arrive after the launch state has already been cleared by post_repaint.
+type QueuedFeedback = (OutputPresentationFeedback, Option<(u64, Instant)>);
+
+pub type RenderSurface = GbmBufferedSurface<GbmAllocator<DrmDeviceFd>, Option<QueuedFeedback>>;
 
 pub type GbmDrmCompositor = DrmCompositor<
     GbmAllocator<DrmDeviceFd>,
     GbmDevice<DrmDeviceFd>,
-    Option<OutputPresentationFeedback>,
+    Option<QueuedFeedback>,
     DrmDeviceFd,
 >;
 
@@ -835,7 +839,7 @@ struct SurfaceData {
     drm_output: DrmOutput<
         GbmAllocator<DrmDeviceFd>,
         GbmFramebufferExporter<DrmDeviceFd>,
-        Option<OutputPresentationFeedback>,
+        Option<QueuedFeedback>,
         DrmDeviceFd,
     >,
     inherited_scanout: bool,
@@ -883,7 +887,7 @@ struct BackendData {
     drm_output_manager: DrmOutputManager<
         GbmAllocator<DrmDeviceFd>,
         GbmFramebufferExporter<DrmDeviceFd>,
-        Option<OutputPresentationFeedback>,
+        Option<QueuedFeedback>,
         DrmDeviceFd,
     >,
     drm_scanner: DrmScanner,
@@ -1577,7 +1581,11 @@ impl AnvilState<UdevData> {
 
         let schedule_render = match submit_result {
             Ok(user_data) => {
-                if let Some(mut feedback) = user_data.flatten() {
+                if let Some((mut feedback, launch)) = user_data.flatten() {
+                    if let Some((serial, requested)) = launch {
+                        info!(serial, play_to_flip_event_ms = requested.elapsed().as_millis(),
+                            "First game frame confirmed by DRM");
+                    }
                     if self.backend_data.login.is_some() && self.space.outputs().next() == Some(&output) {
                         if let Some(login) = &mut self.backend_data.login {
                             login.presented(clock, frame_duration);
@@ -1776,6 +1784,12 @@ impl AnvilState<UdevData> {
         let home = self
             .home
             .render(&mut renderer, &output, primary_output, animation_time);
+        let launch = self.home.launch.as_ref().filter(|l| {
+            primary_output && l.ready_at.is_some() && self.home.cover_underlay()
+        }).and_then(|l| {
+            self.console_games.iter().find(|g| g.app_id == l.id)
+                .map(|game| (&game.window, l.serial, l.requested))
+        });
         let result = render_surface(
             surface,
             &mut renderer,
@@ -1789,6 +1803,7 @@ impl AnvilState<UdevData> {
             self.show_window_preview,
             home,
             self.home.cover_underlay(),
+            launch,
             greeter_entrance,
             primary_output.then_some(&mut self.capture),
             animation_time,
@@ -1967,6 +1982,7 @@ fn render_surface<'a>(
     show_window_preview: bool,
     home: Vec<CustomRenderElements<UdevRenderer<'a>>>,
     cover_underlay: bool,
+    launch: Option<(&WindowElement, u64, Instant)>,
     greeter_entrance: bool,
     capture: Option<&mut crate::capture::Capture>,
     presentation: Instant,
@@ -2152,10 +2168,15 @@ fn render_surface<'a>(
     update_primary_scanout_output(space, output, dnd_icon, cursor_status, &states);
 
     if rendered {
+        let launch_frame = launch.and_then(|(window, serial, requested)| {
+            let mut shown = false;
+            window.with_surfaces(|surface, _| shown |= states.element_was_presented(surface));
+            shown.then_some((serial, requested))
+        });
         let output_presentation_feedback = take_presentation_feedback(output, space, &states);
         surface
             .drm_output
-            .queue_frame(Some(output_presentation_feedback))
+            .queue_frame(Some((output_presentation_feedback, launch_frame)))
             .map_err(Into::<SwapBuffersError>::into)?;
     }
 

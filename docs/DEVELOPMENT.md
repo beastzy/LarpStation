@@ -28,7 +28,7 @@ To render a dashboard screenshot without opening a Wayland session:
 ./start --render-home /tmp/ps5-wc.png games
 ```
 
-The accepted views are `welcome`, `games`, `apps`, `header`, `library`,
+The accepted views are `welcome`, `games`, `launch`, `control-controller`, `apps`, `header`, `library`,
 `app-library`, `search`, `settings`, `sound`, `control`, `create`,
 `play`, `activities`, `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
@@ -66,8 +66,20 @@ Run `python3 tests/wifi.py PATH_TO_ANVIL_TEST_BINARY` with PyGObject and
 dbus-daemon installed. The test uses a private bus for scanning, saved
 connections, new profiles and failed activation cleanup.
 
-With debug logging enabled, look for “Client keyboard handoff” at launch
-and resume. On native input, “Controller handoff” includes the time spent
+The `launch` preview simulates a long wait with an available Steam window.
+Use `control-controller` to inspect the Controller panel. Run
+`python3 tests/game-session.py` to exercise the audio guard's mute and
+restore commands with fake streams and process discovery.
+
+The native login report records the first wallpaper presentation.
+“Home accepted first direction” and “First Home scene prepared after
+navigation” measure input and scene preparation. They exclude scanout.
+For Steam launches, follow the serial through the command response, first
+matching buffered surface, composition and DRM page flip. The flip event
+measures when the compositor received confirmation. Check the separate
+“Game keyboard focus assigned” result at launch and resume.
+
+With debug logging enabled on native input, “Controller handoff” includes the time spent
 waiting for held controls or a grab retry. “First controller press after
 release” measures time until the next physical button or D-pad press.
 This includes the player's reaction time. Confirm in the game that it

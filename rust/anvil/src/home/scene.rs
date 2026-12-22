@@ -76,6 +76,7 @@ pub(super) struct Scene {
     control_scrim: Option<Layer>,
     control_vignette: [Option<Layer>; VignetteEdge::ALL.len()],
     launch_cover: Option<Layer>,
+    launch_status: Option<Layer>,
     panels: Option<Layer>,
     hub_background: Option<Layer>,
     settings: settings::SettingsLayers,
@@ -552,6 +553,14 @@ impl Scene {
         let version = home.version;
 
         if let Some((serial, alpha)) = home.launch_cover_alpha(now) {
+            if let Some((key, opacity)) = home.launch_status(now) {
+                output.add(
+                    &mut elements, renderer, &mut self.launch_status,
+                    output.band(layout.y(1480.), layout.height), 1, false,
+                    Revision::fixed(serial, key), opacity, 0.,
+                    |cr| home.paint_launch_status(cr, layout),
+                );
+            }
             let mut cover = Vec::with_capacity(1);
             let art = home.launch_art();
             output.add(
@@ -577,6 +586,7 @@ impl Scene {
             }
         } else {
             self.launch_cover = None;
+            self.launch_status = None;
         }
 
         if let Some((alpha, id)) = home.status.opacity(now, home.do_not_disturb).filter(|_| home.banner_alpha(now).is_none()) {
@@ -594,6 +604,16 @@ impl Scene {
                 0.0,
                 |cr| home.paint_peripherals(cr, layout),
             );
+        }
+        if home.guide_device_open() {
+            output.add(
+                &mut elements, renderer, &mut self.panels, whole, 1, true,
+                Revision::fixed(version, home.art_revision), 1., 0., |cr| {
+                    home.paint_warm_gradient(cr, layout)?;
+                    home.paint_devices(cr, layout)
+                },
+            );
+            return elements;
         }
         let control_open = home.overlay == Overlay::Control;
         if control_open {

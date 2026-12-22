@@ -30,9 +30,27 @@ when a screenshot is saved, a recording starts, or the finished video is saved.
 Print Screen opens the Create menu. On Cyclone 2 USB receivers the installer grants the active
 local user access to the physical Share button. Reconnect the receiver if
 you installed with it plugged in and a hold still produces a screenshot.
-The Control Center Switcher resumes or closes an app. For a Steam game,
-returning Home parks the running game and mutes its audio. Choose Continue
-or the Switcher entry to return to it.
+## Launch and return
+
+Play shows the game's artwork. After five seconds, a status line distinguishes
+waiting for Steam from waiting for a game window. When **Show Steam** appears,
+press Options or F10 to bring an available Steam window forward without
+launching the game again. Tap Guide or press Home to return to the artwork.
+Back or Esc leaves the wait. Steam may finish starting a game it already
+received. The cover stays up for 500 ms after a matching game surface appears.
+
+In **Game Hub → When I Go Home**, choose the behavior for this game.
+The setting applies the next time you leave the active game.
+
+- **Park and mute** is the default. LarpStation pauses the game processes
+  and mutes their audio. Some online sessions will disconnect.
+- **Keep running and mute** hides the window and mutes its game audio while
+  the processes continue. This can help online games stay connected. It uses
+  more power, and the game can still advance or disconnect. Games that read
+  controllers directly may see input when another game is active.
+
+Choose Continue or the Switcher entry to return to the game. Muting requires
+a working PulseAudio or PipeWire Pulse server with `pactl`.
 
 ## Libraries and Home favorites
 
@@ -70,7 +88,12 @@ The app name and actions follow the usual focus delay.
 
 ## Controllers and Network
 
-Open Settings → Controllers and Network → Test Controller Buttons. Press
+Open **Control Center → Controller** with Guide or the Home key. Choose
+**Test Buttons** or **Reconnect Accessory**. The latter opens Bluetooth
+Accessories, where you can select a saved controller. For a USB receiver,
+check its connection and wake the pad. Back returns to the same Controller
+row. Guide takes you back to the interrupted game. The button test also
+lives in Settings → Controllers and Network → Test Controller Buttons. Press
 the D-pad, face buttons, Options, both shoulders and triggers, and click
 both sticks. Green marks each tested input and the outline shows the last
 press. This checks the 15 buttons mapped by Home. Guide and Capture keep
@@ -234,7 +257,7 @@ mode. Back or 15 seconds without confirmation restores the previous mode.
 Confirmed modes are saved per output, including disconnected monitors.
 VRR is offered when the native DRM output reports support.
 
-System and Control Center both offer Suspend. LarpStation parks the active game
+System and Control Center both offer Suspend. LarpStation applies the game’s Home setting
 before requesting system sleep and restores its window and input when its
 seat session becomes active again. Physical suspend/resume and USB/Bluetooth
 controller wake depend on the machine and need an in-session check.
@@ -301,8 +324,7 @@ Opening another panel or closing the dock cancels an unfinished move.
 
 - **Switcher** shows the current, running and parked windows. Move right to
   Close and confirm a second time. Switching away from a running game here
-  parks it through the same game-session helper used by Home. An online game
-  can disconnect while parked.
+  uses its When I Go Home setting. Running · Muted identifies a game left active.
 - **Downloads** shows Steam's local queue. Select Open Steam to manage it.
 - **Create** opens capture and replay options. The Share shortcuts still work.
 - **Profile** opens Steam Friends, Notifications, or the logout and power menu.
