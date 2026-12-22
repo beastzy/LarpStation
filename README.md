@@ -32,7 +32,7 @@ Try the [beta branch](https://github.com/beastzy/LarpStation/tree/beta) for the 
   <a href="#screenshots">Screenshots</a>
 </p>
 
-In 32.5 seconds, go from the Welcome Hub to a game, open Control Center, and explore both libraries, Search, and controller settings. Captured on [LarpStation beta](https://github.com/beastzy/LarpStation/tree/beta) with sample activity.
+Follow a 62-second tour from the Welcome Hub to a game’s options, Control Center, and both libraries. Then search for Steam with the on-screen keyboard, test the controller, and return Home. Captured on [LarpStation beta](https://github.com/beastzy/LarpStation/tree/beta) with sample activity.
 
 ## Install
 
@@ -72,7 +72,7 @@ The installer checks dependencies, builds the compositor, and registers **LarpSt
 | --- | --- |
 | ![Apps carousel with Spotify selected](docs/media/apps.png) | ![Search with the on-screen keyboard](docs/media/keyboard.png) |
 | **Settings** | **Controller test** |
-| ![Settings categories](docs/media/settings.png) | ![Controller test showing four detected buttons](docs/media/controller.png) |
+| ![Settings categories](docs/media/settings.png) | ![Controller test showing seven detected buttons](docs/media/controller.png) |
 
 </details>
 
