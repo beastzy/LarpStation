@@ -1,10 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="192" height="144" viewBox="0 0 192 144">
-  <defs>
-    <linearGradient id="ic" x2="0.3" y2="1"><stop stop-color="#e3fffc"/><stop offset=".6" stop-color="#65eeff"/><stop offset="1" stop-color="#44a5ff"/></linearGradient>
-    <linearGradient id="ig" x2=".15" y2="1"><stop stop-color="#ffffff"/><stop offset=".52" stop-color="#bfd4ff"/><stop offset="1" stop-color="#9184ff"/></linearGradient>
-  </defs>
-  <g transform="translate(34 9) skewX(-14)">
-    <path fill="url(#ic)" d="M0 21Q0 0 21 0H29V95Q29 99 34 99H53L41 126H24Q0 126 0 102Z"/>
-    <path fill="url(#ig)" d="M148 0L136 27H79C64 27 63 48 79 48H107C159 48 159 126 107 126H51L63 99H107C122 99 122 77 107 77H79C27 77 27 0 79 0Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="212" height="170" viewBox="0 0 212 170">
+  <title>LarpStation</title>
+  <style>@media (prefers-color-scheme: dark) { .mark { fill: white; } }</style>
+  <g class="mark" fill="#0053bf">
+    <path d="M75 5 107 15V91L150 105 121 116 75 102Z"/>
+    <path d="M69 78 21 95C-5 104 0 118 26 125 48 131 69 128 94 119L99 117 71 109C52 117 33 113 45 108L69 99Z"/>
+    <path d="M113 71C136 64 161 65 186 74 216 85 216 109 186 120L75 161V139L168 105C187 96 166 84 147 90L134 94 113 86Z"/>
   </g>
 </svg>

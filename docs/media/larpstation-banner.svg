@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1920" height="520" viewBox="0 0 1920 520">
+  <title>LarpStation — A Wayland desktop for Linux</title>
+  <defs>
+    <linearGradient id="blue" x1="0" y1=".95" x2="1" y2=".12">
+      <stop stop-color="#001038"/><stop offset=".39" stop-color="#00277e"/>
+      <stop offset=".76" stop-color="#0054bd"/><stop offset="1" stop-color="#073397"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#00d4ff" stop-opacity=".74"/><stop offset="1" stop-color="#007add" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ribbon" x2=".9" y2=".1">
+      <stop stop-color="#23ceff" stop-opacity=".55"/><stop offset=".35" stop-color="#2785f8" stop-opacity=".07"/>
+      <stop offset=".7" stop-color="#49beff" stop-opacity=".07"/><stop offset="1" stop-color="#90ecff" stop-opacity=".56"/>
+    </linearGradient>
+    <linearGradient id="shard" x1=".5" y1=".1" x2=".5" y2=".9">
+      <stop stop-color="#71e5ff" stop-opacity=".63"/><stop offset="1" stop-color="#003fba" stop-opacity=".03"/>
+    </linearGradient>
+    <path id="a" fill-rule="evenodd" d="M4 31H49Q71 31 71 51V100H23Q1 100 1 79Q1 58 23 58H56V52Q56 41 44 41H4ZM56 68H28Q16 68 16 79T28 90H56Z"/>
+    <path id="t" d="M14 10H29V31H56V41H29V77Q29 90 44 90H56V100H39Q14 100 14 79V41H0V31H14Z"/>
+  </defs>
+  <path fill="url(#blue)" d="M0 0H1920V520H0Z"/>
+  <ellipse cx="1944" cy="277" rx="710" ry="434" fill="url(#halo)" opacity=".81"/>
+  <ellipse cx="-48" cy="173" rx="538" ry="428" fill="url(#halo)" opacity=".94"/>
+  <path fill="#001444" opacity=".23" d="M0 0C306 4 529 519 1080 435S1691 143 1920 67V0Z"/>
+  <path fill="url(#ribbon)" opacity=".46" d="M-10 15C418 460 626 557 1102 481S1600 390 1930 -40V158C1773 324 1500 568 875 500S230 112 -10 249Z"/>
+  <path fill="url(#ribbon)" opacity=".55" d="M-10 299C164 -37 421 650 1160 466S1641 299 1930 66V280C1714 312 1528 476 1114 484S377 146 -10 396Z"/>
+  <path fill="url(#shard)" opacity=".39" d="M-10 67C470 302 575 736 1305 447S1615 299 1930 151V530H-10Z"/>
+  <g fill="none" stroke="url(#ribbon)">
+    <path stroke-width="3" d="M-10 299C164 -37 421 650 1160 466S1641 299 1930 66"/>
+    <path stroke-width="2" d="M-10 14C418 460 626 557 1102 481S1600 390 1930 -40"/>
+    <path stroke-width="1.5" d="M-10 70C418 444 637 552 1102 484S1600 414 1930 -15"/>
+    <path stroke-width="2.5" d="M-10 404C325 119 645 485 1063 484S1631 440 1930 161"/>
+    <path stroke-width="2" d="M-10 162C215 66 535 571 961 503S1604 247 1930 308"/>
+  </g>
+  <g transform="translate(278 125) scale(1.16)">
+  <g fill="#fff">
+    <path d="M75 5 107 15V91L150 105 121 116 75 102Z"/>
+    <path d="M69 78 21 95C-5 104 0 118 26 125 48 131 69 128 94 119L99 117 71 109C52 117 33 113 45 108L69 99Z"/>
+    <path d="M113 71C136 64 161 65 186 74 216 85 216 109 186 120L75 161V139L168 105C187 96 166 84 147 90L134 94 113 86Z"/>
+  </g>
+  </g>
+  <g fill="white" fill-rule="evenodd" transform="translate(564 148) scale(1.36 1.35)">
+    <path d="M0 0H17V87H74V100H0Z"/>
+    <use xlink:href="#a" x="80"/>
+    <path d="M165 100V54Q165 31 190 31H214V42H196Q181 42 181 56V100Z"/>
+    <path d="M223 31H264Q296 31 296 65Q296 100 264 100H239V129H223ZM239 42V89H261Q280 89 280 65Q280 42 261 42Z"/>
+    <path d="M389 0V12H344Q325 12 325 28Q325 42 343 42H361Q393 42 393 70Q393 100 361 100H309V88H356Q376 88 376 71Q376 55 357 55H339Q308 55 308 28Q308 0 339 0Z"/>
+    <use xlink:href="#t" x="399"/>
+    <use xlink:href="#a" x="464"/>
+    <use xlink:href="#t" x="544"/>
+    <path d="M612 31H628V100H612ZM612 4H628V19H612Z"/>
+    <path d="M679 29Q718 29 718 65Q718 102 679 102Q640 102 640 65Q640 29 679 29ZM679 40Q656 40 656 65Q656 91 679 91Q702 91 702 65Q702 40 679 40Z"/>
+    <path d="M730 100V31H775Q801 31 801 55V100H785V57Q785 42 770 42H746V100Z"/>
+  </g>
+  <text x="965" y="385" text-anchor="middle" font-family="Inter, sans-serif" font-weight="500" fill="#c4edff" font-size="29" letter-spacing="10">A WAYLAND DESKTOP FOR LINUX</text>
+</svg>
