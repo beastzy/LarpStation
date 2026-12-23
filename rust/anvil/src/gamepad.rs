@@ -113,6 +113,7 @@ fn dispatch<B: Backend>(state: &mut AnvilState<B>, action: PadAction) {
     let action = match action {
         PadAction::Control => HomeAction::ToggleControl,
         PadAction::Home => HomeAction::ShowHome,
+        PadAction::Screenshot if state.home.control_open() => HomeAction::OpenCreate,
         PadAction::Screenshot => return state.capture_output(None),
         PadAction::Record => return state.capture_output(Some(crate::recording::RecordingAction::Manual)),
         PadAction::Key(key) if owns_gamepad(state) => state.home.press_gamepad(key),

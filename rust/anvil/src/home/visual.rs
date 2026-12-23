@@ -383,7 +383,7 @@ impl Home {
         }
 
         if hub.entered == 0.0 { self.paint_carousel(cr, layout, now, entrance)?; }
-        if self.overlay == super::Overlay::Control && (self.control_panel == Some(super::control::Panel::Create) || self.showing_live_cards()) {
+        if self.overlay == super::Overlay::Control && (self.capture_panel_open() || self.showing_live_cards()) {
             return Ok(());
         }
         if self.welcome_selected() {

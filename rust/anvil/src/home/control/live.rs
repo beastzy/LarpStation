@@ -185,7 +185,7 @@ impl Home {
                         goal.title.clone(),
                         goal.description.clone(),
                         "Return to game",
-                        Control::Controller,
+                        Control::Accessories.icon(),
                     )
                 } else {
                     (
@@ -193,7 +193,7 @@ impl Home {
                         name.to_owned(),
                         self.control_achievements().unwrap_or_default(),
                         "Return to game",
-                        Control::Controller,
+                        Control::Accessories.icon(),
                     )
                 }
             }
@@ -206,7 +206,7 @@ impl Home {
                     media.title.clone(),
                     media.artist.clone(),
                     "Playback controls",
-                    Control::Music,
+                    Control::Music.icon(),
                 )
             }
             Recording => {
@@ -216,7 +216,7 @@ impl Home {
                     format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
                     "Screen capture".into(),
                     "Stop and save",
-                    Control::Create,
+                    CAPTURE_ICON,
                 )
             }
         };
@@ -256,7 +256,7 @@ impl Home {
             cr.set_source(gradient)?;
             cr.paint()?;
             if !artwork {
-                if let Some(art) = self.art(&self.asset(icon.icon())) {
+                if let Some(art) = self.art(&self.asset(icon)) {
                     let side = h * 0.26;
                     super::super::image(cr, &art, (x + (w - side) * 0.5, y + h * 0.23, side, side), false)?;
                 }

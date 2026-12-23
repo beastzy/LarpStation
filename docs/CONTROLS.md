@@ -23,7 +23,8 @@ across it. Down returns to the active page.
 | Super+Enter | Open Foot |
 | Ctrl+Alt+Delete or Super+Q | End the session |
 
-Tap the controller’s Create, Share, or Capture button to save a screenshot.
+On the dashboard or in a game, tap Create, Share, or Capture to save a
+screenshot. With Control Center open, tap it to open the Create menu.
 Hold it for 700 ms to start recording, then hold it again to stop. These
 gestures work on the dashboard and during gameplay. A short banner confirms
 when a screenshot is saved, a recording starts, or the finished video is saved.
@@ -88,13 +89,13 @@ The app name and actions follow the usual focus delay.
 
 ## Controllers and Network
 
-Open **Control Center → Controller** with Guide or the Home key. Choose
-**Test Buttons** or **Reconnect Accessory**. The latter opens Bluetooth
-Accessories, where you can select a saved controller. For a USB receiver,
-check its connection and wake the pad. Back returns to the same Controller
-row. Guide takes you back to the interrupted game. The button test also
-lives in Settings → Controllers and Network → Test Controller Buttons. Press
-the D-pad, face buttons, Options, both shoulders and triggers, and click
+Open **Control Center → Accessories** to see the controller connection and
+battery status. Choose **Bluetooth Accessories** to reconnect a paired
+controller. For a USB receiver, check its connection and wake the pad.
+Back returns to Accessories. Guide takes you back to the interrupted game.
+
+To check inputs, open **Settings → Controllers and Network → Test Controller
+Buttons**. Press the D-pad, face buttons, Options, both shoulders and triggers, and click
 both sticks. Green marks each tested input and the outline shows the last
 press. This checks the 15 buttons mapped by Home. Guide and Capture keep
 their usual functions. Press Back twice in succession or Esc once to exit.
@@ -198,7 +199,7 @@ when the game receives focus and are restored when returning Home.
 
 ## Create and Media Gallery
 
-Open Create using Print Screen. It provides
+Open Create with Print Screen or tap Share while Control Center is open. It provides
 Take Screenshot, Start/Stop Recording, Enable/Disable Replay Buffer, Save
 Recent Gameplay, and Media Gallery. Manual recording and replay buffering
 share one encoder. Enabling one finishes the other.
@@ -218,7 +219,7 @@ libx264 is available and MPEG-4 video otherwise.
 
 Captures stay in state/screenshots/ and state/recordings/, grouped by Steam
 app ID or Desktop. G opens Media Gallery from Home. Select a screenshot for
-a larger view, or a recording for fullscreen playback. In Control Center's
+a larger view, or a recording for fullscreen playback. In the Create menu’s
 gallery, Left/Right browses captures and Select plays a video. Mouse clicks
 on the left/right edges also browse.
 
@@ -297,7 +298,8 @@ to return to the previous selection. Showcase does not lock the session.
 
 Recently Played uses the latest playtime entry from the local Steam account
 and opens the Game Hub for an installed title. Steam Downloads shows pending
-downloads and the progress reported by Steam's local manifests. Steam cards
+downloads and the progress reported by Steam's local manifests. Select the
+card to manage downloads in Steam. Steam cards
 refresh while Welcome Hub or a Game Hub is visible. Steam Achievements shows the
 game name, unlocked achievements, and total achievements from the active Steam
 account's local cache. A dash means Steam has not cached that count. Select the
@@ -305,6 +307,11 @@ card to cycle through the games in carousel order.
 Media Gallery previews the latest screenshot from the gallery.
 
 ## Control Center customization
+
+The default row follows the [PS5 control center](https://www.playstation.com/en-us/support/games/customize-ps5-control-center/).
+From left to right it shows Home, Switcher, Notifications, Game Base, Music,
+Sound, Mic, Accessories, Profile and Power. Existing custom layouts keep the
+relative order of the remaining icons. Game Base replaces Create.
 
 While playing a game, playing media or recording, press Up from the dock
 to expand the live cards. Left and Right stop at the ends. Select the game
@@ -325,9 +332,9 @@ Opening another panel or closing the dock cancels an unfinished move.
 - **Switcher** shows the current, running and parked windows. Move right to
   Close and confirm a second time. Switching away from a running game here
   uses its When I Go Home setting. Running · Muted identifies a game left active.
-- **Downloads** shows Steam's local queue. Select Open Steam to manage it.
-- **Create** opens capture and replay options. The Share shortcuts still work.
-- **Profile** opens Steam Friends, Notifications, or the logout and power menu.
+- **Game Base** opens Steam Friends for friends and chat.
+- **Accessories** shows controller status and opens Bluetooth Accessories.
+- **Profile** opens your Steam profile or takes you to the Log Out action.
 - **Notifications** keeps up to 20 recent entries in memory. Use Options on
   a notification to remove it. Do Not Disturb silences background alerts
   and hides their banners. You’ll still hear the sign-in sounds and see

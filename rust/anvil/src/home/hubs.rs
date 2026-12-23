@@ -850,16 +850,6 @@ impl Home {
         progress.total.filter(|n| *n > 0).map(|_| achievement_counts(progress))
     }
 
-    pub(super) fn download_summary(&self) -> String {
-        match &self.hubs.downloads {
-            Some(stats) if stats.count == 0 => "No pending downloads".into(),
-            Some(stats) if stats.bytes == 0 => format!("{} pending", stats.count),
-            Some(stats) => format!("{} pending · {:.0}% downloaded", stats.count,
-                100. * stats.received as f64 / stats.bytes as f64),
-            None => "Waiting for Steam data".into(),
-        }
-    }
-
     pub(super) fn carousel_achievement_progress(&self) -> Option<GameProgress> {
         if self.page != Page::Games {
             return None;

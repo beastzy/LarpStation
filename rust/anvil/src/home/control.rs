@@ -19,26 +19,24 @@ pub(super) enum Control {
     Home,
     Switcher,
     Notifications,
-    Create,
+    GameBase,
     Music,
-    Downloads,
     Sound,
     Microphone,
-    Controller,
+    Accessories,
     Profile,
     Power,
 }
 
-pub(super) const CONTROL: [Control; 11] = [
+pub(super) const CONTROL: [Control; 10] = [
     Control::Home,
     Control::Switcher,
     Control::Notifications,
-    Control::Create,
+    Control::GameBase,
     Control::Music,
-    Control::Downloads,
     Control::Sound,
     Control::Microphone,
-    Control::Controller,
+    Control::Accessories,
     Control::Profile,
     Control::Power,
 ];
@@ -49,12 +47,11 @@ impl Control {
             Self::Home => "Home",
             Self::Switcher => "Switcher",
             Self::Notifications => "Notifications",
-            Self::Create => "Create",
+            Self::GameBase => "Game Base",
             Self::Music => "Music",
-            Self::Downloads => "Downloads",
             Self::Sound => "Sound",
-            Self::Microphone => "Microphone",
-            Self::Controller => "Controller",
+            Self::Microphone => "Mic",
+            Self::Accessories => "Accessories",
             Self::Profile => "Profile",
             Self::Power => "Power",
         }
@@ -65,27 +62,39 @@ impl Control {
             Self::Home => "icons/control_center/cc-home.svg",
             Self::Switcher => "icons/control_center/cc-storage.svg",
             Self::Notifications => "icons/control_center/cc-notifications.svg",
-            Self::Create => "icons/control_center/cc-create.svg",
+            Self::GameBase => "icons/control_center/cc-friends.svg",
             Self::Music => "icons/control_center/cc-music.svg",
-            Self::Downloads => "icons/control_center/cc-downloads.svg",
             Self::Sound => "icons/control_center/cc-volume.svg",
             Self::Microphone => "icons/control_center/cc-microphone.svg",
-            Self::Controller => "icons/control_center/cc-controller.svg",
+            Self::Accessories => "icons/control_center/cc-controller.svg",
             Self::Profile => "icons/control_center/cc-profile.png",
             Self::Power => "icons/control_center/cc-power.svg",
         }
     }
-
 }
 
+pub(super) const CAPTURE_ICON: &str = "icons/control_center/cc-create.svg";
+
 pub(super) fn parse_order(raw: &str) -> Option<[Control; CONTROL.len()]> {
+    const DOWNLOADS: &str = "icons/control_center/cc-downloads.svg";
+    let mut names: Vec<_> = raw.split_whitespace().collect();
+    // In saved eleven-icon layouts, Game Base takes Create's slot. Keep
+    // the relative order of the other controls, including custom moves.
+    if names.len() == CONTROL.len() + 1 {
+        let middle = &mut names[1..CONTROL.len()];
+        let downloads = middle.iter().position(|&name| name == DOWNLOADS)?;
+        let create = middle.iter().position(|&name| name == CAPTURE_ICON)?;
+        middle[create] = Control::GameBase.icon();
+        names.remove(downloads + 1);
+    }
     let mut order = CONTROL;
-    let mut names = raw.split_whitespace();
-    for item in &mut order {
-        let name = names.next()?;
+    if names.len() != order.len() {
+        return None;
+    }
+    for (item, name) in order.iter_mut().zip(names) {
         *item = CONTROL.into_iter().find(|candidate| candidate.icon() == name)?;
     }
-    (names.next().is_none() && order[0] == Control::Home && order.last() == Some(&Control::Power)
+    (order[0] == Control::Home && order.last() == Some(&Control::Power)
         && CONTROL.iter().all(|item| order.contains(item))).then_some(order)
 }
 
@@ -94,10 +103,9 @@ pub(super) enum Panel {
     Audio(Audio),
     Switcher,
     Music,
-    Controller,
+    Accessories,
     Notifications,
     Profile,
-    Downloads,
     Create,
     Gallery,
 }
@@ -383,10 +391,9 @@ impl Home {
             Control::Music => self.open_panel(Panel::Music),
             Control::Sound => self.open_panel(Panel::Audio(Audio::Output)),
             Control::Microphone => self.open_panel(Panel::Audio(Audio::Input)),
-            Control::Controller => self.open_panel(Panel::Controller),
+            Control::Accessories => self.open_panel(Panel::Accessories),
             Control::Power => self.control_power = Some(0),
-            Control::Create => self.open_create(),
-            Control::Downloads => self.open_panel(Panel::Downloads),
+            Control::GameBase => return HomeAction::SteamPage("steam://open/friends".into()),
             Control::Profile => self.open_panel(Panel::Profile),
         }
         self.changed();
@@ -428,7 +435,7 @@ impl Home {
         cr: &Context,
         layout: Layout,
     ) -> Result<(), cairo::Error> {
-        if self.control_panel == Some(Panel::Create) {
+        if self.capture_panel_open() {
             return Ok(());
         }
         let side = layout.y(82.5 * CONTROL_ICON_SCALE);
@@ -543,8 +550,8 @@ impl Home {
     }
 
     pub(super) fn preview_controller_panel(&mut self) {
-        self.control = self.dock.iter().position(|&c| c == Control::Controller).unwrap_or_default();
-        self.open_panel(Panel::Controller);
+        self.control = self.dock.iter().position(|&c| c == Control::Accessories).unwrap_or_default();
+        self.open_panel(Panel::Accessories);
     }
 
     fn open_panel(&mut self, panel: Panel) {
@@ -559,12 +566,15 @@ impl Home {
         self.changed();
     }
 
+    pub(super) fn capture_panel_open(&self) -> bool {
+        matches!(self.control_panel, Some(Panel::Create | Panel::Gallery))
+    }
+
     pub(crate) fn open_create(&mut self) {
         self.close_guide_device();
+        self.control_power = None;
+        self.select_live(None);
         self.open_panel(Panel::Create);
-        if let Some(index) = self.dock.iter().position(|&item| item == Control::Create) {
-            self.control = index;
-        }
     }
 
     pub(crate) fn set_switcher(&mut self, windows: Vec<(String, &'static str)>) {
@@ -648,9 +658,8 @@ impl Home {
                     0
                 }
             }
-            Panel::Downloads => 1,
-            Panel::Profile => 3,
-            Panel::Controller => 2,
+            Panel::Profile => 2,
+            Panel::Accessories => 1,
             Panel::Notifications => self.notifications.len() + 1,
             Panel::Create => 5,
             Panel::Gallery => self.hubs.media.len(),
@@ -814,11 +823,9 @@ impl Home {
                     self.notifications.remove(index - 1);
                     self.control_row = index.min(self.notifications.len());
                 }
-                Panel::Downloads if confirm => return HomeAction::SteamPage("steam://open/downloads".into()),
-                Panel::Controller if confirm => self.open_guide_device(index == 1),
+                Panel::Accessories if confirm => self.open_guide_bluetooth(),
                 Panel::Profile if confirm => match index {
-                    0 => return HomeAction::SteamPage("steam://open/friends".into()),
-                    1 => self.open_panel(Panel::Notifications),
+                    0 => return HomeAction::SteamPage("steam://openurl/https://steamcommunity.com/my/".into()),
                     _ => {
                         self.control_panel = None;
                         self.control = CONTROL.len() - 1;
@@ -1047,12 +1054,11 @@ impl Home {
         self.paint_card(cr, card.x, card.y, card.width, card.height)?;
         let title = match panel {
             Panel::Audio(Audio::Output) => "Sound",
-            Panel::Audio(Audio::Input) => "Microphone",
+            Panel::Audio(Audio::Input) => "Mic",
             Panel::Switcher => "Switcher",
             Panel::Music => "Now Playing",
-            Panel::Downloads => "Downloads",
             Panel::Profile => "Profile",
-            Panel::Controller => "Controller",
+            Panel::Accessories => "Accessories",
             Panel::Notifications => "Notifications",
             Panel::Create | Panel::Gallery => unreachable!(),
         };
@@ -1065,12 +1071,12 @@ impl Home {
             ON_PANEL,
             Align::Left,
         );
-        let summary = (panel == Panel::Controller).then(|| self.controller_summary());
+        let summary = (panel == Panel::Accessories).then(|| self.controller_summary());
         let footer = if let Some(message) = &self.control_message {
             message.as_str()
         } else {
             match panel {
-                Panel::Controller => summary.as_deref().unwrap_or_default(),
+                Panel::Accessories => summary.as_deref().unwrap_or_default(),
                 Panel::Audio(_) if count > 0 => "← / → Level     Enter Default     Options Mute",
                 Panel::Switcher if self.confirming_close => "Select Close again to confirm     Back to cancel",
                 Panel::Switcher if count > 0 => "← / → Resume or Close",
@@ -1100,10 +1106,8 @@ impl Home {
                 Panel::Audio(Audio::Input) => "No microphones detected",
                 Panel::Switcher => "No open games or apps",
                 Panel::Music => "No media playing",
-                Panel::Controller if self.status.controller => "Controller connected",
-                Panel::Controller => "No controller connected",
                 Panel::Notifications => "No notifications",
-                Panel::Downloads | Panel::Profile | Panel::Create | Panel::Gallery => unreachable!(),
+                Panel::Accessories | Panel::Profile | Panel::Create | Panel::Gallery => unreachable!(),
             };
             let Rect(x, y, _, h) = card.item(0, layout);
             label(
@@ -1133,8 +1137,7 @@ impl Home {
                     (format!("{mark}{}", device.name), format!("{level}   −  +"))
                 }
                 Panel::Switcher => (self.control_windows[index].0.clone(), self.control_windows[index].1.into()),
-                Panel::Downloads => ("Open Steam".into(), self.download_summary()),
-                Panel::Profile => (["Steam Friends", "Notifications", "Log Out or Power"][index].into(), String::new()),
+                Panel::Profile => (["Profile", "Log Out"][index].into(), String::new()),
                 Panel::Music => {
                     let track = self.services.media.as_ref().unwrap();
                     (
@@ -1163,10 +1166,7 @@ impl Home {
                         (self.notifications[index - 1].clone(), String::new())
                     }
                 }
-                Panel::Controller => (
-                    ["Test Buttons", "Reconnect Accessory"][index].into(),
-                    if index == 1 { "Bluetooth".into() } else { String::new() },
-                ),
+                Panel::Accessories => ("Bluetooth Accessories".into(), String::new()),
             };
             if focused && panel != Panel::Switcher {
                 super::focus_sheen::mark(cr, Rect(x, y + 3., w, h - 6.), ((h - 6.) / 2.).min(24.));
@@ -1260,7 +1260,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn controller_tools_return_to_guide_and_preserve_the_game() {
+    fn accessories_return_to_guide_and_preserve_the_game() {
         let mut home = Home::new_before_catalog();
         home.intro.done = true;
         home.hide();
@@ -1268,17 +1268,11 @@ mod tests {
         home.toggle_control();
         home.preview_controller_panel();
         home.press(Keysym::Return);
-        assert!(home.testing_controller());
-        home.press_gamepad(Keysym::Up);
-        home.press(Keysym::Escape);
         assert!(!home.testing_controller());
-        assert_eq!(home.control_row, 0);
-        home.press(Keysym::Down);
-        home.press(Keysym::Return);
         assert!(home.guide_device_open());
         home.press(Keysym::Escape);
         assert!(!home.guide_device_open());
-        assert_eq!(home.control_row, 1);
+        assert_eq!(home.control_row, 0);
         assert_eq!(home.control_game.as_deref(), Some("42"));
         assert!(matches!(home.toggle_control(), HomeAction::ResumeControl));
     }
@@ -1287,8 +1281,11 @@ mod tests {
     fn create_follows_screen_order_and_returns_to_gallery_button() {
         let mut home = Home::new_before_catalog();
         home.toggle_control();
+        home.control = CONTROL.len() - 1;
+        home.press_control(Keysym::Return);
         home.open_create();
-        assert_eq!(home.dock[home.control], Control::Create);
+        assert!(home.control_power.is_none());
+        assert_eq!(home.dock[home.control], Control::Power);
         home.press_control(Keysym::Left);
         assert_eq!(home.control_row, 3);
         home.press_control(Keysym::Left);
@@ -1300,6 +1297,45 @@ mod tests {
         home.press_control(Keysym::Right);
         home.press_control(Keysym::Right);
         assert!(matches!(home.press_control(Keysym::Return), HomeAction::Capture));
+    }
+
+    #[test]
+    fn stock_dock_has_ten_controls_and_routes_game_base_to_friends() {
+        assert_eq!(CONTROL.map(Control::caption), [
+            "Home", "Switcher", "Notifications", "Game Base", "Music",
+            "Sound", "Mic", "Accessories", "Profile", "Power",
+        ]);
+        let mut home = Home::new_before_catalog();
+        home.dock = CONTROL;
+        home.toggle_control();
+        let layout = Layout { height: 1800. };
+        let (x, y) = layout.control_center(3);
+        assert!(matches!(home.click_control(layout, x, y),
+            HomeAction::SteamPage(uri) if uri == "steam://open/friends"));
+        assert_eq!(home.control, 3);
+        for _ in 0..CONTROL.len() {
+            home.press_control(Keysym::Right);
+        }
+        assert_eq!(home.dock[home.control], Control::Power);
+    }
+
+    #[test]
+    fn legacy_layout_keeps_custom_positions_without_extra_controls() {
+        let mut icons = CONTROL.map(Control::icon).to_vec();
+        icons[3] = CAPTURE_ICON;
+        icons.insert(5, "icons/control_center/cc-downloads.svg");
+        assert_eq!(parse_order(&icons.join(" ")), Some(CONTROL));
+        icons.swap(3, 7);
+        icons.swap(2, 5);
+        let mut expected = CONTROL;
+        expected.swap(3, 6);
+        expected[2..5].rotate_left(1);
+        assert_eq!(parse_order(&icons.join(" ")), Some(expected));
+        icons.swap(0, 2);
+        assert_eq!(parse_order(&icons.join(" ")), None);
+        icons.swap(0, 2);
+        icons[7] = Control::GameBase.icon();
+        assert_eq!(parse_order(&icons.join(" ")), None);
     }
 
     #[test]

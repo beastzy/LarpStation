@@ -2516,6 +2516,7 @@ pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, a
             files.push(wallpaper);
         }
     }
+    files.push(home.asset(control::CAPTURE_ICON));
     files.extend(CONTROL.into_iter().map(|item| home.asset(item.icon())));
     for entry in home
         .games

@@ -210,12 +210,10 @@ impl Home {
         self.control_open() && self.devices.guide.is_some()
     }
 
-    pub(super) fn open_guide_device(&mut self, bluetooth: bool) {
-        self.devices.guide = Some(if bluetooth {
-            Screen::Panel(panel::Panel::open(Kind::Bluetooth, self.root.clone(), self.devices.panels.clone()))
-        } else {
-            Screen::Buttons { seen: 0, last: None }
-        });
+    pub(super) fn open_guide_bluetooth(&mut self) {
+        self.devices.guide = Some(Screen::Panel(panel::Panel::open(
+            Kind::Bluetooth, self.root.clone(), self.devices.panels.clone(),
+        )));
     }
 
     pub(super) fn close_guide_device(&mut self) {
@@ -262,10 +260,7 @@ impl Home {
         let changed = self.devices.count != count;
         if changed || self.status.battery != battery {
             self.devices.count = count;
-            if self.control_panel == Some(super::control::Panel::Controller) {
-                if changed && matches!(self.devices.guide, Some(Screen::Buttons { .. })) {
-                    self.open_guide_device(false);
-                }
+            if self.control_panel == Some(super::control::Panel::Accessories) {
                 self.changed();
             }
             if self.page == Page::Settings && self.category == 8 {
