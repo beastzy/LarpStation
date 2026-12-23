@@ -257,6 +257,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 }
             }
             HomeAction::LaunchApp(id) => {
+                if self.home.control_open() { self.toggle_console_control(); }
                 self.last_pointer_motion = None;
                 if let Err(error) = self.open_console_app(&id) {
                     self.home.show_error(format!("Could not open {id}: {error}"));

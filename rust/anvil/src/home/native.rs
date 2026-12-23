@@ -364,7 +364,7 @@ pub(super) fn short_label(
     ellipsized(cr, title, at, width, size, weight, 1.);
 }
 
-fn ellipsized(
+pub(super) fn ellipsized(
     cr: &Context, title: &str, (x, baseline): (f64, f64), width: f64, size: f64, weight: i32, alpha: f64,
 ) {
     let layout = text_layout(cr, title, size, weight);

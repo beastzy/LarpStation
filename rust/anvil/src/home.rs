@@ -266,6 +266,7 @@ pub struct Home {
     control_message: Option<String>,
     services: services::Snapshot,
     album_cover: Option<ImageSurface>,
+    spotify_playing: bool,
     service_requests: Option<Sender<services::Request>>,
     pub(crate) running_games: HashSet<String>,
     favorites: favorites::Favorites,
@@ -414,6 +415,7 @@ impl Home {
             control_message: None,
             services: services::Snapshot::default(),
             album_cover: None,
+            spotify_playing: false,
             service_requests: None,
             running_games: HashSet::new(),
             favorites,
@@ -1167,7 +1169,7 @@ impl Home {
     fn sync_music(&mut self) {
         self.sync_theme(false);
         if let Some(audio) = &self.audio {
-            let factor = if !self.audio_active || !self.visible || self.launch.is_some() {
+            let factor = if self.spotify_playing || !self.audio_active || !self.visible || self.launch.is_some() {
                 0.0
             } else if self.control_open() {
                 0.45
@@ -1926,21 +1928,25 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "launch" | "control" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "launch" | "control" | "music" | "music-idle" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, music, music-idle, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "control-controller" | "control-live" | "control-goal" | "create") {
+        if matches!(view, "control" | "music" | "music-idle" | "control-controller" | "control-live" | "control-goal" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
+            "music" | "music-idle" => {
+                self.game = usize::from(!self.games.is_empty());
+                self.preview_music(view == "music");
+            }
             "control-controller" => self.preview_controller_panel(),
             "control-live" | "control-goal" => {
                 // Standalone preview only. Never start a recording or contact a player.
@@ -2039,7 +2045,7 @@ impl Home {
             let now = Instant::now();
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "control-controller" | "control-live" | "control-goal" | "create") {
+                if matches!(view, "control" | "music" | "music-idle" | "control-controller" | "control-live" | "control-goal" | "create") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }

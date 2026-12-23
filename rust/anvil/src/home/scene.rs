@@ -840,7 +840,7 @@ impl Scene {
         let mut info = intro.map_or(1.0, |phase| phase.info);
         if control_open && home.showing_live_cards() {
             info *= 1. - home.control_progress(now);
-        } else if control_open && home.capture_panel_open() {
+        } else if control_open && home.panel_hides_details() {
             info *= 1.0 - home.panel_progress(now);
         }
         let entrance = intro.and_then(|phase| phase.entrance);

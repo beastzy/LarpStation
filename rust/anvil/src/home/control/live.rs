@@ -144,6 +144,10 @@ impl Home {
     }
 
     pub(in crate::home) fn live_second(&self) -> u64 {
+        if self.control_panel == Some(Panel::Music) {
+            return self.services.media.as_ref().and_then(|m| m.spotify.as_ref())
+                .map_or(0, |track| track.position);
+        }
         if self.control_panel.is_some() || self.editing_dock.is_some() {
             return 0;
         }
@@ -202,7 +206,12 @@ impl Home {
                     return Ok(());
                 };
                 (
-                    if media.playing { "Now Playing" } else { "Paused" },
+                    match (media.spotify.is_some(), media.playing) {
+                        (true, true) => "Spotify",
+                        (true, false) => "Spotify · Paused",
+                        (false, true) => "Now Playing",
+                        (false, false) => "Paused",
+                    },
                     media.title.clone(),
                     media.artist.clone(),
                     "Playback controls",
@@ -243,6 +252,7 @@ impl Home {
             let tint = match card {
                 Game => (0.1, 0.32, 0.28),
                 Recording => (0.43, 0.08, 0.13),
+                Music if self.services.media.as_ref().is_some_and(|m| m.spotify.is_some()) => (0.08, 0.32, 0.18),
                 Music => (0.18, 0.2, 0.47),
             };
             if artwork {

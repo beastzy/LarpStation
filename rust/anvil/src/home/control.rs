@@ -1,4 +1,5 @@
 mod live;
+mod music;
 pub(super) use live::LiveCard;
 
 use std::time::Instant;
@@ -598,13 +599,17 @@ impl Home {
         }
         self.control_panel = Some(panel);
         self.control_parent = None;
-        self.control_row = 0;
+        self.control_row = if panel == Panel::Music { self.first_music_button() } else { 0 };
         self.control_close_window = false;
         self.control_message = None;
         self.changed();
     }
 
-    pub(super) fn capture_panel_open(&self) -> bool {
+    pub(super) fn panel_hides_details(&self) -> bool {
+        self.capture_panel_open() || self.control_panel == Some(Panel::Music)
+    }
+
+    fn capture_panel_open(&self) -> bool {
         matches!(self.control_panel, Some(Panel::Create | Panel::Gallery))
     }
 
@@ -690,13 +695,7 @@ impl Home {
         match panel {
             Panel::Audio(kind) => self.services.devices(kind).len(),
             Panel::Switcher => self.control_windows.len(),
-            Panel::Music => {
-                if self.services.media.is_some() {
-                    3
-                } else {
-                    0
-                }
-            }
+            Panel::Music => 0, // Music handles its own controls.
             Panel::Profile => 2,
             Panel::Accessories => 1,
             Panel::Notifications => self.notifications.len() + 1,
@@ -713,6 +712,7 @@ impl Home {
 
     fn click_panel(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
+        if panel == Panel::Music { return self.click_music(layout, x, y); }
         if panel == Panel::Create {
             for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
                 if create_rect(layout, slot).contains(x, y) {
@@ -765,6 +765,9 @@ impl Home {
 
     fn press_panel(&mut self, sym: Keysym) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
+        if panel == Panel::Music && sym != Keysym::Escape {
+            return self.press_music(sym);
+        }
         let count = self.panel_rows(panel);
         self.control_row = self.control_row.min(count.saturating_sub(1));
         let index = self.control_row;
@@ -871,12 +874,6 @@ impl Home {
                         self.control_power = Some(0);
                     }
                 },
-                Panel::Music if confirm => {
-                    if let Some(media) = &self.services.media {
-                        let action = ["previous", "play-pause", "next"][index];
-                        self.send_service(Request::Transport(media.player.clone(), action));
-                    }
-                }
                 _ => return HomeAction::None,
             },
         }
@@ -913,6 +910,8 @@ impl Home {
             layout.y(1160.)
         } else if self.control_panel == Some(Panel::Gallery) {
             Self::gallery_rect(layout).1 - 2.0
+        } else if self.control_panel == Some(Panel::Music) {
+            Self::music_top(layout)
         } else if let Some(panel) = self.control_panel {
             Card::new(layout, self.panel_rows(panel)).y - 2.0
         } else {
@@ -1040,6 +1039,7 @@ impl Home {
         let Some(panel) = self.control_panel else {
             return self.paint_live(cr, layout);
         };
+        if panel == Panel::Music { return self.paint_music(cr, layout); }
         if panel == Panel::Create {
             return self.paint_create(cr, layout);
         }
@@ -1095,11 +1095,10 @@ impl Home {
             Panel::Audio(Audio::Output) => "Sound",
             Panel::Audio(Audio::Input) => "Mic",
             Panel::Switcher => "Switcher",
-            Panel::Music => "Now Playing",
             Panel::Profile => "Profile",
             Panel::Accessories => "Accessories",
             Panel::Notifications => "Notifications",
-            Panel::Create | Panel::Gallery => unreachable!(),
+            Panel::Music | Panel::Create | Panel::Gallery => unreachable!(),
         };
         label(
             cr,
@@ -1120,11 +1119,6 @@ impl Home {
                 Panel::Switcher if self.confirming_close => "Select Close again to confirm     Back to cancel",
                 Panel::Switcher if count > 0 => "← / → Resume or Close",
                 Panel::Notifications if count > 1 => "Options removes a selected notification",
-                Panel::Music => self
-                    .services
-                    .media
-                    .as_ref()
-                    .map_or("", |media| media.artist.as_str()),
                 _ => "",
             }
         };
@@ -1144,9 +1138,8 @@ impl Home {
                 Panel::Audio(Audio::Output) => "No audio outputs detected",
                 Panel::Audio(Audio::Input) => "No microphones detected",
                 Panel::Switcher => "No open games or apps",
-                Panel::Music => "No media playing",
                 Panel::Notifications => "No notifications",
-                Panel::Accessories | Panel::Profile | Panel::Create | Panel::Gallery => unreachable!(),
+                Panel::Accessories | Panel::Profile | Panel::Music | Panel::Create | Panel::Gallery => unreachable!(),
             };
             let Rect(x, y, _, h) = card.item(0, layout);
             label(
@@ -1177,24 +1170,7 @@ impl Home {
                 }
                 Panel::Switcher => (self.control_windows[index].0.clone(), self.control_windows[index].1.into()),
                 Panel::Profile => (["Profile", "Log Out"][index].into(), String::new()),
-                Panel::Music => {
-                    let track = self.services.media.as_ref().unwrap();
-                    (
-                        if index == 1 {
-                            format!(
-                                "{}  {}",
-                                if track.playing { "Pause" } else { "Play" },
-                                track.title
-                            )
-                        } else if index == 0 {
-                            "Previous Track".into()
-                        } else {
-                            "Next Track".into()
-                        },
-                        String::new(),
-                    )
-                }
-                Panel::Create | Panel::Gallery => unreachable!(),
+                Panel::Music | Panel::Create | Panel::Gallery => unreachable!(),
                 Panel::Notifications => {
                     if index == 0 {
                         (

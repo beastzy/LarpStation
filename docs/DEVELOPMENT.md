@@ -29,7 +29,7 @@ To render a dashboard screenshot without opening a Wayland session:
 ```
 
 The accepted views are `welcome`, `games`, `launch`, `control-controller`, `apps`, `header`, `library`,
-`app-library`, `search`, `settings`, `sound`, `control`, `create`,
+`app-library`, `search`, `settings`, `sound`, `control`, `music`, `music-idle`, `create`,
 `play`, `activities`, `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
 Use `play` and `activities` to compare the two positions of the same game page.
@@ -65,6 +65,11 @@ bus and verify audio selection against a temporary pactl stand-in.
 Run `python3 tests/wifi.py PATH_TO_ANVIL_TEST_BINARY` with PyGObject and
 dbus-daemon installed. The test uses a private bus for scanning, saved
 connections, new profiles and failed activation cleanup.
+
+The `music` and `music-idle` previews use sample playback and an idle player.
+They leave real playback untouched. With dbus-python, PyGObject and dbus-daemon
+installed, run `python3 tests/spotify.py PATH_TO_ANVIL_TEST_BINARY` to verify
+metadata, playback events, transport, shuffle, repeat and seeking on a private bus.
 
 The `launch` preview simulates a long wait with an available Steam window.
 Use `control-controller` to inspect the Controller panel. Run

@@ -321,8 +321,7 @@ the previous dock item.
 
 The game card shows your pinned achievement and its description when focused.
 It changes to **Goal achieved** once Steam reports the unlock. Select **Return
-to game** or tap Guide to resume. Now Playing uses local album artwork when
-the player supplies a supported image and a music icon otherwise.
+to game** or tap Guide to resume. Now Playing opens the same player as the Music button.
 
 Tap Guide to reopen Control Center at the previous selection. Press Options
 or the keyboard Menu key on the icon row, move a control with Left or Right,
@@ -341,6 +340,35 @@ Opening another panel or closing the dock cancels an unfinished move.
   microphone and controller status, capture confirmations and volume changes.
 - During a Steam game, Control Center can show cached achievement counts.
   Steam controls when these become available.
+
+## Spotify in Control Center
+
+Open **Control Center → Music → Open Spotify**. Sign in and choose a song
+in the Spotify desktop app, then tap Guide and select Music. Spotify takes
+priority when it has a playing or paused track. The panel uses your existing
+desktop session and needs no API key. Playlist browsing and account controls
+stay in Spotify.
+
+| Input | Action |
+| --- | --- |
+| Left or Right | Move between shuffle, previous, play/pause, next and repeat |
+| Select | Activate the focused control |
+| Up from playback | Focus the progress bar if seeking is supported |
+| Left or Right on the bar | Seek 10 seconds backward or forward |
+| Up from the bar | Focus Open Spotify |
+| Down | Return toward playback |
+| Back | Return to the dock or the Now Playing card |
+
+The panel skips unavailable controls. Repeat cycles through off, all and one.
+Click the timeline to jump to a position. If Spotify is absent, **Get Spotify**
+opens the Linux download page. Other media players retain previous, play/pause
+and next through playerctl when no Spotify track is available.
+
+Home and game theme music fade out while Spotify plays. Game audio and system
+effects keep their own levels. The player reads metadata from the session
+media interface. It loads local covers or requests a Spotify image by ID from
+`i.scdn.co` while Control Center is open. Covers stay in memory. When a cover
+is unavailable the panel shows a record instead.
 
 ## Sound and app notifications
 

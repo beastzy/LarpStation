@@ -1,4 +1,6 @@
 //! Audio and media commands run on a worker, with snapshots delivered to Home.
+pub(super) mod spotify;
+
 use std::{
     process::Command,
     sync::mpsc::{self, Receiver, RecvTimeoutError},
@@ -69,10 +71,23 @@ pub(super) struct Media {
     pub artist: String,
     pub title: String,
     pub playing: bool,
+    pub spotify: Option<spotify::Track>,
     pub(super) artwork: Option<std::path::PathBuf>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+impl Media {
+    fn cover_key(&self) -> Option<&str> {
+        self.spotify.as_ref()?.image.as_deref()
+    }
+
+    fn same_cover(&self, other: &Self) -> bool {
+        self.player == other.player && self.artwork == other.artwork
+            && self.cover_key() == other.cover_key()
+            && (self.cover_key().is_some() || (self.title == other.title && self.artist == other.artist))
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Snapshot {
     pub output: Vec<Device>,
     pub input: Vec<Device>,
@@ -91,6 +106,8 @@ impl Snapshot {
 #[derive(Debug)]
 pub(super) enum Request {
     Watch(bool),
+    RefreshSpotify,
+    Spotify(spotify::Action),
     Select(Audio, String),
     Volume(Audio, String, i8),
     Mute(Audio, String),
@@ -218,8 +235,12 @@ fn media() -> Option<Media> {
     media_track(&data)
 }
 
-fn media_track(data: &str) -> Option<Media> {
+fn local_art(url: &str) -> Option<std::path::PathBuf> {
     use gio::prelude::FileExt;
+    url.starts_with("file:///").then(|| gio::File::for_uri(url).path()).flatten()
+}
+
+fn media_track(data: &str) -> Option<Media> {
     data.lines()
         .filter_map(|line| {
             let columns: Vec<_> = line.splitn(5, '\t').collect();
@@ -234,7 +255,8 @@ fn media_track(data: &str) -> Option<Media> {
                 artist: artist.into(),
                 title: title.into(),
                 playing: status == "Playing",
-                artwork: url.starts_with("file:///").then(|| gio::File::for_uri(url).path()).flatten(),
+                artwork: local_art(url),
+                spotify: None,
             })
         })
         .max_by_key(|track| track.playing)
@@ -251,12 +273,16 @@ fn album_cover(path: &std::path::Path) -> Option<cairo::ImageSurfaceDataOwned> {
     }
     let mut data = Vec::new();
     std::fs::File::open(path).ok()?.take(MAX_BYTES).read_to_end(&mut data).ok()?;
-    let reader = image::ImageReader::new(std::io::Cursor::new(&data)).with_guessed_format().ok()?;
+    decode_cover(&data)
+}
+
+fn decode_cover(data: &[u8]) -> Option<cairo::ImageSurfaceDataOwned> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().ok()?;
     let (w, h) = reader.into_dimensions().ok()?;
     if w.checked_mul(h)? > 4096 * 1024 || w.max(h) > 4096 {
         return None;
     }
-    let decoded = image::load_from_memory(&data).ok()?;
+    let decoded = image::load_from_memory(data).ok()?;
     let pixels = if w.max(h) > 720 { decoded.thumbnail(720, 720) } else { decoded };
     super::native::rgba_surface(pixels.into_rgba8())?.take_data().ok()
 }
@@ -265,13 +291,16 @@ pub(super) fn select_device(kind: Audio, id: &str) -> Option<String> {
     command("pactl", &[&format!("set-default-{}", kind.device()), id])
 }
 
-fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &'static str> {
+fn perform(request: Request, watch: &mut bool, bus: Option<&gio::DBusConnection>) -> Result<Option<VolumeNotice>, &'static str> {
     const UNAVAILABLE: &str = "The device or media player is unavailable.";
     let result = match request {
         Request::Watch(active) => {
             *watch = active;
             return Ok(None);
         }
+        Request::RefreshSpotify => return Ok(None),
+        Request::Spotify(action) => return bus.and_then(|b| spotify::perform(b, action))
+            .map(|_| None).ok_or("Spotify could not perform this action."),
         Request::Select(kind, id) => select_device(kind, &id),
         Request::Volume(kind, id, step) => command(
             "pactl",
@@ -297,9 +326,27 @@ fn perform(request: Request, watch: &mut bool) -> Result<Option<VolumeNotice>, &
 }
 
 enum Update {
+    Playing(bool),
+    Cover(String, cairo::ImageSurfaceDataOwned),
     Snapshot(Snapshot, Option<cairo::ImageSurfaceDataOwned>),
     Error(&'static str),
     Volume(VolumeNotice),
+}
+
+// Remote art is restricted to validated Spotify image IDs. Skip obsolete
+// jobs and never hold up playback, volume keys or the compositor for HTTP.
+fn covers(jobs: Receiver<String>, updates: smithay::reexports::calloop::channel::Sender<Update>) {
+    while let Ok(first) = jobs.recv() {
+        let key = jobs.try_iter().last().unwrap_or(first);
+        let Ok(output) = Command::new("curl").args([
+            "-q", "-fsS", "--proto", "=https", "--max-time", "4", "--max-filesize", "4194304",
+            &format!("https://i.scdn.co/image/{key}"),
+        ]).output() else { continue };
+        if !output.status.success() || output.stdout.len() > 4194304 { continue; }
+        if let Some(cover) = decode_cover(&output.stdout) {
+            if updates.send(Update::Cover(key, cover)).is_err() { return; }
+        }
+    }
 }
 
 fn watch(
@@ -308,6 +355,11 @@ fn watch(
     reset_volume: bool,
     audio: Option<super::audio::Audio>,
 ) {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok();
+    let (art, jobs) = mpsc::channel();
+    let sender = updates.clone();
+    thread::spawn(move || covers(jobs, sender));
+    let mut playing = false;
     let mut active = false;
     let mut cached = Snapshot::default();
     let mut reset_attempts = if reset_volume { 11 } else { 0 };
@@ -316,7 +368,7 @@ fn watch(
         let timeout = if reset_attempts > 0 {
             Some(reset_at.saturating_duration_since(Instant::now()))
         } else {
-            active.then_some(Duration::from_millis(1250))
+            active.then_some(Duration::from_secs(1))
         };
         let request = if let Some(timeout) = timeout {
             match requests.recv_timeout(timeout) {
@@ -328,6 +380,9 @@ fn watch(
             let Ok(request) = requests.recv() else { break };
             Some(request)
         };
+        let mut refresh = false;
+        let mut seek = false;
+        let mut devices = request.is_none();
         for request in request.into_iter().chain(requests.try_iter().take(16)) {
             if matches!(
                 &request,
@@ -335,7 +390,11 @@ fn watch(
             ) {
                 reset_attempts = 0;
             }
-            let update = match perform(request, &mut active) {
+            devices |= matches!(request, Request::Watch(true) | Request::Select(..)
+                | Request::Volume(..) | Request::Mute(..) | Request::OutputKey(_));
+            seek |= matches!(request, Request::Spotify(spotify::Action::Seek(..)));
+            refresh |= matches!(request, Request::RefreshSpotify | Request::Spotify(_));
+            let update = match perform(request, &mut active, bus.as_ref()) {
                 Ok(Some(volume)) => Update::Volume(volume),
                 Ok(None) => continue,
                 Err(error) => Update::Error(error),
@@ -354,28 +413,28 @@ fn watch(
             }
             reset_at = Instant::now() + Duration::from_millis(if reset_attempts > 6 { 150 } else { 750 });
         }
-        if active {
-            let snapshot = Snapshot {
-                output: audio_devices(Audio::Output),
-                input: audio_devices(Audio::Input),
-                media: media(),
-            };
-            if snapshot != cached {
-                let cover = if cached.media != snapshot.media {
-                    snapshot.media.as_ref().and_then(|track| track.artwork.as_deref()).and_then(album_cover)
-                } else {
-                    None
-                };
-                cached = snapshot;
-                let update = Snapshot {
-                    output: cached.output.clone(),
-                    input: cached.input.clone(),
-                    media: cached.media.clone(),
-                };
-                if updates.send(Update::Snapshot(update, cover)).is_err() {
-                    break;
-                }
-            }
+        if !active && !refresh { continue; }
+        let spotify = bus.as_ref().and_then(spotify::read);
+        let now_playing = spotify.as_ref().is_some_and(|track| track.playing);
+        if playing != now_playing {
+            playing = now_playing;
+            if updates.send(Update::Playing(playing)).is_err() { break; }
+        }
+        if !active { continue; }
+        let snapshot = Snapshot {
+            output: if devices { audio_devices(Audio::Output) } else { cached.output.clone() },
+            input: if devices { audio_devices(Audio::Input) } else { cached.input.clone() },
+            media: spotify.or_else(media),
+        };
+        if seek || snapshot != cached {
+            let new_art = snapshot.media.as_ref().filter(|track| {
+                !cached.media.as_ref().is_some_and(|old| old.same_cover(track))
+            });
+            let cover = new_art.and_then(|track| track.artwork.as_deref()).and_then(album_cover);
+            let key = new_art.and_then(Media::cover_key).map(str::to_owned);
+            cached = snapshot;
+            if updates.send(Update::Snapshot(cached.clone(), cover)).is_err() { break; }
+            if let Some(key) = key { let _ = art.send(key); }
         }
     }
 }
@@ -385,11 +444,32 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg(update) = event {
             match update {
+                Update::Playing(playing) => {
+                    state.home.spotify_playing = playing;
+                    state.home.sync_music();
+                }
+                Update::Cover(key, cover) => {
+                    if state.home.services.media.as_ref().and_then(Media::cover_key) == Some(&key) {
+                        state.home.album_cover = Some(cover.into_inner());
+                        if state.home.control_open() { state.home.changed(); }
+                    }
+                }
                 Update::Snapshot(snapshot, cover) => {
-                    if state.home.services.media != snapshot.media {
+                    // A clock tick changes the panel's time-based revision only.
+                    // Preserve the live card, artwork and underlying scene caches.
+                    if let Some((next, current)) = snapshot.media.as_ref()
+                        .and_then(|m| m.spotify.as_ref())
+                        .zip(state.home.services.media.as_mut().and_then(|m| m.spotify.as_mut())) {
+                        current.position = next.position;
+                        if snapshot == state.home.services { return; }
+                    }
+                    let arrived = state.home.services.media.is_none() && snapshot.media.is_some();
+                    if !snapshot.media.as_ref().zip(state.home.services.media.as_ref())
+                        .is_some_and(|(track, old)| track.same_cover(old)) {
                         state.home.album_cover = cover.map(cairo::ImageSurfaceDataOwned::into_inner);
                     }
                     state.home.services = snapshot;
+                    state.home.refresh_music_focus(arrived);
                     state.home.changed();
                 }
                 Update::Error(error) => state.home.control_error(error),
@@ -404,7 +484,8 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
         return;
     }
     let (send, requests) = mpsc::channel();
-    state.home.service_requests = Some(send);
+    state.home.service_requests = Some(send.clone());
+    thread::spawn(move || spotify::listen(send));
     // Notify the mixer directly even while the main loop is initializing DRM.
     let audio = state.home.audio.clone();
     thread::spawn(move || watch(requests, updates, reset_volume, audio));
