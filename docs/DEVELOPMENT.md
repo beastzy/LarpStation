@@ -29,7 +29,8 @@ To render a dashboard screenshot without opening a Wayland session:
 ```
 
 The accepted views are `welcome`, `games`, `launch`, `control-controller`, `apps`, `header`, `library`,
-`app-library`, `search`, `settings`, `sound`, `control`, `music`, `music-idle`, `create`,
+`app-library`, `search`, `settings`, `sound`, `control`, `music`, `music-idle`,
+`music-app`, `music-stream`, `create`,
 `play`, `activities`, `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
 Use `play` and `activities` to compare the two positions of the same game page.
@@ -66,7 +67,8 @@ Run `python3 tests/wifi.py PATH_TO_ANVIL_TEST_BINARY` with PyGObject and
 dbus-daemon installed. The test uses a private bus for scanning, saved
 connections, new profiles and failed activation cleanup.
 
-The `music` and `music-idle` previews use sample playback and an idle player.
+The `music` and `music-idle` previews show Spotify during playback and at rest.
+Use `music-app` for a browser player and `music-stream` for app volume controls.
 Use `music-setup`, `music-connect`, `music-library` and `music-tracks` for the
 account and library views. These previews use fixture data and leave real
 playback untouched. Run `python3 tests/spotify-library.py PATH_TO_ANVIL_TEST_BINARY`
@@ -74,7 +76,11 @@ to exercise the local callback, token rotation, playlist playback and logout
 with temporary stand-ins for curl and secret-tool. It needs loopback port
 43821 free. With dbus-python, PyGObject and dbus-daemon
 installed, run `python3 tests/spotify.py PATH_TO_ANVIL_TEST_BINARY` to verify
-metadata, playback events, transport, shuffle, repeat and seeking on a private bus.
+metadata, playback events, transport, shuffle, repeat, seeking and playlists on a private bus.
+
+For a read-only check with a non-Spotify player already playing, run
+`PATH_TO_ANVIL_TEST_BINARY --ignored --nocapture active_desktop_player`
+in the desktop session. This checks detection without sending a playback command.
 
 Spotify defaults to the installed desktop client or the web player. To ship a
 build with an approved public OAuth client, set

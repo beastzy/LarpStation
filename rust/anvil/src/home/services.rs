@@ -1,5 +1,7 @@
 //! Audio and media commands run on a worker, with snapshots delivered to Home.
 pub(super) mod spotify;
+mod sources;
+pub(super) use sources::preview_source;
 
 use std::{
     process::Command,
@@ -68,6 +70,9 @@ pub(super) struct Device {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Media {
     pub player: String,
+    pub app_name: String,
+    pub accent: Option<[u8;3]>,
+    pub stream: Option<sources::Stream>,
     pub artist: String,
     pub title: String,
     pub playing: bool,
@@ -76,6 +81,20 @@ pub(super) struct Media {
 }
 
 impl Media {
+    pub(super) fn is_spotify(&self) -> bool {
+        self.spotify.is_some() || self.player.eq_ignore_ascii_case("spotify")
+    }
+
+    pub(super) fn name(&self) -> &str {
+        if self.is_spotify() { return "Spotify"; }
+        if !self.app_name.is_empty() {return &self.app_name;}
+        let app=self.player.split(".instance").next().unwrap_or("");
+        match app {
+            "firefox"=>"Firefox", "chromium"=>"Chromium","chrome"=>"Chrome","vlc"=>"VLC","red"=>"Red",
+            "brave"=>"Brave", "zen"=>"Zen", ""=>"Music", _=>app
+        }
+    }
+
     fn cover_key(&self) -> Option<&str> {
         self.spotify.as_ref()?.image.as_deref()
     }
@@ -92,6 +111,7 @@ pub(super) struct Snapshot {
     pub output: Vec<Device>,
     pub input: Vec<Device>,
     pub media: Option<Media>,
+    pub playlists: Vec<spotify::Playlist>,
 }
 
 impl Snapshot {
@@ -112,6 +132,7 @@ pub(super) enum Request {
     Volume(Audio, String, i8),
     Mute(Audio, String),
     OutputKey(VolumeKey),
+    Stream(u32,i8),
     Transport(String, &'static str),
     PauseRed,
 }
@@ -247,7 +268,7 @@ fn media_track(data: &str) -> Option<Media> {
             let [player, status, url, artist, title] = columns[..] else {
                 return None;
             };
-            if player.is_empty() || title.is_empty() || !matches!(status, "Playing" | "Paused") {
+            if player.is_empty() || player == "spotify" || title.is_empty() || !matches!(status, "Playing" | "Paused") {
                 return None;
             }
             Some(Media {
@@ -256,7 +277,7 @@ fn media_track(data: &str) -> Option<Media> {
                 title: title.into(),
                 playing: status == "Playing",
                 artwork: local_art(url),
-                spotify: None,
+                ..Default::default()
             })
         })
         .max_by_key(|track| track.playing)
@@ -315,6 +336,7 @@ fn perform(request: Request, watch: &mut bool, bus: Option<&gio::DBusConnection>
             &[&format!("set-{}-mute", kind.device()), &id, "toggle"],
         ),
         Request::OutputKey(key) => return Ok(adjust_output(key)),
+        Request::Stream(index, change) => sources::adjust(index,change),
         Request::Transport(player, action) => command("playerctl", &["--player", &player, action]),
         Request::PauseRed => {
             // Red may already have closed by the time Home requests a pause.
@@ -362,6 +384,8 @@ fn watch(
     let mut player = None;
     let mut active = false;
     let mut cached = Snapshot::default();
+    let mut sources = sources::Sources::default();
+    let mut playlists_at = Instant::now();
     let mut reset_attempts = if reset_volume { 11 } else { 0 };
     let mut reset_at = Instant::now();
     loop {
@@ -382,6 +406,7 @@ fn watch(
         };
         let mut refresh = false;
         let mut seek = false;
+        let mut opened = false;
         let mut devices = request.is_none();
         for request in request.into_iter().chain(requests.try_iter().take(16)) {
             if matches!(
@@ -392,6 +417,7 @@ fn watch(
             }
             devices |= matches!(request, Request::Watch(true) | Request::Select(..)
                 | Request::Volume(..) | Request::Mute(..) | Request::OutputKey(_));
+            if matches!(request, Request::Watch(true)) { opened = true; }
             seek |= matches!(request, Request::Spotify(spotify::Action::Seek(..)));
             refresh |= matches!(request, Request::RefreshSpotify | Request::Spotify(_));
             let update = match perform(request, &mut active, bus.as_ref()) {
@@ -415,16 +441,26 @@ fn watch(
         }
         if !active && !refresh { continue; }
         let (current, spotify) = bus.as_ref().and_then(spotify::read)
-            .map_or((None,None), |(status,track)| (Some(status),track));
+            .map_or((None, None), |(status, track)| (Some(status), track));
         if player != current {
             player = current;
             if updates.send(Update::Player(player)).is_err() { break; }
         }
         if !active { continue; }
+        let playlists = if player.is_none() {
+            playlists_at = Instant::now();
+            Vec::new()
+        } else if Instant::now() >= playlists_at {
+            playlists_at = Instant::now() + Duration::from_secs(30);
+            bus.as_ref().and_then(spotify::playlists).unwrap_or_default()
+        } else {
+            cached.playlists.clone()
+        };
         let snapshot = Snapshot {
             output: if devices { audio_devices(Audio::Output) } else { cached.output.clone() },
             input: if devices { audio_devices(Audio::Input) } else { cached.input.clone() },
-            media: spotify.or_else(media),
+            media: sources.current(spotify, cached.media.as_ref().filter(|_| !opened)),
+            playlists,
         };
         if seek || snapshot != cached {
             let new_art = snapshot.media.as_ref().filter(|track| {
@@ -470,7 +506,10 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
                         .is_some_and(|(track, old)| track.same_cover(old)) {
                         state.home.album_cover = cover.map(cairo::ImageSurfaceDataOwned::into_inner);
                     }
+                    let playback_changed = state.home.services.media.as_ref().is_some_and(|m| m.playing)
+                        != snapshot.media.as_ref().is_some_and(|m| m.playing);
                     state.home.services = snapshot;
+                    if playback_changed { state.home.sync_music(); }
                     state.home.refresh_music_focus(arrived);
                     state.home.changed();
                 }

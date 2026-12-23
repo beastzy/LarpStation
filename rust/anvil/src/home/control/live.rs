@@ -252,8 +252,7 @@ impl Home {
             let tint = match card {
                 Game => (0.1, 0.32, 0.28),
                 Recording => (0.43, 0.08, 0.13),
-                Music if self.services.media.as_ref().is_some_and(|m| m.spotify.is_some()) => (0.08, 0.32, 0.18),
-                Music => (0.18, 0.2, 0.47),
+                Music => {let (r,g,b)=self.music_accent();(r*0.45,g*0.45,b*0.45)},
             };
             if artwork {
                 gradient.add_color_stop_rgba(0., 0., 0., 0., 0.7);

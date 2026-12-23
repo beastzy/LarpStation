@@ -10,6 +10,7 @@ from gi.repository import GLib
 
 PLAYER = "org.mpris.MediaPlayer2.Player"
 PROPS = "org.freedesktop.DBus.Properties"
+PLAYLISTS = "org.mpris.MediaPlayer2.Playlists"
 TRACK = "/com/spotify/track/fixture"
 calls = []
 
@@ -40,6 +41,15 @@ class Spotify(dbus.service.Object):
     def Set(self, interface, key, value):
         assert interface == PLAYER
         calls.append((key, value))
+
+    @dbus.service.method(PLAYLISTS, in_signature="uusb", out_signature="a(oss)")
+    def GetPlaylists(self, start, count, order, reverse):
+        assert (start, count, order, reverse) == (0, 5, "Alphabetical", False)
+        return [("/lists/road", "Road trip", "")]
+
+    @dbus.service.method(PLAYLISTS, in_signature="o")
+    def ActivatePlaylist(self, path):
+        calls.append(("playlist", path))
 
     @dbus.service.method(PLAYER)
     def PlayPause(self):
@@ -82,7 +92,7 @@ def run(address):
             child.kill()
         assert child.wait() == 0
     assert calls == ["play-pause", "play-pause", "previous", "next", ("Shuffle", True),
-                     ("LoopStatus", "Playlist"), ("position", 44_000_000)], calls
+                     ("LoopStatus", "Playlist"), ("position", 44_000_000), ("playlist", "/lists/road")], calls
     player.remove_from_connection()
 
 

@@ -260,7 +260,8 @@ impl Home {
         let Rect(x, y, w, h) = r;
         rounded(cr, x, y, w, h, h / 2.);
         if focused {
-            cr.set_source_rgb(GREEN.0, GREEN.1, GREEN.2);
+            let (r, g, b) = self.music_accent();
+            cr.set_source_rgb(r, g, b);
         } else {
             cr.set_source_rgba(1., 1., 1., 0.11);
         }

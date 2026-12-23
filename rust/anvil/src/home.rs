@@ -1172,7 +1172,9 @@ impl Home {
     fn sync_music(&mut self) {
         self.sync_theme(false);
         if let Some(audio) = &self.audio {
-            let factor = if self.spotify_player.is_some_and(|player| player.playing) || !self.audio_active || !self.visible || self.launch.is_some() {
+            let playing = self.spotify_player.is_some_and(|player| player.playing)
+                || self.control_open() && self.services.media.as_ref().is_some_and(|m| m.playing);
+            let factor = if playing || !self.audio_active || !self.visible || self.launch.is_some() {
                 0.0
             } else if self.control_open() {
                 0.45
@@ -1931,25 +1933,28 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "launch" | "control" | "music" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "launch" | "control" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, music, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "music" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+        if matches!(view, "control" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
-            "music" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" => {
+            "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" => {
                 self.game = usize::from(!self.games.is_empty());
                 if view == "music-idle" {
                     self.spotify_player = Some(services::spotify::Player { playing: false, can_toggle: true });
+                }
+                if matches!(view,"music-app"|"music-stream") {
+                    self.services.media = Some(services::preview_source(view=="music-stream"));
                 }
                 self.preview_music(view == "music");
                 self.preview_spotify_library(view);
@@ -2052,7 +2057,7 @@ impl Home {
             let now = Instant::now();
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "music" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+                if matches!(view, "control" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }

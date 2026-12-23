@@ -70,6 +70,7 @@ pub(super) struct Library {
     pub message: Option<&'static str>,
     pub connected: bool,
     pub saved: bool,
+    refreshed: Option<std::time::Instant>,
     pub sign_out_focus: bool,
     generation: Arc<AtomicU64>,
     tx: Option<mpsc::Sender<(u64, String, Request)>>,
@@ -159,6 +160,18 @@ impl Library {
     pub fn load(&mut self, id: String, offset: usize) {
         self.start(Request::Load { id, offset });
     }
+    // Only a previously configured account may be restored silently. No
+    // authorization page is opened unless the user explicitly selects it.
+    pub fn preview_playlists(&mut self) {
+        if self.configured()
+            && !self.open()
+            && self.pending.is_none()
+            && self.refreshed.is_none_or(|at| at.elapsed().as_secs() >= 60)
+        {
+            self.refreshed = Some(std::time::Instant::now());
+            self.load(String::new(), 0);
+        }
+    }
     pub fn enter(&mut self) {
         self.message = None;
         if !self.configured() {
@@ -173,6 +186,7 @@ impl Library {
     }
     fn complete(&mut self, reply: Reply, saved: bool) {
         let req = self.pending.take();
+        let preview = self.view == View::Player && matches!(&req,Some(Request::Load{id,..}) if id.is_empty());
         self.saved = saved;
         self.sign_out_focus = false;
         self.message = None;
@@ -210,13 +224,22 @@ impl Library {
                 if id.is_empty() {
                     self.lists = page;
                     self.tracks = Page::default();
-                    self.view = View::Lists;
+                    if !preview {
+                        self.view = View::Lists;
+                    }
                 } else {
                     self.tracks = page;
                     self.view = View::Tracks;
                 }
             }
             Reply::Playing => self.message = Some("Playing on your active Spotify device."),
+            Reply::Error(msg) if preview => {
+                if matches!(msg, api::AUTH | api::DENIED) {
+                    self.lists = Page::default();
+                    self.tracks = Page::default();
+                    self.connected = false;
+                }
+            }
             Reply::Error(msg) => {
                 if matches!(req, Some(Request::PersonalLogin)) {
                     self.view = View::Setup;
@@ -289,6 +312,7 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                     state.home.return_to_music();
                 }
             }
+            state.home.refresh_music_focus(false);
             state.home.changed();
         })
         .is_err()

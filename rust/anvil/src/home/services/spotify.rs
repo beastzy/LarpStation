@@ -11,6 +11,7 @@ use std::{collections::HashMap, sync::mpsc::Sender};
 const NAME: &str = "org.mpris.MediaPlayer2.spotify";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+const PLAYLISTS: &str = "org.mpris.MediaPlayer2.Playlists";
 const PROPS: &str = "org.freedesktop.DBus.Properties";
 type Fields = HashMap<String, Variant>;
 
@@ -36,6 +37,7 @@ pub(in crate::home) struct Track {
 
 #[derive(Debug)]
 pub(in crate::home) enum Action {
+    Playlist(String),
     Previous,
     Toggle,
     Next,
@@ -62,6 +64,10 @@ fn call(bus: &DBusConnection, interface: &str, method: &str, args: Option<Varian
 pub(super) fn perform(bus: &DBusConnection, action: Action) -> Option<()> {
     let set = |key: &str, value: Variant| call(bus, PROPS, "Set", Some((PLAYER, key, value).to_variant()));
     match action {
+        Action::Playlist(id) => {
+            let id = ObjectPath::try_from(id).ok()?;
+            call(bus, PLAYLISTS, "ActivatePlaylist", Some((id,).to_variant()))
+        }
         Action::Previous => call(bus, PLAYER, "Previous", None),
         Action::Toggle => call(bus, PLAYER, "PlayPause", None),
         Action::Next => call(bus, PLAYER, "Next", None),
@@ -74,6 +80,29 @@ pub(super) fn perform(bus: &DBusConnection, action: Action) -> Option<()> {
         }
     }?;
     Some(())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::home) struct Playlist {
+    pub path: String,
+    pub title: String,
+}
+
+// The Playlists interface is optional. Ask only an already running player.
+pub(super) fn playlists(bus: &DBusConnection) -> Option<Vec<Playlist>> {
+    let args = (0u32, 5u32, "Alphabetical", false).to_variant();
+    let response = call(bus, PLAYLISTS, "GetPlaylists", Some(args))?;
+    let (rows,) = response.get::<(Vec<(ObjectPath, String, String)>,)>()?;
+    Some(
+        rows.into_iter()
+            .filter(|(_, title, _)| !title.trim().is_empty())
+            .take(5)
+            .map(|(path, title, _)| Playlist {
+                path: path.to_string(),
+                title: title.chars().filter(|c| !c.is_control()).take(160).collect(),
+            })
+            .collect(),
+    )
 }
 
 fn image_key(url: &str) -> Option<String> {
@@ -140,6 +169,7 @@ fn parse(fields: &Fields) -> Option<Media> {
         playing,
         artwork: super::local_art(url),
         spotify: Some(spotify),
+        ..Default::default()
     })
 }
 
@@ -279,5 +309,8 @@ mod tests {
         ] {
             perform(&bus, action).unwrap();
         }
+        let lists = playlists(&bus).unwrap();
+        assert_eq!(lists[0].title, "Road trip");
+        perform(&bus, Action::Playlist(lists[0].path.clone())).unwrap();
     }
 }

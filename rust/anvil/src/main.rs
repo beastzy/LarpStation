@@ -36,7 +36,7 @@ fn main() {
     let arg = args.next().and_then(|arg| arg.into_string().ok());
     if arg.as_deref() == Some("--render-home") {
         let Some(file) = args.next() else {
-            eprintln!("Usage: larpstation --render-home PATH [welcome|games|launch|apps|header|library|app-library|library-tile|app-library-tile|search|keyboard|settings|sound|control|music|music-idle|music-library|music-tracks|music-setup|music-connect|control-controller|control-live|control-goal|create|play|activities|hub|achievements|collections|gallery|welcome-hub|welcome-open|welcome-edit|showcase|displays]");
+            eprintln!("Usage: larpstation --render-home PATH [welcome|games|launch|apps|header|library|app-library|library-tile|app-library-tile|search|keyboard|settings|sound|control|music|music-app|music-stream|music-idle|music-library|music-tracks|music-setup|music-connect|control-controller|control-live|control-goal|create|play|activities|hub|achievements|collections|gallery|welcome-hub|welcome-open|welcome-edit|showcase|displays]");
             std::process::exit(2);
         };
         let view = args.next();

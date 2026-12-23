@@ -341,7 +341,24 @@ Opening another panel or closing the dock cancels an unfinished move.
 - During a Steam game, Control Center can show cached achievement counts.
   Steam controls when these become available.
 
-## Spotify in Control Center
+## Music in Control Center
+
+**Control Center → Music** follows the active player. When another app plays
+audio, the left pane shows its name, available track details and controls.
+The accent comes from the app icon when possible. If the app has no media
+controls, LarpStation can still adjust its individual audio stream through
+PulseAudio or PipeWire's PulseAudio service. Use minus and plus for 5% steps
+and the speaker button to mute or unmute that stream. The system volume
+stays unchanged. An app that keeps a silent audio stream open may still
+appear active.
+
+When playback stops, Music defaults to Spotify. The right column keeps
+Spotify playlists available while you control another app. **Your playlists**
+shows up to five entries from your connected library or the Spotify desktop
+player if it shares playlists over MPRIS. Otherwise, **Spotify picks** offers
+public playlists that open in the app or web player.
+
+### Spotify playback
 
 Select **Control Center → Music → Open Spotify** to open or focus the
 Spotify desktop app. If it isn't installed, **Web player** opens Spotify in
@@ -354,7 +371,7 @@ and return to **Music** for track details and playback controls. The panel
 follows the player's reported playback state. An empty queue says nothing
 about your account login. Browser controls depend on what the browser exposes.
 
-### Optional in-panel playlists
+### Connecting a personal library
 
 If you already connected a library, choose **Your Library** to browse it.
 If your installation includes a Spotify app ID, choose **Your Library →
@@ -408,14 +425,17 @@ revoke authorization at Spotify.
 | Left or Right on the bar | Seek 10 seconds backward or forward |
 | Up from the bar | Focus the main Spotify button or Your Library |
 | Left or Right on the top row | Switch between the two actions |
-| Down | Return toward playback |
+| Down from the top row or timeline | Return toward playback |
+| Down from playback or Right past the last button | Focus the playlist column |
+| Up or Down in playlists | Browse playlists |
+| Left in playlists | Return to the player |
 | Back | Return to the dock or the Now Playing card |
 
 The panel skips unavailable controls. Repeat cycles through off, all and one.
-Click the timeline to jump to a position. Other media players retain previous, play/pause
-and next through playerctl when no Spotify track is available.
+Click the timeline to jump to a position. Other media players use playerctl for previous,
+play/pause and next.
 
-Home and game theme music fade out while Spotify plays. Game audio and system
+Home and game theme music fade out during detected playback. Game audio and system
 effects keep their own levels. The player reads metadata from the session
 media interface. It loads local covers or requests a Spotify image by ID from
 `i.scdn.co` while Control Center is open. Covers stay in memory. When a cover

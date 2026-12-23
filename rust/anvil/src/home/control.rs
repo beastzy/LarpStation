@@ -597,6 +597,7 @@ impl Home {
         if panel == Panel::Notifications {
             self.notifications_unread = false;
         }
+        if panel == Panel::Music { self.spotify_library.preview_playlists(); }
         self.control_panel = Some(panel);
         self.control_parent = None;
         self.control_row = if panel == Panel::Music { self.first_music_button() } else { 0 };
