@@ -1,4 +1,5 @@
-//! Speak to the signed-in desktop client only. Never activate Spotify on login.
+//! Observe the Spotify desktop player without starting it. MPRIS reports
+//! playback capabilities, not whether the user is signed into an account.
 use super::{Media, Request};
 use gio::{
     glib::{self, variant::ObjectPath, Variant},
@@ -12,6 +13,12 @@ const PATH: &str = "/org/mpris/MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
 const PROPS: &str = "org.freedesktop.DBus.Properties";
 type Fields = HashMap<String, Variant>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::home) struct Player {
+    pub playing: bool,
+    pub can_toggle: bool,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::home) struct Track {
@@ -76,7 +83,7 @@ fn image_key(url: &str) -> Option<String> {
     (matches!(key.len(), 40 | 64) && key.bytes().all(|b| b.is_ascii_hexdigit())).then(|| key.into())
 }
 
-fn parse(fields: Fields) -> Option<Media> {
+fn parse(fields: &Fields) -> Option<Media> {
     let meta = fields.get("Metadata")?.get::<Fields>()?;
     let playing = match fields.get("PlaybackStatus")?.str()? {
         "Playing" => true,
@@ -136,9 +143,19 @@ fn parse(fields: Fields) -> Option<Media> {
     })
 }
 
-pub(super) fn read(bus: &DBusConnection) -> Option<Media> {
+// A stopped player often sends no Metadata at all. Keep it available and
+// let the music mixer follow PlaybackStatus even between track updates.
+fn snapshot(fields: Fields) -> (Player, Option<Media>) {
+    let playing = fields.get("PlaybackStatus").and_then(Variant::str) == Some("Playing");
+    let flag = |key: &str| fields.get(key).and_then(Variant::get::<bool>);
+    let can_toggle =
+        flag("CanControl") != Some(false) && flag(if playing { "CanPause" } else { "CanPlay" }) == Some(true);
+    (Player { playing, can_toggle }, parse(&fields))
+}
+
+pub(super) fn read(bus: &DBusConnection) -> Option<(Player, Option<Media>)> {
     let response = call(bus, PROPS, "GetAll", Some((PLAYER,).to_variant()))?;
-    parse(response.get::<(Fields,)>()?.0)
+    Some(snapshot(response.get::<(Fields,)>()?.0))
 }
 
 // While the dock is closed, follow playback changes without polling or
@@ -188,6 +205,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn metadata_is_optional_and_controls_respect_the_player() {
+        let mut fields = Fields::from([
+            ("PlaybackStatus".into(), "Playing".to_variant()),
+            ("CanPause".into(), true.to_variant()),
+        ]);
+        let (player, media) = snapshot(fields.clone());
+        assert!(player.playing && player.can_toggle && media.is_none());
+        fields.insert("CanControl".into(), false.to_variant());
+        assert!(!snapshot(fields.clone()).0.can_toggle);
+        fields.insert("PlaybackStatus".into(), "Stopped".to_variant());
+        fields.insert("CanControl".into(), true.to_variant());
+        assert_eq!(snapshot(fields), (Player::default(), None));
+    }
+
+    #[test]
     fn artwork_only_accepts_spotify_image_ids() {
         let key = "c".repeat(40);
         for host in ["i.scdn.co", "open.spotify.com"] {
@@ -224,7 +256,13 @@ mod tests {
             )
         };
         assert!(refreshed());
-        let media = read(&bus).unwrap();
+        let (idle, media) = read(&bus).unwrap();
+        assert!(idle.can_toggle && !idle.playing && media.is_none());
+        perform(&bus, Action::Toggle).unwrap();
+        assert!(refreshed(), "the first song must wake the panel");
+        let (player, media) = read(&bus).unwrap();
+        assert!(player.playing);
+        let media = media.unwrap();
         assert_eq!(media.artist, "Artist, Guest");
         assert_eq!(media.title, "Private session");
         let track = media.spotify.unwrap();

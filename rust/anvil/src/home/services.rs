@@ -326,7 +326,7 @@ fn perform(request: Request, watch: &mut bool, bus: Option<&gio::DBusConnection>
 }
 
 enum Update {
-    Playing(bool),
+    Player(Option<spotify::Player>),
     Cover(String, cairo::ImageSurfaceDataOwned),
     Snapshot(Snapshot, Option<cairo::ImageSurfaceDataOwned>),
     Error(&'static str),
@@ -359,7 +359,7 @@ fn watch(
     let (art, jobs) = mpsc::channel();
     let sender = updates.clone();
     thread::spawn(move || covers(jobs, sender));
-    let mut playing = false;
+    let mut player = None;
     let mut active = false;
     let mut cached = Snapshot::default();
     let mut reset_attempts = if reset_volume { 11 } else { 0 };
@@ -414,11 +414,11 @@ fn watch(
             reset_at = Instant::now() + Duration::from_millis(if reset_attempts > 6 { 150 } else { 750 });
         }
         if !active && !refresh { continue; }
-        let spotify = bus.as_ref().and_then(spotify::read);
-        let now_playing = spotify.as_ref().is_some_and(|track| track.playing);
-        if playing != now_playing {
-            playing = now_playing;
-            if updates.send(Update::Playing(playing)).is_err() { break; }
+        let (current, spotify) = bus.as_ref().and_then(spotify::read)
+            .map_or((None,None), |(status,track)| (Some(status),track));
+        if player != current {
+            player = current;
+            if updates.send(Update::Player(player)).is_err() { break; }
         }
         if !active { continue; }
         let snapshot = Snapshot {
@@ -444,9 +444,11 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg(update) = event {
             match update {
-                Update::Playing(playing) => {
-                    state.home.spotify_playing = playing;
+                Update::Player(player) => {
+                    state.home.spotify_player = player;
                     state.home.sync_music();
+                    state.home.refresh_music_focus(false);
+                    if state.home.control_open() { state.home.changed(); }
                 }
                 Update::Cover(key, cover) => {
                     if state.home.services.media.as_ref().and_then(Media::cover_key) == Some(&key) {

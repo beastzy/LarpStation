@@ -343,15 +343,16 @@ Opening another panel or closing the dock cancels an unfinished move.
 
 ## Spotify in Control Center
 
-Select **Control Center → Music → Sign in with Spotify**. This opens or
-focuses the Spotify desktop app. If it isn't installed, LarpStation opens
-the Spotify web player in your default browser. Sign in there and choose
-a playlist. If you're already signed in, you can start listening right away.
+Select **Control Center → Music → Open Spotify** to open or focus the
+Spotify desktop app. If it isn't installed, **Web player** opens Spotify in
+your default browser. Use your existing session or sign in there if prompted.
 No developer setup is required.
 
-Press Guide and select **Music** to control playback. When a track is
-active, **Open Spotify** or **Web player** takes you back to Spotify.
-Browser playback controls depend on the media controls your browser exposes.
+When the desktop player responds without a track, Music shows **Spotify is
+open**. Select **Play** if available, or pick a song in Spotify. Press Guide
+and return to **Music** for track details and playback controls. The panel
+follows the player's reported playback state. An empty queue says nothing
+about your account login. Browser controls depend on what the browser exposes.
 
 ### Optional in-panel playlists
 

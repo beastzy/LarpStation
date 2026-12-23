@@ -267,7 +267,7 @@ pub struct Home {
     control_message: Option<String>,
     services: services::Snapshot,
     album_cover: Option<ImageSurface>,
-    spotify_playing: bool,
+    spotify_player: Option<services::spotify::Player>,
     spotify_library: spotify_library::Library,
     service_requests: Option<Sender<services::Request>>,
     pub(crate) running_games: HashSet<String>,
@@ -417,7 +417,7 @@ impl Home {
             control_message: None,
             services: services::Snapshot::default(),
             album_cover: None,
-            spotify_playing: false,
+            spotify_player: None,
             spotify_library: Default::default(),
             service_requests: None,
             running_games: HashSet::new(),
@@ -1172,7 +1172,7 @@ impl Home {
     fn sync_music(&mut self) {
         self.sync_theme(false);
         if let Some(audio) = &self.audio {
-            let factor = if self.spotify_playing || !self.audio_active || !self.visible || self.launch.is_some() {
+            let factor = if self.spotify_player.is_some_and(|player| player.playing) || !self.audio_active || !self.visible || self.launch.is_some() {
                 0.0
             } else if self.control_open() {
                 0.45
@@ -1948,6 +1948,9 @@ impl Home {
         match view {
             "music" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" => {
                 self.game = usize::from(!self.games.is_empty());
+                if view == "music-idle" {
+                    self.spotify_player = Some(services::spotify::Player { playing: false, can_toggle: true });
+                }
                 self.preview_music(view == "music");
                 self.preview_spotify_library(view);
             }

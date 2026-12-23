@@ -18,6 +18,8 @@ class Spotify(dbus.service.Object):
     @dbus.service.method(PROPS, in_signature="s", out_signature="a{sv}")
     def GetAll(self, interface):
         assert interface == PLAYER
+        if not calls:
+            return {"PlaybackStatus": "Stopped", "CanPlay": True, "CanControl": True}
         return {
             "PlaybackStatus": "Playing",
             "Position": dbus.Int64(34_000_000),
@@ -42,7 +44,7 @@ class Spotify(dbus.service.Object):
     @dbus.service.method(PLAYER)
     def PlayPause(self):
         calls.append("play-pause")
-        self.PropertiesChanged(PLAYER, {"PlaybackStatus": "Paused"}, [])
+        self.PropertiesChanged(PLAYER, {"PlaybackStatus": "Playing" if len(calls) == 1 else "Paused"}, [])
 
     @dbus.service.method(PLAYER)
     def Previous(self):
@@ -79,7 +81,7 @@ def run(address):
         if child.poll() is None:
             child.kill()
         assert child.wait() == 0
-    assert calls == ["play-pause", "previous", "next", ("Shuffle", True),
+    assert calls == ["play-pause", "play-pause", "previous", "next", ("Shuffle", True),
                      ("LoopStatus", "Playlist"), ("position", 44_000_000)], calls
     player.remove_from_connection()
 

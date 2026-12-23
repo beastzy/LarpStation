@@ -37,17 +37,6 @@ fn frame(layout: Layout) -> (f64, f64, f64) {
     )
 }
 
-fn button(index: usize, empty: bool) -> Rect {
-    match index {
-        PRIMARY if empty => Rect(574., 441., 453., 94.),
-        SECONDARY if empty => Rect(1060., 441., 348., 94.),
-        PRIMARY => Rect(688., 43., 375., 78.),
-        SECONDARY => Rect(1100., 43., 336., 78.),
-        SEEK => Rect(LEFT - 12., BAR - 34., SPAN + 24., 68.),
-        _ => Rect(MID + (index as f64 - 2.) * 162. - 64., CY - 64., 128., 128.),
-    }
-}
-
 fn clock(t: u64) -> String {
     format!("{}:{:02}", t / 60, t % 60)
 }
@@ -128,12 +117,35 @@ impl Home {
         self.services.media.as_ref()?.spotify.as_ref()
     }
 
+    fn music_button(&self, index: usize) -> Rect {
+        let empty = self.services.media.is_none();
+        if empty && self.music_enabled(PLAY) {
+            match index {
+                PLAY => return Rect(LEFT, 441., 190., 94.),
+                PRIMARY => return Rect(794., 441., 323., 94.),
+                SECONDARY => return Rect(1147., 441., 289., 94.),
+                _ => (),
+            }
+        }
+        match index {
+            PRIMARY if empty => Rect(574., 441., 453., 94.),
+            SECONDARY if empty => Rect(1060., 441., 348., 94.),
+            PRIMARY => Rect(688., 43., 375., 78.),
+            SECONDARY => Rect(1100., 43., 336., 78.),
+            SEEK => Rect(LEFT - 12., BAR - 34., SPAN + 24., 68.),
+            _ => Rect(MID + (index as f64 - 2.) * 162. - 64., CY - 64., 128., 128.),
+        }
+    }
+
     fn music_enabled(&self, index: usize) -> bool {
         if matches!(index, PRIMARY | SECONDARY) {
             return true;
         }
+        if self.services.media.is_none() {
+            return index == PLAY && self.spotify_player.is_some_and(|p| p.can_toggle);
+        }
         let Some(track) = self.spotify_track() else {
-            return self.services.media.is_some() && matches!(index, PREV | PLAY | NEXT);
+            return matches!(index, PREV | PLAY | NEXT);
         };
         match index {
             SHUFFLE => track.shuffle.is_some(),
@@ -173,7 +185,7 @@ impl Home {
             return self.click_library_panel(x, y);
         }
         for i in 0..=SECONDARY {
-            if self.music_enabled(i) && button(i, self.services.media.is_none()).contains(x, y) {
+            if self.music_enabled(i) && self.music_button(i).contains(x, y) {
                 self.control_row = i;
                 self.control_message = None;
                 self.changed();
@@ -211,6 +223,10 @@ impl Home {
         let index = self.control_row;
         self.control_message = None;
         match sym {
+            Keysym::Right if index == PLAY && self.services.media.is_none() => self.control_row = PRIMARY,
+            Keysym::Left if index == PRIMARY && self.services.media.is_none() && self.music_enabled(PLAY) => {
+                self.control_row = PLAY
+            }
             Keysym::Right if index == PRIMARY => self.control_row = SECONDARY,
             Keysym::Left if index == SECONDARY => self.control_row = PRIMARY,
             Keysym::Return | Keysym::KP_Enter | Keysym::space if index >= PRIMARY => {
@@ -265,6 +281,8 @@ impl Home {
                         _ => return HomeAction::None,
                     };
                     self.send_service(Request::Spotify(action));
+                } else if self.services.media.is_none() && index == PLAY {
+                    self.send_service(Request::Spotify(Action::Toggle));
                 } else if let Some(track) = &self.services.media {
                     let action = ["previous", "play-pause", "next"][index - 1];
                     self.send_service(Request::Transport(track.player.clone(), action));
@@ -274,6 +292,43 @@ impl Home {
         }
         self.changed();
         HomeAction::None
+    }
+
+    // Missing metadata never indicates that Spotify needs a login. Only
+    // the optional Web API connection has an authorization state of its own.
+    fn music_idle_text(&self) -> (&'static str, &'static str, &'static str) {
+        match self.spotify_player {
+            Some(player) if player.playing => (
+                "Playing on Spotify",
+                "Track details aren’t available yet.",
+                "Open Spotify to see what’s playing.",
+            ),
+            Some(player) if player.can_toggle => (
+                "Spotify is open",
+                "Press Play to start listening,",
+                "or choose a playlist in Spotify.",
+            ),
+            Some(_) => (
+                "Spotify is open",
+                "Choose a track in Spotify.",
+                "Playback controls will appear here.",
+            ),
+            None if self.spotify_library.configured() => (
+                "Listen on Spotify",
+                "Browse playlists here or open Spotify",
+                "to choose what to play.",
+            ),
+            None if self.spotify_app().is_some() => (
+                "Listen on Spotify",
+                "Pick a song or playlist in Spotify.",
+                "Press Guide to control playback here.",
+            ),
+            None => (
+                "Listen on Spotify",
+                "Browse your playlists and play music",
+                "in the Spotify web player.",
+            ),
+        }
     }
 
     pub(super) fn paint_music(&self, cr: &Context, layout: Layout) -> Result<(), Error> {
@@ -310,20 +365,18 @@ impl Home {
         let configured = self.spotify_library.configured();
         let (primary, secondary) = if configured {
             ("Your Library", self.spotify_destination())
-        } else if media.is_none() {
-            ("Sign in with Spotify", "Advanced")
         } else {
             (self.spotify_destination(), "Advanced")
         };
         self.music_pill(
             cr,
-            button(PRIMARY, media.is_none()),
+            self.music_button(PRIMARY),
             primary,
             self.control_row == PRIMARY,
         )?;
         self.music_pill(
             cr,
-            button(SECONDARY, media.is_none()),
+            self.music_button(SECONDARY),
             secondary,
             self.control_row == SECONDARY,
         )?;
@@ -452,27 +505,21 @@ impl Home {
                 WHITE,
             );
         } else {
-            label(
-                cr,
-                "Listen on Spotify",
-                (LEFT, 258.),
-                64.,
-                750,
-                WHITE,
-                Align::Left,
-            );
-            let (first, second) = if configured {
-                ("Browse playlists here or open Spotify", "to choose what to play.")
-            } else if self.spotify_app().is_some() {
-                (
-                    "Sign in and pick a playlist in Spotify.",
-                    "Press Guide to control playback here.",
-                )
-            } else {
-                ("Sign in and browse your playlists", "in the Spotify web player.")
-            };
+            let (title, first, second) = self.music_idle_text();
+            label(cr, title, (LEFT, 258.), 64., 750, WHITE, Align::Left);
             label(cr, first, (LEFT, 330.), 37., 450, MUTED, Align::Left);
             label(cr, second, (LEFT, 380.), 37., 450, MUTED, Align::Left);
+            if self.music_enabled(PLAY) {
+                let text = if self.spotify_player.is_some_and(|p| p.playing) {
+                    "Pause"
+                } else {
+                    "Play"
+                };
+                self.music_pill(cr, self.music_button(PLAY), text, self.control_row == PLAY)?;
+            }
+            if let Some(error) = &self.control_message {
+                crate::home::native::ellipsized(cr, error, (LEFT, 605.), SPAN, 31., 550, 1.);
+            }
         }
         cr.restore()
     }
@@ -659,6 +706,31 @@ mod tests {
         assert_eq!(home.control_row, PRIMARY);
         assert!(matches!(home.press_music(Keysym::Return),
             HomeAction::LaunchApp(id) if id == "com.spotify.Client.desktop"));
+    }
+
+    #[test]
+    fn idle_spotify_can_play_without_a_track_and_recovers_when_it_closes() {
+        use crate::home::services::spotify::Player;
+        let mut home = Home::new_before_catalog();
+        let (tx, rx) = mpsc::channel();
+        home.service_requests = Some(tx);
+        home.spotify_player = Some(Player {
+            playing: false,
+            can_toggle: true,
+        });
+        home.preview_music(false);
+        assert_eq!(home.music_idle_text().0, "Spotify is open");
+        assert_eq!(home.control_row, PLAY);
+        home.press_music(Keysym::Right);
+        assert_eq!(home.control_row, PRIMARY);
+        home.press_music(Keysym::Left);
+        home.press_music(Keysym::Return);
+        assert!(matches!(rx.try_recv(), Ok(Request::Spotify(Action::Toggle))));
+        home.spotify_player = None;
+        home.refresh_music_focus(false);
+        assert_eq!(home.control_row, PRIMARY);
+        assert!(!home.music_enabled(PLAY));
+        assert_eq!(home.music_idle_text().0, "Listen on Spotify");
     }
 
     #[test]
