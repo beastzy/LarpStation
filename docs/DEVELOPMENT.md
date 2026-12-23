@@ -76,7 +76,10 @@ to exercise the local callback, token rotation, playlist playback and logout
 with temporary stand-ins for curl and secret-tool. It needs loopback port
 43821 free. With dbus-python, PyGObject and dbus-daemon
 installed, run `python3 tests/spotify.py PATH_TO_ANVIL_TEST_BINARY` to verify
-metadata, playback events, transport, shuffle, repeat, seeking and playlists on a private bus.
+metadata, playback events, transport, shuffle, repeat, seeking and playlist activation via MPRIS on a private bus.
+Run `PATH_TO_ANVIL_TEST_BINARY --ignored --nocapture local_spotify_metadata`
+on a desktop with a single Spotify profile and at least one cached saved
+playlist. The check only prints the number of matches and leaves playback alone.
 
 For a read-only check with a non-Spotify player already playing, run
 `PATH_TO_ANVIL_TEST_BINARY --ignored --nocapture active_desktop_player`

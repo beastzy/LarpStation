@@ -51,6 +51,10 @@ class Spotify(dbus.service.Object):
     def ActivatePlaylist(self, path):
         calls.append(("playlist", path))
 
+    @dbus.service.method(PLAYER, in_signature="s")
+    def OpenUri(self, uri):
+        calls.append(("open", uri))
+
     @dbus.service.method(PLAYER)
     def PlayPause(self):
         calls.append("play-pause")
@@ -92,7 +96,8 @@ def run(address):
             child.kill()
         assert child.wait() == 0
     assert calls == ["play-pause", "play-pause", "previous", "next", ("Shuffle", True),
-                     ("LoopStatus", "Playlist"), ("position", 44_000_000), ("playlist", "/lists/road")], calls
+                     ("LoopStatus", "Playlist"), ("position", 44_000_000), ("playlist", "/lists/road"),
+                     ("open", "spotify:playlist:37i9dQZF1DWZeKCadgRdKQ")], calls
     player.remove_from_connection()
 
 

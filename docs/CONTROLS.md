@@ -344,7 +344,7 @@ Opening another panel or closing the dock cancels an unfinished move.
 ## Music in Control Center
 
 **Control Center → Music** follows the active player. When another app plays
-audio, the left pane shows its name, available track details and controls.
+audio, the player shows its name, available track details and controls.
 The accent comes from the app icon when possible. If the app has no media
 controls, LarpStation can still adjust its individual audio stream through
 PulseAudio or PipeWire's PulseAudio service. Use minus and plus for 5% steps
@@ -352,11 +352,21 @@ and the speaker button to mute or unmute that stream. The system volume
 stays unchanged. An app that keeps a silent audio stream open may still
 appear active.
 
-When playback stops, Music defaults to Spotify. The right column keeps
-Spotify playlists available while you control another app. **Your playlists**
-shows up to five entries from your connected library or the Spotify desktop
-player if it shares playlists over MPRIS. Otherwise, **Spotify picks** offers
-public playlists that open in the app or web player.
+When playback stops, Music defaults to Spotify. Press Down from playback
+to browse playlists below the player. **Your library** entries come first.
+**Spotify picks** fill the remaining rows with public recommendations.
+Select a row to start playback while you stay in Control Center. When the
+desktop client is closed, LarpStation asks it to start minimized. **Open
+Spotify** is the separate shortcut for switching to the app.
+
+LarpStation uses a connected Spotify library, then playlists shared by the
+desktop client over MPRIS. If neither is available, it looks for saved
+playlist names and URIs in the local Spotify desktop cache. This read-only
+fallback works with a single cached profile. It skips ambiguous profiles
+and entries with missing names. Cached titles may be out of date or
+unavailable after a Spotify update. Open Spotify and let the library sync
+if a playlist is missing. Web player sign-in alone does not expose playlists
+to Control Center.
 
 ### Spotify playback
 
@@ -366,8 +376,7 @@ your default browser. Use your existing session or sign in there if prompted.
 No developer setup is required.
 
 When the desktop player responds without a track, Music shows **Spotify is
-open**. Select **Play** if available, or pick a song in Spotify. Press Guide
-and return to **Music** for track details and playback controls. The panel
+open**. Select **Play** if available, or choose a playlist below the player. The panel
 follows the player's reported playback state. An empty queue says nothing
 about your account login. Browser controls depend on what the browser exposes.
 
@@ -400,8 +409,8 @@ To remove a personal override, sign out of the library, choose **Advanced**,
 then move Up to **Use default**. This restores the installation’s default
 connection. It leaves your Spotify desktop and browser sessions alone.
 
-Spotify controls which playlists and tracks your app may read. To play from
-a playlist, you need [Spotify Premium and an active device](https://developer.spotify.com/personal/documentation/web-api/tutorials/control-playback).
+Spotify controls which playlists and tracks your app may read. Playback via
+the Web API requires [Spotify Premium and an active device](https://developer.spotify.com/personal/documentation/web-api/tutorials/control-playback).
 Start or pause a song in Spotify on that account first. Connecting your
 library does not sign the Spotify desktop app in. The transport and cover
 art below reflect local desktop playback.
@@ -426,7 +435,7 @@ revoke authorization at Spotify.
 | Up from the bar | Focus the main Spotify button or Your Library |
 | Left or Right on the top row | Switch between the two actions |
 | Down from the top row or timeline | Return toward playback |
-| Down from playback or Right past the last button | Focus the playlist column |
+| Down from playback or Right past the last button | Focus the first playlist |
 | Up or Down in playlists | Browse playlists |
 | Left in playlists | Return to the player |
 | Back | Return to the dock or the Now Playing card |

@@ -127,6 +127,7 @@ impl Snapshot {
 pub(super) enum Request {
     Watch(bool),
     RefreshSpotify,
+    CancelPlaylist,
     Spotify(spotify::Action),
     Select(Audio, String),
     Volume(Audio, String, i8),
@@ -319,7 +320,7 @@ fn perform(request: Request, watch: &mut bool, bus: Option<&gio::DBusConnection>
             *watch = active;
             return Ok(None);
         }
-        Request::RefreshSpotify => return Ok(None),
+        Request::RefreshSpotify | Request::CancelPlaylist => return Ok(None),
         Request::Spotify(action) => return bus.and_then(|b| spotify::perform(b, action))
             .map(|_| None).ok_or("Spotify could not perform this action."),
         Request::Select(kind, id) => select_device(kind, &id),
@@ -349,6 +350,7 @@ fn perform(request: Request, watch: &mut bool, bus: Option<&gio::DBusConnection>
 
 enum Update {
     Player(Option<spotify::Player>),
+    StartSpotify,
     Cover(String, cairo::ImageSurfaceDataOwned),
     Snapshot(Snapshot, Option<cairo::ImageSurfaceDataOwned>),
     Error(&'static str),
@@ -386,13 +388,18 @@ fn watch(
     let mut cached = Snapshot::default();
     let mut sources = sources::Sources::default();
     let mut playlists_at = Instant::now();
+    let mut pending_playlist: Option<(String, Option<Instant>)> = None;
     let mut reset_attempts = if reset_volume { 11 } else { 0 };
     let mut reset_at = Instant::now();
     loop {
         let timeout = if reset_attempts > 0 {
             Some(reset_at.saturating_duration_since(Instant::now()))
         } else {
-            active.then_some(Duration::from_secs(1))
+            if pending_playlist.is_some() {
+                Some(Duration::from_millis(400))
+            } else {
+                active.then_some(Duration::from_secs(1))
+            }
         };
         let request = if let Some(timeout) = timeout {
             match requests.recv_timeout(timeout) {
@@ -420,6 +427,16 @@ fn watch(
             if matches!(request, Request::Watch(true)) { opened = true; }
             seek |= matches!(request, Request::Spotify(spotify::Action::Seek(..)));
             refresh |= matches!(request, Request::RefreshSpotify | Request::Spotify(_));
+            if matches!(request, Request::CancelPlaylist) {
+                pending_playlist = None;
+                continue;
+            }
+            if let Request::Spotify(spotify::Action::OpenPlaylist(uri)) = request {
+                // Coalesce repeated presses while the desktop client is starting.
+                let deadline = pending_playlist.take().and_then(|(_, deadline)| deadline);
+                pending_playlist = Some((uri, deadline));
+                continue;
+            }
             let update = match perform(request, &mut active, bus.as_ref()) {
                 Ok(Some(volume)) => Update::Volume(volume),
                 Ok(None) => continue,
@@ -439,20 +456,33 @@ fn watch(
             }
             reset_at = Instant::now() + Duration::from_millis(if reset_attempts > 6 { 150 } else { 750 });
         }
-        if !active && !refresh { continue; }
+        if !active && !refresh && pending_playlist.is_none() { continue; }
         let (current, spotify) = bus.as_ref().and_then(spotify::read)
             .map_or((None, None), |(status, track)| (Some(status), track));
+        if let Some((uri, deadline)) = pending_playlist.take() {
+            if current.is_some() {
+                if bus.as_ref().and_then(|b| spotify::perform(b, spotify::Action::OpenPlaylist(uri))).is_none() {
+                    let _ = updates.send(Update::Error("Spotify could not play this playlist."));
+                }
+            } else if bus.is_none() || deadline.is_some_and(|end| Instant::now() >= end) {
+                let _ = updates.send(Update::Error("Spotify did not respond. Check the desktop app."));
+            } else {
+                let deadline = deadline.unwrap_or_else(|| {
+                    let _ = updates.send(Update::StartSpotify);
+                    Instant::now() + Duration::from_secs(15)
+                });
+                pending_playlist = Some((uri, Some(deadline)));
+            }
+        }
         if player != current {
+            if player.is_some() != current.is_some() { playlists_at = Instant::now(); }
             player = current;
             if updates.send(Update::Player(player)).is_err() { break; }
         }
         if !active { continue; }
-        let playlists = if player.is_none() {
-            playlists_at = Instant::now();
-            Vec::new()
-        } else if Instant::now() >= playlists_at {
+        let playlists = if Instant::now() >= playlists_at {
             playlists_at = Instant::now() + Duration::from_secs(30);
-            bus.as_ref().and_then(spotify::playlists).unwrap_or_default()
+            spotify::library(bus.as_ref().filter(|_| player.is_some()))
         } else {
             cached.playlists.clone()
         };
@@ -480,7 +510,16 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
         if let Event::Msg(update) = event {
             match update {
+                Update::StartSpotify => {
+                    // Use the compositor's client environment, including its
+                    // Wayland socket and Xwayland display, without hiding Home.
+                    let action = state.home.start_spotify_minimized();
+                    state.apply_home_action(action);
+                }
                 Update::Player(player) => {
+                    if player.is_some() && state.home.control_message.as_deref() == Some("Starting Spotify…") {
+                        state.home.control_message = None;
+                    }
                     state.home.spotify_player = player;
                     state.home.sync_music();
                     state.home.refresh_music_focus(false);

@@ -11,9 +11,9 @@ use cairo::{Context, Error, LinearGradient};
 use playlists::FIRST;
 use std::f64::consts::{PI, TAU};
 
-const WIDTH: f64 = 2180.;
-const LIBRARY_WIDTH: f64 = 1500.;
-const HEIGHT: f64 = 670.;
+const WIDTH: f64 = 1500.;
+const HEIGHT: f64 = 1150.;
+const LIBRARY_HEIGHT: f64 = 670.;
 const GREEN: (f64, f64, f64) = (0.118, 0.843, 0.376);
 const WHITE: (f64, f64, f64) = (1., 1., 1.);
 const MUTED: (f64, f64, f64) = (0.74, 0.76, 0.75);
@@ -31,11 +31,11 @@ const BAR: f64 = 349.;
 const LEFT: f64 = 574.;
 const SPAN: f64 = 844.;
 
-fn frame(layout: Layout) -> (f64, f64, f64) {
-    let scale = layout.y(1.).min(1.);
+fn frame(layout: Layout, height: f64) -> (f64, f64, f64) {
+    let scale = layout.y(1.).min(1.) * 0.95;
     (
         (DESIGN_WIDTH - WIDTH * scale) / 2.,
-        layout.y(1544.) - HEIGHT * scale,
+        layout.y(1544.) - height * scale,
         scale,
     )
 }
@@ -93,6 +93,25 @@ impl Home {
             .map(|app| app.id.as_str())
     }
 
+    pub(in crate::home) fn start_spotify_minimized(&mut self) -> HomeAction {
+        let Some(app) = self.spotify_app() else {
+            self.send_service(Request::CancelPlaylist);
+            self.control_error("Use Spotify desktop or connect Your Library to play here.");
+            return HomeAction::None;
+        };
+        let launch = match app.to_ascii_lowercase().as_str() {
+            "com.spotify.client.desktop" =>
+                HomeAction::run("flatpak", &["run", "com.spotify.Client", "--minimized"]),
+            "spotify_spotify.desktop" => HomeAction::run("snap", &["run", "spotify", "--minimized"]),
+            _ => HomeAction::run("spotify", &["--minimized"]),
+        };
+        if self.control_panel == Some(Panel::Music) {
+            self.control_message = Some("Starting Spotify…".into());
+            self.changed();
+        }
+        launch
+    }
+
     fn spotify_destination(&self) -> &'static str {
         if self.spotify_app().is_some() {
             "Open Spotify"
@@ -147,17 +166,17 @@ impl Home {
         (lift(r), lift(g), lift(b))
     }
 
-    fn panel_width(&self) -> f64 {
+    fn panel_height(&self) -> f64 {
         if self.spotify_library.open() {
-            LIBRARY_WIDTH
+            LIBRARY_HEIGHT
         } else {
-            WIDTH
+            HEIGHT
         }
     }
 
     fn music_button(&self, index: usize) -> Rect {
         if index >= FIRST {
-            return playlists::row(index - FIRST);
+            return playlists::row(index - FIRST - self.playlist_offset());
         }
         let empty = self.services.media.is_none();
         if empty && self.music_enabled(PLAY) {
@@ -217,23 +236,21 @@ impl Home {
         }
     }
 
-    pub(super) fn music_top(layout: Layout) -> f64 {
-        frame(layout).1 - 3.
+    pub(super) fn music_top(&self, layout: Layout) -> f64 {
+        frame(layout, self.panel_height()).1 - 3.
     }
 
     pub(super) fn click_music(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
-        let (ox, oy, scale) = frame(layout);
-        let (x, y) = (
-            (x - ox) / scale - (WIDTH - self.panel_width()) / 2.,
-            (y - oy) / scale,
-        );
-        if !Rect(0., 0., self.panel_width(), HEIGHT).contains(x, y) {
+        let (ox, oy, scale) = frame(layout, self.panel_height());
+        let (x, y) = ((x - ox) / scale, (y - oy) / scale);
+        if !Rect(0., 0., WIDTH, self.panel_height()).contains(x, y) {
             return self.press_panel(Keysym::Escape);
         }
         if self.spotify_library.open() {
             return self.click_library_panel(x, y);
         }
-        for i in 0..FIRST + self.playlist_count() {
+        let start = FIRST + self.playlist_offset();
+        for i in (0..FIRST).chain(start..start + playlists::VISIBLE) {
             if self.music_enabled(i) && self.music_button(i).contains(x, y) {
                 self.control_row = i;
                 self.control_message = None;
@@ -274,7 +291,7 @@ impl Home {
         if index >= FIRST {
             match sym {
                 Keysym::Left => self.control_row = self.first_music_button(),
-                Keysym::Up => self.control_row = if index == FIRST { SECONDARY } else { index - 1 },
+                Keysym::Up => self.control_row = if index == FIRST { self.first_music_button() } else { index - 1 },
                 Keysym::Down if index + 1 < FIRST + self.playlist_count() => self.control_row += 1,
                 Keysym::Return | Keysym::KP_Enter | Keysym::space => {
                     return self.activate_playlist(index - FIRST)
@@ -286,7 +303,7 @@ impl Home {
         }
         match sym {
             Keysym::Right if index == SECONDARY => self.control_row = FIRST,
-            Keysym::Down if index < SEEK => self.control_row = FIRST,
+            Keysym::Down if index < SEEK || (self.services.media.is_none() && !self.music_enabled(PLAY)) => self.control_row = FIRST,
             Keysym::Right if index == PLAY && self.services.media.is_none() => self.control_row = PRIMARY,
             Keysym::Left if index == PRIMARY && self.services.media.is_none() && self.music_enabled(PLAY) => {
                 self.control_row = PLAY
@@ -380,11 +397,11 @@ impl Home {
             Some(player) if player.can_toggle => (
                 "Spotify is open",
                 "Press Play to start listening,",
-                "or choose a playlist in Spotify.",
+                "or select a playlist below.",
             ),
             Some(_) => (
                 "Spotify is open",
-                "Choose a track in Spotify.",
+                "Select a playlist below.",
                 "Playback controls will appear here.",
             ),
             None if self.spotify_library.configured() => (
@@ -394,8 +411,8 @@ impl Home {
             ),
             None if self.spotify_app().is_some() => (
                 "Listen on Spotify",
-                "Pick a song or playlist in Spotify.",
-                "Press Guide to control playback here.",
+                "Select a playlist below.",
+                "Spotify will start in the background.",
             ),
             None => (
                 "Listen on Spotify",
@@ -406,16 +423,16 @@ impl Home {
     }
 
     pub(super) fn paint_music(&self, cr: &Context, layout: Layout) -> Result<(), Error> {
-        let (x, y, scale) = frame(layout);
+        let (x, y, scale) = frame(layout, self.panel_height());
         cr.save()?;
-        let width = self.panel_width();
-        cr.translate(x + (WIDTH - width) * scale / 2., y);
+        let height = self.panel_height();
+        cr.translate(x, y);
         cr.scale(scale, scale);
         let media = self.services.media.as_ref();
         let track = self.spotify_track();
         let branded = self.spotify_library.open() || media.is_none_or(|m| m.is_spotify());
         let accent = self.music_accent();
-        let gradient = LinearGradient::new(0., 0., width * 0.52, HEIGHT);
+        let gradient = LinearGradient::new(0., 0., WIDTH * 0.52, LIBRARY_HEIGHT);
         gradient.add_color_stop_rgb(
             0.,
             0.05 + accent.0 * 0.29,
@@ -423,7 +440,7 @@ impl Home {
             0.055 + accent.2 * 0.30,
         );
         gradient.add_color_stop_rgb(0.9, 0.067, 0.068, 0.068);
-        rounded(cr, 0., 0., width, HEIGHT, 40.);
+        rounded(cr, 0., 0., WIDTH, height, 40.);
         cr.set_source(&gradient)?;
         cr.fill_preserve()?;
         cr.set_source_rgba(1., 1., 1., 0.12);
@@ -825,6 +842,9 @@ mod tests {
         home.apps = vec![app];
         home.preview_music(false);
         assert_eq!(home.control_row, PRIMARY);
+        assert!(matches!(home.start_spotify_minimized(),
+            HomeAction::Command{program,arguments,hide_home:false}
+            if program=="flatpak" && arguments==["run", "com.spotify.Client", "--minimized"]));
         assert!(matches!(home.press_music(Keysym::Return),
             HomeAction::LaunchApp(id) if id == "com.spotify.Client.desktop"));
     }
@@ -864,14 +884,13 @@ mod tests {
         assert_eq!(home.control_row, FIRST + 1);
         home.refresh_music_focus(true);
         assert_eq!(home.control_row, FIRST + 1);
-        assert!(
-            matches!(home.press_music(Keysym::Return), HomeAction::Command{arguments,..}
-            if arguments[0]=="https://open.spotify.com/playlist/37i9dQZF1DWZeKCadgRdKQ")
-        );
-        home.press_music(Keysym::Left);
-        assert_eq!(home.control_row, PLAY);
         let (tx, rx) = mpsc::channel();
         home.service_requests = Some(tx);
+        assert!(matches!(home.press_music(Keysym::Return), HomeAction::None));
+        assert!(matches!(rx.try_recv(), Ok(Request::Spotify(Action::OpenPlaylist(uri)))
+            if uri == "spotify:playlist:37i9dQZF1DWZeKCadgRdKQ"));
+        home.press_music(Keysym::Left);
+        assert_eq!(home.control_row, PLAY);
         home.services
             .playlists
             .push(crate::home::services::spotify::Playlist {
@@ -879,10 +898,34 @@ mod tests {
                 path: "/lists/abc".into(),
             });
         let layout = Layout { height: 1500. };
-        let (x, y, s) = frame(layout);
+        let (x, y, s) = frame(layout, home.panel_height());
         let Rect(rx0, ry, _, _) = playlists::row(0);
         home.click_music(layout, x + s * (rx0 + 24.), y + s * (ry + 10.));
         assert!(matches!(rx.try_recv(),Ok(Request::Spotify(Action::Playlist(path))) if path=="/lists/abc"));
+    }
+
+    #[test]
+    fn saved_playlists_come_first_and_scroll_with_the_controller() {
+        let mut home = Home::new_before_catalog();
+        home.preview_music(false);
+        let (tx, rx) = mpsc::channel();
+        home.service_requests = Some(tx);
+        let path = "spotify:playlist:1234567890123456789012";
+        home.services.playlists = vec![crate::home::services::spotify::Playlist {
+            title: "My playlist".into(), path: path.into()
+        }; 7];
+        for _ in 0..8 { home.press_music(Keysym::Down); }
+        assert_eq!(home.control_row, FIRST + 6);
+        assert_eq!(home.playlist_offset(), 2);
+        assert!(matches!(home.press_music(Keysym::Return), HomeAction::None));
+        assert!(matches!(rx.try_recv(),Ok(Request::Spotify(Action::OpenPlaylist(uri))) if uri == path));
+        home.services.playlists.truncate(1);
+        home.refresh_music_focus(false);
+        assert_eq!(home.playlist_offset(), 0);
+        home.press_music(Keysym::Down);
+        home.press_music(Keysym::Down);
+        home.press_music(Keysym::Return);
+        assert!(matches!(rx.try_recv(),Ok(Request::Spotify(Action::OpenPlaylist(uri))) if uri.ends_with("37i9dQZF1DXcBWIGoYBM5M")));
     }
 
     #[test]
@@ -911,7 +954,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         home.service_requests = Some(tx);
         let layout = Layout { height: 1500. };
-        let (x, y, s) = frame(layout);
+        let (x, y, s) = frame(layout, home.panel_height());
         home.click_music(layout, x + s * MID, y + s * BAR);
         assert!(matches!(
             rx.try_recv(),

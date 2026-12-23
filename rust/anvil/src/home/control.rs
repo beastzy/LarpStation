@@ -912,7 +912,7 @@ impl Home {
         } else if self.control_panel == Some(Panel::Gallery) {
             Self::gallery_rect(layout).1 - 2.0
         } else if self.control_panel == Some(Panel::Music) {
-            Self::music_top(layout)
+            self.music_top(layout)
         } else if let Some(panel) = self.control_panel {
             Card::new(layout, self.panel_rows(panel)).y - 2.0
         } else {

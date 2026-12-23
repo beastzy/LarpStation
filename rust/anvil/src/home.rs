@@ -1956,6 +1956,12 @@ impl Home {
                 if matches!(view,"music-app"|"music-stream") {
                     self.services.media = Some(services::preview_source(view=="music-stream"));
                 }
+                if view == "music" {
+                    self.services.playlists.push(services::spotify::Playlist {
+                        title: "Night Drive".into(),
+                        path: "/lists/preview".into(),
+                    });
+                }
                 self.preview_music(view == "music");
                 self.preview_spotify_library(view);
             }

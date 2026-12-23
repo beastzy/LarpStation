@@ -151,6 +151,7 @@ dependencies = [
  "bitflags 2.13.2",
  "cairo-rs",
  "chrono",
+ "crc32c",
  "fps_ticker",
  "gio",
  "gl_generator",
@@ -162,6 +163,7 @@ dependencies = [
  "serde_json",
  "smithay",
  "smithay-drm-extras",
+ "snap",
  "thiserror 1.0.69",
  "tracing",
  "tracing-subscriber",
@@ -768,6 +770,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59ed5838eebb26a2bb2e58f6d5b5316989ae9d08bab10e0e6d103e656d1b0280"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "crc32c"
+version = "0.6.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb"
+dependencies = [
+ "rustc_version",
 ]
 
 [[package]]
@@ -3256,6 +3267,12 @@ checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
 ]
+
+[[package]]
+name = "snap"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
 name = "stable_deref_trait"

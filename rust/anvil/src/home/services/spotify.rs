@@ -1,5 +1,6 @@
 //! Observe the Spotify desktop player without starting it. MPRIS reports
 //! playback capabilities, not whether the user is signed into an account.
+mod local;
 use super::{Media, Request};
 use gio::{
     glib::{self, variant::ObjectPath, Variant},
@@ -38,6 +39,7 @@ pub(in crate::home) struct Track {
 #[derive(Debug)]
 pub(in crate::home) enum Action {
     Playlist(String),
+    OpenPlaylist(String),
     Previous,
     Toggle,
     Next,
@@ -64,6 +66,12 @@ fn call(bus: &DBusConnection, interface: &str, method: &str, args: Option<Varian
 pub(super) fn perform(bus: &DBusConnection, action: Action) -> Option<()> {
     let set = |key: &str, value: Variant| call(bus, PROPS, "Set", Some((PLAYER, key, value).to_variant()));
     match action {
+        Action::OpenPlaylist(uri) => {
+            if !valid_playlist_uri(&uri) {
+                return None;
+            }
+            call(bus, PLAYER, "OpenUri", Some((uri,).to_variant()))
+        }
         Action::Playlist(id) => {
             let id = ObjectPath::try_from(id).ok()?;
             call(bus, PLAYLISTS, "ActivatePlaylist", Some((id,).to_variant()))
@@ -312,5 +320,25 @@ mod tests {
         let lists = playlists(&bus).unwrap();
         assert_eq!(lists[0].title, "Road trip");
         perform(&bus, Action::Playlist(lists[0].path.clone())).unwrap();
+        assert!(perform(&bus, Action::OpenPlaylist("file:///tmp/other".into())).is_none());
+        // Queue a selection and immediately close the panel. The worker must
+        // still send exactly one OpenUri, even if Watch(false) is batched in.
+        let (commands, inbox) = mpsc::channel();
+        let (updates, _receiver) = smithay::reexports::calloop::channel::channel();
+        commands.send(Request::Spotify(Action::OpenPlaylist(
+            "spotify:playlist:37i9dQZF1DWZeKCadgRdKQ".into(),
+        ))).unwrap();
+        commands.send(Request::Watch(false)).unwrap();
+        drop(commands);
+        super::super::watch(inbox, updates, false, None);
     }
+}
+
+fn valid_playlist_uri(uri: &str) -> bool {
+    uri.strip_prefix("spotify:playlist:")
+        .is_some_and(|id| id.len() == 22 && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+pub(super) fn library(bus: Option<&DBusConnection>) -> Vec<Playlist> {
+    bus.and_then(playlists).filter(|rows| !rows.is_empty()).unwrap_or_else(local::read)
 }
