@@ -13,7 +13,8 @@ use std::{
 
 pub(in crate::home) const REDIRECT: &str = "http://127.0.0.1:43821/callback";
 const ENCODED: &str = "http%3A%2F%2F127.0.0.1%3A43821%2Fcallback";
-const AUTH: &str = "Sign in to Spotify to browse your playlists.";
+pub(super) const AUTH: &str = "Sign in to Spotify to browse your playlists.";
+pub(super) const DENIED: &str = "Library access denied.";
 const NETWORK: &str = "Couldn’t reach Spotify. Check your connection and try again.";
 const INVALID: &str = "Couldn’t read Spotify’s response. Try again.";
 type Result<T> = std::result::Result<T, &'static str>;
@@ -259,7 +260,7 @@ impl Account {
             (200..=299, v) => Ok(v),
             (401, _) => Err(AUTH),
             (403, _) if body.is_some() => Err("Playback requires Spotify Premium and a supported device."),
-            (403, _) => Err("Access denied. Check your Spotify app’s user access and permissions."),
+            (403, _) => Err(DENIED),
             (404, _) if body.is_some() => Err("Open Spotify and start playback on a device first."),
             (404, _) => Err("Playlist unavailable. Refresh your library."),
             (429, _) => Err("Too many requests. Wait a little before trying again."),
@@ -285,10 +286,6 @@ impl Account {
         self.request(client, "me/player/play", Some(&body.to_string()))
             .map(|_| ())
     }
-}
-
-pub(super) fn needs_login(message: &str) -> bool {
-    message == AUTH
 }
 
 fn parse(data: &Value, offset: usize, tracks: bool) -> Result<Page> {

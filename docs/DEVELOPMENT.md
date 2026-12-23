@@ -76,6 +76,16 @@ with temporary stand-ins for curl and secret-tool. It needs loopback port
 installed, run `python3 tests/spotify.py PATH_TO_ANVIL_TEST_BINARY` to verify
 metadata, playback events, transport, shuffle, repeat and seeking on a private bus.
 
+Spotify defaults to the installed desktop client or the web player. To ship a
+build with an approved public OAuth client, set
+`LARPSTATION_SPOTIFY_SHARED_CLIENT_ID` when building with `./build-rust`.
+Register `http://127.0.0.1:43821/callback` for that application. The public
+ID is embedded in the binary. Never supply a secret. A saved personal Client ID
+overrides `LARPSTATION_SPOTIFY_CLIENT_ID` at runtime, which in turn overrides
+the build default. A shared login does not write the ID to a personal profile.
+See [Spotify access tiers](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers)
+before distributing a build that uses a shared app.
+
 The `launch` preview simulates a long wait with an available Steam window.
 Use `control-controller` to inspect the Controller panel. Run
 `python3 tests/game-session.py` to exercise the audio guard's mute and

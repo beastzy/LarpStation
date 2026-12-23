@@ -343,13 +343,27 @@ Opening another panel or closing the dock cancels an unfinished move.
 
 ## Spotify in Control Center
 
-Open **Control Center → Music**. Choose **Your Library** to connect your account
-and browse playlists. **Open Spotify** starts the desktop app. The playback
-panel works with an existing desktop session even without a Web API app.
+Select **Control Center → Music → Sign in with Spotify**. This opens or
+focuses the Spotify desktop app. If it isn't installed, LarpStation opens
+the Spotify web player in your default browser. Sign in there and choose
+a playlist. If you're already signed in, you can start listening right away.
+No developer setup is required.
 
-### Connect your Spotify library
+Press Guide and select **Music** to control playback. When a track is
+active, **Open Spotify** or **Web player** takes you back to Spotify.
+Browser playback controls depend on the media controls your browser exposes.
 
-1. Open **Your Library → Developer dashboard** or visit the
+### Optional in-panel playlists
+
+If you already connected a library, choose **Your Library** to browse it.
+If your installation includes a Spotify app ID, choose **Your Library →
+Sign in with Spotify** and approve access in your browser. You can always
+choose **Open Spotify** or **Web player** instead.
+
+To use your own Spotify app for playlist browsing inside Control Center,
+follow these steps.
+
+1. Open **Music → Advanced → Developer dashboard** or visit the
    [Spotify dashboard](https://developer.spotify.com/dashboard) in a browser.
    Create a personal Web API app for your account. Spotify requires Premium
    for the [personal app owner](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
@@ -358,11 +372,15 @@ panel works with an existing desktop session even without a Web API app.
    using the D-pad keypad or a physical keyboard. Never enter a client secret.
 3. Select **Sign in with Spotify**. Approve playlist access and playback
    control in the browser on this computer. Spotify handles your password.
-   Music reopens after approval. If the ID was mistyped, use **Edit Client ID**.
+   Music reopens after approval. To change the ID later, sign out and open **Advanced**.
 4. Move Up or Down through playlists. Left and Right turn pages. Select a
    playlist to see its tracks, then choose a track or move Up to **Play all**.
    Back restores your previous selection. Above the playlist list, choose
    **Refresh** or move Right to **Sign out**.
+
+To remove a personal override, sign out of the library, choose **Advanced**,
+then move Up to **Use default**. This restores the installation’s default
+connection. It leaves your Spotify desktop and browser sessions alone.
 
 Spotify controls which playlists and tracks your app may read. To play from
 a playlist, you need [Spotify Premium and an active device](https://developer.spotify.com/personal/documentation/web-api/tutorials/control-playback).
@@ -387,14 +405,13 @@ revoke authorization at Spotify.
 | Select | Activate the focused control |
 | Up from playback | Focus the progress bar if seeking is supported |
 | Left or Right on the bar | Seek 10 seconds backward or forward |
-| Up from the bar | Focus Open Spotify |
-| Left from Open Spotify | Focus Your Library |
+| Up from the bar | Focus the main Spotify button or Your Library |
+| Left or Right on the top row | Switch between the two actions |
 | Down | Return toward playback |
 | Back | Return to the dock or the Now Playing card |
 
 The panel skips unavailable controls. Repeat cycles through off, all and one.
-Click the timeline to jump to a position. If Spotify is absent, **Get Spotify**
-opens the Linux download page. Other media players retain previous, play/pause
+Click the timeline to jump to a position. Other media players retain previous, play/pause
 and next through playerctl when no Spotify track is available.
 
 Home and game theme music fade out while Spotify plays. Game audio and system

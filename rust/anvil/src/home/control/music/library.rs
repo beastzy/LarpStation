@@ -8,7 +8,8 @@ use crate::home::{
 const ACTION: Rect = Rect(1100., 43., 336., 78.);
 const REFRESH: Rect = Rect(818., 43., 248., 78.);
 const SIGN_IN: Rect = Rect(70., 435., 417., 90.);
-const EDIT: Rect = Rect(535., 435., 375., 90.);
+const EXTERNAL: Rect = Rect(530., 435., 336., 90.);
+const ADVANCED: Rect = Rect(908., 435., 310., 90.);
 const HEX: &[u8] = b"0123456789abcdef";
 const BACK_PAGE: Rect = Rect(1070., 575., 78., 68.);
 const NEXT_PAGE: Rect = Rect(1364., 575., 78., 68.);
@@ -18,6 +19,7 @@ fn key(i: usize) -> Rect {
         16 => Rect(68., 494., 430., 76.),
         17 => Rect(534., 494., 350., 76.),
         18 => Rect(920., 494., 514., 76.),
+        19 => ACTION,
         _ => Rect(
             68. + 174. * (i % 8) as f64,
             304. + 91. * (i / 8) as f64,
@@ -35,10 +37,12 @@ impl Library {
         let i = self.keypad;
         self.message = None;
         match sym {
-            Keysym::Left if i > 16 || i < 16 && i % 8 > 0 => self.keypad -= 1,
+            Keysym::Down if i == 19 => self.keypad = 7,
+            Keysym::Up if i < 8 && self.has_personal() => self.keypad = 19,
+            Keysym::Left if (17..=18).contains(&i) || i < 16 && i % 8 > 0 => self.keypad -= 1,
             Keysym::Right if (16..18).contains(&i) || i < 16 && i % 8 < 7 => self.keypad += 1,
-            Keysym::Up if i >= 16 => self.keypad = [9, 11, 14][i - 16],
-            Keysym::Up if i >= 8 => self.keypad -= 8,
+            Keysym::Up if (16..=18).contains(&i) => self.keypad = [9, 11, 14][i - 16],
+            Keysym::Up if (8..16).contains(&i) => self.keypad -= 8,
             Keysym::Down if i < 8 => self.keypad += 8,
             Keysym::Down if i < 16 => {
                 self.keypad = match i {
@@ -61,12 +65,8 @@ impl Library {
                 17 => {
                     self.draft.pop();
                 }
-                18 if valid_client(&self.draft) => {
-                    self.client = self.draft.clone();
-                    self.view = View::Connect;
-                    self.keypad = 0;
-                    self.start(Job::Login);
-                }
+                19 => self.start(Job::Reset),
+                18 if valid_client(&self.draft) => self.start(Job::PersonalLogin),
                 18 => self.message = Some("Enter the 32 characters of your public Client ID."),
                 _ if self.draft.len() < 32 => self.draft.push(HEX[i] as char),
                 _ => (),
@@ -178,7 +178,7 @@ impl Home {
         let lib = &mut self.spotify_library;
         let mut action = HomeAction::None;
         if sym == Keysym::Escape {
-            if matches!(lib.pending, Some(Job::SignOut)) {
+            if matches!(lib.pending, Some(Job::SignOut | Job::Reset)) {
                 return action;
             }
             if lib.pending.is_some() {
@@ -187,31 +187,27 @@ impl Home {
                 lib.message = None;
                 lib.view = match lib.view {
                     View::Tracks => View::Lists,
-                    View::Setup if valid_client(&lib.client) => {
-                        lib.keypad = 0;
+                    View::Setup if lib.configured() => {
+                        lib.keypad = 2;
                         View::Connect
                     }
                     _ => View::Player,
                 };
                 if !lib.open() {
-                    self.control_row = LIBRARY;
+                    self.control_row = PRIMARY;
                 }
             }
         } else if lib.pending.is_none() {
             match lib.view {
                 View::Setup => action = lib.setup_key(sym),
                 View::Connect => match sym {
-                    Keysym::Left => lib.keypad = 0,
-                    Keysym::Right => lib.keypad = 1,
-                    Keysym::Return | Keysym::KP_Enter | Keysym::space if lib.keypad == 0 => {
-                        lib.start(Job::Login)
-                    }
-                    Keysym::Return | Keysym::KP_Enter | Keysym::space => {
-                        lib.draft = lib.client.clone();
-                        lib.keypad = 17;
-                        lib.message = None;
-                        lib.view = View::Setup;
-                    }
+                    Keysym::Left => lib.keypad = lib.keypad.saturating_sub(1),
+                    Keysym::Right => lib.keypad = (lib.keypad + 1).min(2),
+                    Keysym::Return | Keysym::KP_Enter | Keysym::space => match lib.keypad {
+                        0 => lib.start(Job::Login),
+                        1 => return self.open_spotify(),
+                        _ => lib.advanced(),
+                    },
                     _ => (),
                 },
                 View::Lists | View::Tracks => lib.browse(sym),
@@ -230,14 +226,15 @@ impl Home {
         let inside = |r: Rect| r.contains(x, y);
         match lib.view {
             View::Setup => {
-                if let Some(i) = (0..19).find(|&i| inside(key(i))) {
+                if let Some(i) = (0..if lib.has_personal() { 20 } else { 19 }).find(|&i| inside(key(i))) {
                     lib.keypad = i;
                 } else {
                     return HomeAction::None;
                 }
             }
             View::Connect if inside(SIGN_IN) => lib.keypad = 0,
-            View::Connect if inside(EDIT) => lib.keypad = 1,
+            View::Connect if inside(EXTERNAL) => lib.keypad = 1,
+            View::Connect if inside(ADVANCED) => lib.keypad = 2,
             View::Tracks | View::Lists => {
                 if inside(BACK_PAGE) {
                     return self.press_library_panel(Keysym::ISO_Left_Tab);
@@ -287,15 +284,7 @@ impl Home {
         let busy = lib.pending.is_some();
         let hint = match lib.view {
             View::Setup => {
-                label(
-                    cr,
-                    "Connect your account",
-                    (425., 98.),
-                    46.,
-                    700,
-                    WHITE,
-                    Align::Left,
-                );
+                label(cr, "Advanced", (425., 98.), 46., 700, WHITE, Align::Left);
                 label(
                     cr,
                     "Create a Web API app in the developer dashboard. Register this redirect URI",
@@ -317,6 +306,9 @@ impl Home {
                     MUTED,
                     Align::Right,
                 );
+                if lib.has_personal() {
+                    self.music_pill(cr, key(19), "Use default", !busy && lib.keypad == 19)?;
+                }
                 for i in 0..19 {
                     let text = match i {
                         16 => "Developer dashboard".into(),
@@ -324,7 +316,7 @@ impl Home {
                         18 => "Sign in with Spotify".into(),
                         _ => (HEX[i] as char).to_string(),
                     };
-                    self.music_pill(cr, key(i), &text, i == lib.keypad)?;
+                    self.music_pill(cr, key(i), &text, !busy && i == lib.keypad)?;
                 }
                 "Use only the public Client ID. Never enter a client secret."
             }
@@ -349,7 +341,8 @@ impl Home {
                     Align::Left,
                 );
                 self.music_pill(cr, SIGN_IN, "Sign in with Spotify", !busy && lib.keypad == 0)?;
-                self.music_pill(cr, EDIT, "Edit Client ID", !busy && lib.keypad == 1)?;
+                self.music_pill(cr, EXTERNAL, self.spotify_destination(), !busy && lib.keypad == 1)?;
+                self.music_pill(cr, ADVANCED, "Advanced", !busy && lib.keypad == 2)?;
                 "Back to player"
             }
             View::Lists | View::Tracks => {
@@ -482,7 +475,10 @@ impl Home {
             View::Player => return Ok(()),
         };
         let status = match lib.pending {
-            Some(Job::Login) => "Finish signing in with Spotify in your browser. Back cancels.",
+            Some(Job::Reset) => "Restoring the default Spotify connection…",
+            Some(Job::Login | Job::PersonalLogin) => {
+                "Finish signing in with Spotify in your browser. Back cancels."
+            }
             Some(Job::Load { .. }) => "Loading your library…",
             Some(Job::SignOut) => "Signing out…",
             Some(Job::Play { .. }) => "Starting playback…",

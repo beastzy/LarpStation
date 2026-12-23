@@ -20,8 +20,8 @@ const PLAY: usize = 2;
 const NEXT: usize = 3;
 const REPEAT: usize = 4;
 const SEEK: usize = 5;
-const OPEN: usize = 6;
-const LIBRARY: usize = 7;
+const PRIMARY: usize = 6;
+const SECONDARY: usize = 7;
 const MID: f64 = 996.;
 const CY: f64 = 514.;
 const BAR: f64 = 349.;
@@ -39,10 +39,10 @@ fn frame(layout: Layout) -> (f64, f64, f64) {
 
 fn button(index: usize, empty: bool) -> Rect {
     match index {
-        OPEN if empty => Rect(963., 441., 345., 94.),
-        LIBRARY if empty => Rect(574., 441., 351., 94.),
-        LIBRARY => Rect(728., 43., 335., 78.),
-        OPEN => Rect(1100., 43., 336., 78.),
+        PRIMARY if empty => Rect(574., 441., 453., 94.),
+        SECONDARY if empty => Rect(1060., 441., 348., 94.),
+        PRIMARY => Rect(688., 43., 375., 78.),
+        SECONDARY => Rect(1100., 43., 336., 78.),
         SEEK => Rect(LEFT - 12., BAR - 34., SPAN + 24., 68.),
         _ => Rect(MID + (index as f64 - 2.) * 162. - 64., CY - 64., 128., 128.),
     }
@@ -101,12 +101,35 @@ impl Home {
             .map(|app| app.id.as_str())
     }
 
+    fn spotify_destination(&self) -> &'static str {
+        if self.spotify_app().is_some() {
+            "Open Spotify"
+        } else {
+            "Web player"
+        }
+    }
+
+    // Use the regular app launcher so a running desktop client is focused.
+    // Neither path needs a Web API app or collects credentials in the shell.
+    fn open_spotify(&mut self) -> HomeAction {
+        self.spotify_library.view = crate::home::spotify_library::View::Player;
+        self.control_row = self.first_music_button();
+        if let Some(id) = self.spotify_app() {
+            return HomeAction::LaunchApp(id.to_owned());
+        }
+        HomeAction::Command {
+            program: "xdg-open".into(),
+            arguments: vec!["https://open.spotify.com/".into()],
+            hide_home: true,
+        }
+    }
+
     fn spotify_track(&self) -> Option<&Track> {
         self.services.media.as_ref()?.spotify.as_ref()
     }
 
     fn music_enabled(&self, index: usize) -> bool {
-        if matches!(index, OPEN | LIBRARY) {
+        if matches!(index, PRIMARY | SECONDARY) {
             return true;
         }
         let Some(track) = self.spotify_track() else {
@@ -127,7 +150,7 @@ impl Home {
         [PLAY, NEXT, PREV, SHUFFLE, REPEAT, SEEK]
             .into_iter()
             .find(|&i| self.music_enabled(i))
-            .unwrap_or(OPEN)
+            .unwrap_or(PRIMARY)
     }
 
     pub(in crate::home) fn refresh_music_focus(&mut self, arrived: bool) {
@@ -149,7 +172,7 @@ impl Home {
         if self.spotify_library.open() {
             return self.click_library_panel(x, y);
         }
-        for i in 0..=LIBRARY {
+        for i in 0..=SECONDARY {
             if self.music_enabled(i) && button(i, self.services.media.is_none()).contains(x, y) {
                 self.control_row = i;
                 self.control_message = None;
@@ -188,14 +211,18 @@ impl Home {
         let index = self.control_row;
         self.control_message = None;
         match sym {
-            Keysym::Left if index == OPEN => self.control_row = LIBRARY,
-            Keysym::Right if index == LIBRARY => self.control_row = OPEN,
-            Keysym::Return | Keysym::KP_Enter | Keysym::space if index == LIBRARY => {
-                self.spotify_library.enter()
+            Keysym::Right if index == PRIMARY => self.control_row = SECONDARY,
+            Keysym::Left if index == SECONDARY => self.control_row = PRIMARY,
+            Keysym::Return | Keysym::KP_Enter | Keysym::space if index >= PRIMARY => {
+                match (index, self.spotify_library.configured()) {
+                    (PRIMARY, true) => self.spotify_library.enter(),
+                    (SECONDARY, false) => self.spotify_library.advanced(),
+                    _ => return self.open_spotify(),
+                }
             }
             Keysym::Up if index < SEEK && self.music_enabled(SEEK) => self.control_row = SEEK,
-            Keysym::Up => self.control_row = OPEN,
-            Keysym::Down if index == OPEN && self.music_enabled(SEEK) => self.control_row = SEEK,
+            Keysym::Up => self.control_row = PRIMARY,
+            Keysym::Down if index == PRIMARY && self.music_enabled(SEEK) => self.control_row = SEEK,
             Keysym::Down if index >= SEEK => self.control_row = self.first_music_button(),
             Keysym::Left | Keysym::Right if index == SEEK => {
                 if let Some(t) = self.spotify_track().filter(|t| t.seek) {
@@ -216,16 +243,6 @@ impl Home {
                 if let Some(i) = next {
                     self.control_row = i;
                 }
-            }
-            Keysym::Return | Keysym::KP_Enter | Keysym::space if index == OPEN => {
-                if let Some(id) = self.spotify_app() {
-                    return HomeAction::LaunchApp(id.to_owned());
-                }
-                return HomeAction::Command {
-                    program: "xdg-open".into(),
-                    arguments: vec!["https://www.spotify.com/download/linux/".into()],
-                    hide_home: true,
-                };
             }
             Keysym::Return | Keysym::KP_Enter | Keysym::space if index == SEEK => {
                 self.control_row = self.first_music_button();
@@ -290,40 +307,26 @@ impl Home {
             self.paint_library_panel(cr)?;
             return cr.restore();
         }
+        let configured = self.spotify_library.configured();
+        let (primary, secondary) = if configured {
+            ("Your Library", self.spotify_destination())
+        } else if media.is_none() {
+            ("Sign in with Spotify", "Advanced")
+        } else {
+            (self.spotify_destination(), "Advanced")
+        };
         self.music_pill(
             cr,
-            button(LIBRARY, media.is_none()),
-            "Your Library",
-            self.control_row == LIBRARY,
+            button(PRIMARY, media.is_none()),
+            primary,
+            self.control_row == PRIMARY,
         )?;
-        let Rect(bx, by, bw, bh) = button(OPEN, media.is_none());
-        let focused = self.control_row == OPEN;
-        rounded(cr, bx, by, bw, bh, bh / 2.);
-        if focused {
-            cr.set_source_rgb(GREEN.0, GREEN.1, GREEN.2);
-        } else {
-            cr.set_source_rgba(1., 1., 1., 0.11);
-        }
-        cr.fill()?;
-        let ink = if focused { (0., 0., 0.) } else { WHITE };
-        let open = if self.spotify_app().is_some() {
-            "Open Spotify"
-        } else {
-            "Get Spotify"
-        };
-        tab_label(cr, open, (bx + bw / 2. - 21., by + bh / 2.), 34., 700, ink);
-        cr.set_source_rgb(ink.0, ink.1, ink.2);
-        cr.set_line_width(4.);
-        let (ex, ey) = (bx + bw - 54., by + bh / 2.);
-        cr.move_to(ex - 11., ey + 11.);
-        cr.line_to(ex + 11., ey - 11.);
-        cr.move_to(ex - 10., ey - 11.);
-        cr.line_to(ex + 11., ey - 11.);
-        cr.line_to(ex + 11., ey + 10.);
-        cr.stroke()?;
-        if focused {
-            self.focus_ring(cr, Rect(bx - 8., by - 8., bw + 16., bh + 16.), bh / 2. + 8.)?;
-        }
+        self.music_pill(
+            cr,
+            button(SECONDARY, media.is_none()),
+            secondary,
+            self.control_row == SECONDARY,
+        )?;
         cr.save()?;
         rounded(cr, 65., 168., 440., 440., 20.);
         cr.clip();
@@ -458,24 +461,18 @@ impl Home {
                 WHITE,
                 Align::Left,
             );
-            label(
-                cr,
-                "Sign in to browse your playlists, or open",
-                (LEFT, 330.),
-                37.,
-                450,
-                MUTED,
-                Align::Left,
-            );
-            label(
-                cr,
-                "Spotify to control desktop playback.",
-                (LEFT, 380.),
-                37.,
-                450,
-                MUTED,
-                Align::Left,
-            );
+            let (first, second) = if configured {
+                ("Browse playlists here or open Spotify", "to choose what to play.")
+            } else if self.spotify_app().is_some() {
+                (
+                    "Sign in and pick a playlist in Spotify.",
+                    "Press Guide to control playback here.",
+                )
+            } else {
+                ("Sign in and browse your playlists", "in the Spotify web player.")
+            };
+            label(cr, first, (LEFT, 330.), 37., 450, MUTED, Align::Left);
+            label(cr, second, (LEFT, 380.), 37., 450, MUTED, Align::Left);
         }
         cr.restore()
     }
@@ -625,7 +622,7 @@ mod tests {
         assert!(matches!(rx.try_recv(), Ok(Request::Spotify(Action::Seek(_, 83)))));
         assert_eq!(home.live_second(), 83);
         home.press_gamepad(Keysym::Up);
-        assert_eq!(home.control_row, OPEN);
+        assert_eq!(home.control_row, PRIMARY);
         home.press_gamepad(Keysym::Down);
         home.press_gamepad(Keysym::Down);
         assert_eq!(home.control_row, PLAY);
@@ -649,7 +646,7 @@ mod tests {
         home.press_music(Keysym::Return);
         assert!(matches!(rx.try_recv(), Ok(Request::Transport(id,"previous")) if id == "browser"));
         home.press_music(Keysym::Up);
-        assert_eq!(home.control_row, OPEN);
+        assert_eq!(home.control_row, PRIMARY);
     }
 
     #[test]
@@ -659,7 +656,7 @@ mod tests {
         app.id = "com.spotify.Client.desktop".into();
         home.apps = vec![app];
         home.preview_music(false);
-        assert_eq!(home.control_row, OPEN);
+        assert_eq!(home.control_row, PRIMARY);
         assert!(matches!(home.press_music(Keysym::Return),
             HomeAction::LaunchApp(id) if id == "com.spotify.Client.desktop"));
     }
@@ -685,6 +682,6 @@ mod tests {
         home.press_music(Keysym::Right);
         assert_eq!(home.control_row, REPEAT);
         home.press_music(Keysym::Up);
-        assert_eq!(home.control_row, OPEN);
+        assert_eq!(home.control_row, PRIMARY);
     }
 }

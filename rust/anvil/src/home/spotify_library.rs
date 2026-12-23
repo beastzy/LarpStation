@@ -40,6 +40,8 @@ pub(super) struct Page {
 #[derive(Debug, Clone)]
 pub(super) enum Request {
     Login,
+    PersonalLogin,
+    Reset,
     SignOut,
     Load { id: String, offset: usize },
     Play { id: String, position: Option<usize> },
@@ -48,6 +50,7 @@ enum Reply {
     Browser(String),
     LoggedIn,
     SignedOut,
+    Reset,
     Loaded(Page),
     Playing,
     Error(&'static str),
@@ -56,7 +59,9 @@ enum Reply {
 #[derive(Default, Debug)]
 pub(super) struct Library {
     pub view: View,
-    pub client: String,
+    // Personal overrides are separate from a distributor's public OAuth ID.
+    personal: String,
+    shared: String,
     pub draft: String,
     pub keypad: usize,
     pub lists: Page,
@@ -75,6 +80,32 @@ pub(super) fn valid_client(s: &str) -> bool {
 }
 
 impl Library {
+    fn configure(&mut self, personal: &str, shared: &str) {
+        self.personal = personal.trim().to_owned();
+        self.shared = shared.trim().to_owned();
+        if !valid_client(&self.personal) {
+            self.personal.clear();
+        }
+        if !valid_client(&self.shared) {
+            self.shared.clear();
+        }
+    }
+
+    pub fn configured(&self) -> bool {
+        self.has_personal() || !self.shared.is_empty()
+    }
+
+    pub fn has_personal(&self) -> bool {
+        !self.personal.is_empty()
+    }
+
+    pub fn advanced(&mut self) {
+        self.view = View::Setup;
+        self.message = None;
+        self.draft.clone_from(&self.personal);
+        self.keypad = if self.has_personal() { 17 } else { 0 };
+    }
+
     pub fn open(&self) -> bool {
         self.view != View::Player
     }
@@ -82,8 +113,13 @@ impl Library {
         if self.pending.is_some() {
             return;
         }
-        if !valid_client(&self.client) {
-            self.view = View::Setup;
+        let client = match req {
+            Request::PersonalLogin => &self.draft,
+            _ if self.has_personal() => &self.personal,
+            _ => &self.shared,
+        };
+        if !valid_client(client) {
+            self.view = View::Player;
             return;
         }
         let id = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
@@ -91,7 +127,7 @@ impl Library {
         if self
             .tx
             .as_ref()
-            .is_some_and(|tx| tx.send((id, self.client.clone(), req.clone())).is_ok())
+            .is_some_and(|tx| tx.send((id, client.clone(), req.clone())).is_ok())
         {
             self.pending = Some(req);
         } else {
@@ -125,8 +161,8 @@ impl Library {
     }
     pub fn enter(&mut self) {
         self.message = None;
-        if !valid_client(&self.client) {
-            self.view = View::Setup;
+        if !self.configured() {
+            self.view = View::Player;
         } else if self.connected {
             self.view = View::Lists;
         } else {
@@ -142,9 +178,20 @@ impl Library {
         self.message = None;
         match reply {
             Reply::LoggedIn => {
+                if matches!(req, Some(Request::PersonalLogin)) {
+                    self.personal = std::mem::take(&mut self.draft);
+                }
                 self.connected = true;
                 self.view = View::Lists;
                 self.load(String::new(), 0);
+            }
+            Reply::Reset => {
+                self.personal.clear();
+                self.draft.clear();
+                self.lists = Page::default();
+                self.tracks = Page::default();
+                self.connected = false;
+                self.view = View::Player;
             }
             Reply::SignedOut => {
                 self.lists = Page::default();
@@ -171,14 +218,24 @@ impl Library {
             }
             Reply::Playing => self.message = Some("Playing on your active Spotify device."),
             Reply::Error(msg) => {
-                if api::needs_login(msg) {
+                if matches!(req, Some(Request::PersonalLogin)) {
+                    self.view = View::Setup;
+                } else if msg == api::AUTH
+                    || msg == api::DENIED
+                        && matches!(req, Some(Request::Load { ref id, .. }) if id.is_empty())
+                {
                     self.lists = Page::default();
                     self.tracks = Page::default();
                     self.connected = false;
                     self.view = View::Connect;
                     self.keypad = 0;
                 }
-                self.message = Some(msg);
+                self.message = if msg == api::DENIED {
+                    self.keypad = 1;
+                    Some("Spotify denied library access. Open Spotify to browse there.")
+                } else {
+                    Some(msg)
+                };
             }
             Reply::Browser(_) => unreachable!(),
         }
@@ -190,13 +247,16 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
         return;
     }
     let file = gio::glib::user_config_dir().join("larpstation/spotify-client-id");
-    let client = fs::read_to_string(&file)
+    let personal = fs::read_to_string(&file).unwrap_or_default();
+    let shared = std::env::var("LARPSTATION_SPOTIFY_CLIENT_ID")
         .ok()
-        .or_else(|| std::env::var("LARPSTATION_SPOTIFY_CLIENT_ID").ok())
-        .unwrap_or_default();
-    if valid_client(client.trim()) {
-        state.home.spotify_library.client = client.trim().to_owned();
-    }
+        .filter(|id| valid_client(id.trim()))
+        .unwrap_or_else(|| {
+            option_env!("LARPSTATION_SPOTIFY_SHARED_CLIENT_ID")
+                .unwrap_or_default()
+                .into()
+        });
+    state.home.spotify_library.configure(&personal, &shared);
     let (tx, rx) = mpsc::channel::<(u64, String, Request)>();
     let (send, receive) = channel::<(u64, Reply, bool)>();
     if state
@@ -218,7 +278,7 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                 return;
             }
             let return_from_browser = matches!(reply, Reply::LoggedIn)
-                || matches!(lib.pending, Some(Request::Login))
+                || matches!(lib.pending, Some(Request::Login | Request::PersonalLogin))
                     && matches!(reply, Reply::Error("Spotify sign-in cancelled."));
             lib.complete(reply, saved);
             if return_from_browser && state.home.launch.is_none() {
@@ -245,14 +305,21 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                 continue;
             }
             let result = match req {
-                Request::Login => {
+                Request::Reset => account.disconnect().and_then(|_| match fs::remove_file(&file) {
+                    Ok(()) => Ok(Reply::Reset),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Reply::Reset),
+                    Err(_) => Err("Couldn’t remove personal settings. Check file permissions."),
+                }),
+                Request::Login | Request::PersonalLogin => {
+                    let personal = matches!(req, Request::PersonalLogin);
                     let open = |url| {
                         let _ = send.send((id, Reply::Browser(url), false));
                     };
                     account.connect(&client, open, cancelled).map(|_| {
-                        if fs::create_dir_all(file.parent().unwrap())
-                            .and_then(|_| fs::write(&file, &client))
-                            .is_err()
+                        if personal
+                            && fs::create_dir_all(file.parent().unwrap())
+                                .and_then(|_| fs::write(&file, &client))
+                                .is_err()
                         {
                             tracing::warn!("Could not save the Spotify Client ID");
                         }
@@ -280,16 +347,84 @@ mod tests {
     use super::*;
     use crate::home::{Home, Keysym};
 
-    #[test]
-    fn controller_setup_paging_play_and_back() {
+    fn music() -> Home {
         let mut home = Home::new_before_catalog();
         home.intro.done = true;
         home.swap_confirm = false;
+        home.apps.clear();
         home.toggle_control();
         home.preview_music(false);
+        home
+    }
+
+    #[test]
+    fn default_sign_in_uses_the_web_player_without_an_api_request() {
+        let mut home = music();
         let (tx, rx) = mpsc::channel();
         home.spotify_library.tx = Some(tx);
-        for key in [Keysym::Left, Keysym::Return] {
+        assert!(matches!(home.press_gamepad(Keysym::Return),
+            HomeAction::Command {program,arguments,hide_home:true}
+            if program=="xdg-open" && arguments==["https://open.spotify.com/"]));
+        assert_eq!(home.spotify_library.view, View::Player);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn shared_sign_in_does_not_request_or_save_a_personal_id() {
+        let mut home = music();
+        let (tx, rx) = mpsc::channel();
+        home.spotify_library.tx = Some(tx);
+        let shared = "b".repeat(32);
+        home.spotify_library.configure("invalid", &shared);
+        home.press_gamepad(Keysym::Return);
+        assert!(matches!(rx.try_recv(),Ok((_,id, Request::Load{..})) if id==shared));
+        home.spotify_library.complete(Reply::Error(api::AUTH), false);
+        assert_eq!(home.spotify_library.view, View::Connect);
+        home.press_gamepad(Keysym::Return);
+        assert!(matches!(rx.try_recv(),Ok((_,id, Request::Login)) if id==shared));
+        home.spotify_library.complete(Reply::LoggedIn, true);
+        assert!(!home.spotify_library.has_personal());
+        assert!(matches!(rx.try_recv(),Ok((_,id, Request::Load{..})) if id==shared));
+        home.spotify_library.complete(Reply::Error(api::DENIED), true);
+        assert_eq!(home.spotify_library.view, View::Connect);
+        assert_eq!(home.spotify_library.keypad, 1);
+        assert!(matches!(
+            home.press_gamepad(Keysym::Return),
+            HomeAction::Command { .. }
+        ));
+        assert_eq!(home.spotify_library.view, View::Player);
+    }
+
+    #[test]
+    fn personal_override_can_be_removed_from_advanced() {
+        let mut home = music();
+        let (tx, rx) = mpsc::channel();
+        home.spotify_library.tx = Some(tx);
+        let personal = "c".repeat(32);
+        home.spotify_library.configure(&personal, "");
+        home.press_gamepad(Keysym::Return);
+        assert!(matches!(rx.try_recv(),Ok((_,id,Request::Load{..})) if id==personal));
+        home.spotify_library.complete(Reply::Error(api::AUTH), false);
+        for key in [Keysym::Right, Keysym::Right, Keysym::Return] {
+            home.press_gamepad(key);
+        }
+        assert_eq!(home.spotify_library.view, View::Setup);
+        assert_eq!(home.spotify_library.draft, personal);
+        for key in [Keysym::Up, Keysym::Up, Keysym::Up, Keysym::Return] {
+            home.press_gamepad(key);
+        }
+        assert!(matches!(rx.try_recv(),Ok((_,id,Request::Reset)) if id==personal));
+        home.spotify_library.complete(Reply::Reset, false);
+        assert_eq!(home.spotify_library.view, View::Player);
+        assert!(!home.spotify_library.configured());
+    }
+
+    #[test]
+    fn controller_setup_paging_play_and_back() {
+        let mut home = music();
+        let (tx, rx) = mpsc::channel();
+        home.spotify_library.tx = Some(tx);
+        for key in [Keysym::Right, Keysym::Return] {
             home.press_gamepad(key);
         }
         assert_eq!(home.spotify_library.view, View::Setup);
@@ -299,7 +434,7 @@ mod tests {
         }
         home.press_gamepad(Keysym::Return);
         let (_, client, req) = rx.try_recv().unwrap();
-        assert!(matches!(req, Request::Login));
+        assert!(matches!(req, Request::PersonalLogin));
         assert_eq!(client, "1".repeat(32));
         home.spotify_library.complete(Reply::LoggedIn, true);
         assert!(matches!(
@@ -365,7 +500,7 @@ mod tests {
     fn cancelled_load_cannot_replace_new_view() {
         let (tx, rx) = mpsc::channel();
         let mut lib = Library {
-            client: "a".repeat(32),
+            shared: "a".repeat(32),
             tx: Some(tx),
             ..Default::default()
         };
