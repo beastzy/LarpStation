@@ -1,4 +1,5 @@
 //! Controller and pointer share a single layout in panel coordinates.
+mod library;
 use super::{Home, HomeAction, Keysym, Layout, Panel, Rect, Request, DESIGN_WIDTH};
 use crate::home::{
     native::{label, short_label, tab_label, Align},
@@ -20,6 +21,7 @@ const NEXT: usize = 3;
 const REPEAT: usize = 4;
 const SEEK: usize = 5;
 const OPEN: usize = 6;
+const LIBRARY: usize = 7;
 const MID: f64 = 996.;
 const CY: f64 = 514.;
 const BAR: f64 = 349.;
@@ -37,7 +39,9 @@ fn frame(layout: Layout) -> (f64, f64, f64) {
 
 fn button(index: usize, empty: bool) -> Rect {
     match index {
-        OPEN if empty => Rect(574., 421., 345., 94.),
+        OPEN if empty => Rect(963., 441., 345., 94.),
+        LIBRARY if empty => Rect(574., 441., 351., 94.),
+        LIBRARY => Rect(728., 43., 335., 78.),
         OPEN => Rect(1100., 43., 336., 78.),
         SEEK => Rect(LEFT - 12., BAR - 34., SPAN + 24., 68.),
         _ => Rect(MID + (index as f64 - 2.) * 162. - 64., CY - 64., 128., 128.),
@@ -50,11 +54,6 @@ fn clock(t: u64) -> String {
 
 impl Home {
     pub(in crate::home) fn preview_music(&mut self, active: bool) {
-        self.control = self
-            .dock
-            .iter()
-            .position(|&i| i == super::Control::Music)
-            .unwrap();
         if active {
             self.services.media = Some(crate::home::services::Media {
                 player: "spotify".into(),
@@ -75,6 +74,15 @@ impl Home {
                 ..Default::default()
             });
         }
+        self.return_to_music();
+    }
+
+    pub(in crate::home) fn return_to_music(&mut self) {
+        self.control = self
+            .dock
+            .iter()
+            .position(|&i| i == super::Control::Music)
+            .unwrap_or(self.control);
         self.open_panel(Panel::Music);
     }
 
@@ -98,7 +106,7 @@ impl Home {
     }
 
     fn music_enabled(&self, index: usize) -> bool {
-        if index == OPEN {
+        if matches!(index, OPEN | LIBRARY) {
             return true;
         }
         let Some(track) = self.spotify_track() else {
@@ -138,7 +146,10 @@ impl Home {
         if !Rect(0., 0., WIDTH, HEIGHT).contains(x, y) {
             return self.press_panel(Keysym::Escape);
         }
-        for i in 0..=OPEN {
+        if self.spotify_library.open() {
+            return self.click_library_panel(x, y);
+        }
+        for i in 0..=LIBRARY {
             if self.music_enabled(i) && button(i, self.services.media.is_none()).contains(x, y) {
                 self.control_row = i;
                 self.control_message = None;
@@ -171,9 +182,17 @@ impl Home {
     }
 
     pub(super) fn press_music(&mut self, sym: Keysym) -> HomeAction {
+        if self.spotify_library.open() {
+            return self.press_library_panel(sym);
+        }
         let index = self.control_row;
         self.control_message = None;
         match sym {
+            Keysym::Left if index == OPEN => self.control_row = LIBRARY,
+            Keysym::Right if index == LIBRARY => self.control_row = OPEN,
+            Keysym::Return | Keysym::KP_Enter | Keysym::space if index == LIBRARY => {
+                self.spotify_library.enter()
+            }
             Keysym::Up if index < SEEK && self.music_enabled(SEEK) => self.control_row = SEEK,
             Keysym::Up => self.control_row = OPEN,
             Keysym::Down if index == OPEN && self.music_enabled(SEEK) => self.control_row = SEEK,
@@ -247,7 +266,7 @@ impl Home {
         cr.scale(scale, scale);
         let media = self.services.media.as_ref();
         let track = self.spotify_track();
-        let branded = track.is_some() || media.is_none();
+        let branded = self.spotify_library.open() || track.is_some() || media.is_none();
         let gradient = LinearGradient::new(0., 0., WIDTH * 0.24, HEIGHT);
         if branded {
             gradient.add_color_stop_rgb(0., 0.08, 0.265, 0.178);
@@ -267,6 +286,16 @@ impl Home {
         } else {
             label(cr, "Music", (68., 100.), 52., 800, WHITE, Align::Left);
         }
+        if self.spotify_library.open() {
+            self.paint_library_panel(cr)?;
+            return cr.restore();
+        }
+        self.music_pill(
+            cr,
+            button(LIBRARY, media.is_none()),
+            "Your Library",
+            self.control_row == LIBRARY,
+        )?;
         let Rect(bx, by, bw, bh) = button(OPEN, media.is_none());
         let focused = self.control_row == OPEN;
         rounded(cr, bx, by, bw, bh, bh / 2.);
@@ -420,7 +449,6 @@ impl Home {
                 WHITE,
             );
         } else {
-            let installed = self.spotify_app().is_some();
             label(
                 cr,
                 "Listen on Spotify",
@@ -432,11 +460,7 @@ impl Home {
             );
             label(
                 cr,
-                if installed {
-                    "Play a song in Spotify, then come back"
-                } else {
-                    "Install the Spotify desktop app to control"
-                },
+                "Sign in to browse your playlists, or open",
                 (LEFT, 330.),
                 37.,
                 450,
@@ -445,11 +469,7 @@ impl Home {
             );
             label(
                 cr,
-                if installed {
-                    "to control it here."
-                } else {
-                    "playback here."
-                },
+                "Spotify to control desktop playback.",
                 (LEFT, 380.),
                 37.,
                 450,

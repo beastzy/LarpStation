@@ -343,11 +343,43 @@ Opening another panel or closing the dock cancels an unfinished move.
 
 ## Spotify in Control Center
 
-Open **Control Center → Music → Open Spotify**. Sign in and choose a song
-in the Spotify desktop app, then tap Guide and select Music. Spotify takes
-priority when it has a playing or paused track. The panel uses your existing
-desktop session and needs no API key. Playlist browsing and account controls
-stay in Spotify.
+Open **Control Center → Music**. Choose **Your Library** to connect your account
+and browse playlists. **Open Spotify** starts the desktop app. The playback
+panel works with an existing desktop session even without a Web API app.
+
+### Connect your Spotify library
+
+1. Open **Your Library → Developer dashboard** or visit the
+   [Spotify dashboard](https://developer.spotify.com/dashboard) in a browser.
+   Create a personal Web API app for your account. Spotify requires Premium
+   for the [personal app owner](https://developer.spotify.com/personal/documentation/web-api/concepts/access-tiers).
+2. Register the exact redirect URI `http://127.0.0.1:43821/callback`.
+   Return to Music with Guide and enter your 32-character public Client ID
+   using the D-pad keypad or a physical keyboard. Never enter a client secret.
+3. Select **Sign in with Spotify**. Approve playlist access and playback
+   control in the browser on this computer. Spotify handles your password.
+   Music reopens after approval. If the ID was mistyped, use **Edit Client ID**.
+4. Move Up or Down through playlists. Left and Right turn pages. Select a
+   playlist to see its tracks, then choose a track or move Up to **Play all**.
+   Back restores your previous selection. Above the playlist list, choose
+   **Refresh** or move Right to **Sign out**.
+
+Spotify controls which playlists and tracks your app may read. To play from
+a playlist, you need [Spotify Premium and an active device](https://developer.spotify.com/personal/documentation/web-api/tutorials/control-playback).
+Start or pause a song in Spotify on that account first. Connecting your
+library does not sign the Spotify desktop app in. The transport and cover
+art below reflect local desktop playback.
+
+Your public Client ID is saved in `$XDG_CONFIG_HOME/larpstation/spotify-client-id`
+(usually under `~/.config`). You can also supply `LARPSTATION_SPOTIFY_CLIENT_ID`
+when no saved ID exists. LarpStation uses [authorization code with PKCE](https://developer.spotify.com/personal/documentation/web-api/concepts/authorization-code-pkce-flow).
+It keeps the access token in memory and saves the refresh token through
+`secret-tool` when an unlocked Secret Service keyring is available. Otherwise
+the login lasts for this session. Sign out removes the saved login for this
+app. Use [Spotify account apps](https://www.spotify.com/account/apps/) to
+revoke authorization at Spotify.
+
+### Desktop playback
 
 | Input | Action |
 | --- | --- |
@@ -356,6 +388,7 @@ stay in Spotify.
 | Up from playback | Focus the progress bar if seeking is supported |
 | Left or Right on the bar | Seek 10 seconds backward or forward |
 | Up from the bar | Focus Open Spotify |
+| Left from Open Spotify | Focus Your Library |
 | Down | Return toward playback |
 | Back | Return to the dock or the Now Playing card |
 

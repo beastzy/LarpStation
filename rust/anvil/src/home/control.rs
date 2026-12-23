@@ -765,7 +765,7 @@ impl Home {
 
     fn press_panel(&mut self, sym: Keysym) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
-        if panel == Panel::Music && sym != Keysym::Escape {
+        if panel == Panel::Music && (sym != Keysym::Escape || self.spotify_library.open()) {
             return self.press_music(sym);
         }
         let count = self.panel_rows(panel);

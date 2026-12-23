@@ -118,7 +118,7 @@ install_dependencies() {
                     run sudo pacman -S --needed --noconfirm base-devel python sdl3 libsndfile libpulse "$@"
                     return
                 fi
-                run sudo pacman -S --needed --noconfirm base-devel curl ca-certificates \
+                run sudo pacman -S --needed --noconfirm base-devel curl ca-certificates xdg-utils libsecret \
                     wayland libxkbcommon systemd-libs libdrm libdisplay-info mesa libglvnd libinput seatd \
                     libevdev pixman sdl3 libsndfile cairo pango glib2 gtk3 gdk-pixbuf2 librsvg \
                     xorg-xwayland python libpulse playerctl foot desktop-file-utils ffmpeg mpv git "$@" ||
@@ -145,7 +145,7 @@ install_dependencies() {
                         die 'APT could not install SDDM or a theme dependency. Check the APT error above.'
                     return
                 fi
-                run sudo apt-get install -y build-essential pkg-config curl ca-certificates \
+                run sudo apt-get install -y build-essential pkg-config curl ca-certificates xdg-utils libsecret-tools \
                     libwayland-dev libxkbcommon-dev libudev-dev libdrm-dev libdisplay-info-dev libgbm-dev libegl-dev \
                     libgles-dev libinput-dev libseat-dev libevdev-dev libpixman-1-dev libsdl3-dev \
                     libsndfile1-dev libcairo2-dev libpango1.0-dev libglib2.0-dev libgtk-3-dev \
@@ -170,7 +170,7 @@ install_dependencies() {
                     run sudo dnf install -y pkgconf-pkg-config python3 SDL3-devel libsndfile-devel pulseaudio-utils "$@"
                     return
                 fi
-                run sudo dnf install -y gcc pkgconf-pkg-config curl ca-certificates \
+                run sudo dnf install -y gcc pkgconf-pkg-config curl ca-certificates xdg-utils libsecret \
                     wayland-devel libxkbcommon-devel systemd-devel libdrm-devel libdisplay-info-devel mesa-libgbm-devel \
                     libglvnd-devel libinput-devel libseat-devel libevdev-devel pixman-devel \
                     SDL3-devel libsndfile-devel cairo-devel pango-devel glib2-devel gtk3-devel \

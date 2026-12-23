@@ -67,7 +67,12 @@ dbus-daemon installed. The test uses a private bus for scanning, saved
 connections, new profiles and failed activation cleanup.
 
 The `music` and `music-idle` previews use sample playback and an idle player.
-They leave real playback untouched. With dbus-python, PyGObject and dbus-daemon
+Use `music-setup`, `music-connect`, `music-library` and `music-tracks` for the
+account and library views. These previews use fixture data and leave real
+playback untouched. Run `python3 tests/spotify-library.py PATH_TO_ANVIL_TEST_BINARY`
+to exercise the local callback, token rotation, playlist playback and logout
+with temporary stand-ins for curl and secret-tool. It needs loopback port
+43821 free. With dbus-python, PyGObject and dbus-daemon
 installed, run `python3 tests/spotify.py PATH_TO_ANVIL_TEST_BINARY` to verify
 metadata, playback events, transport, shuffle, repeat and seeking on a private bus.
 
