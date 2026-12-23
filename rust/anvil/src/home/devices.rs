@@ -54,7 +54,7 @@ enum Screen {
 pub(super) struct Devices {
     screen: Screen,
     guide: Option<Screen>,
-    count: usize,
+    pub(super) count: usize,
     networks: Vec<Network>,
     index: usize,
     busy: bool,
@@ -260,7 +260,7 @@ impl Home {
         let changed = self.devices.count != count;
         if changed || self.status.battery != battery {
             self.devices.count = count;
-            if self.control_panel == Some(super::control::Panel::Accessories) {
+            if self.control_open() {
                 self.changed();
             }
             if self.page == Page::Settings && self.category == 8 {

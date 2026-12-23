@@ -1139,7 +1139,7 @@ pub(super) fn profile(root: &std::path::Path) -> PathBuf {
     ]
     .into_iter()
     .find(|path| path.is_file())
-    .unwrap_or_else(|| root.join("assets/icons/control_center/cc-profile.png"))
+    .unwrap_or_else(|| root.join("assets").join(super::control::Control::Profile.icon()))
 }
 
 #[derive(Debug)]

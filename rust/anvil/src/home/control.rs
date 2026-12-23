@@ -3,7 +3,7 @@ pub(super) use live::LiveCard;
 
 use std::time::Instant;
 
-use cairo::{Context, Extend, LinearGradient, RadialGradient};
+use cairo::{Context, LinearGradient, RadialGradient};
 use smithay::input::keyboard::Keysym;
 
 use super::{
@@ -67,7 +67,7 @@ impl Control {
             Self::Sound => "icons/control_center/cc-volume.svg",
             Self::Microphone => "icons/control_center/cc-microphone.svg",
             Self::Accessories => "icons/control_center/cc-controller.svg",
-            Self::Profile => "icons/control_center/cc-profile.png",
+            Self::Profile => "icons/control_center/cc-profile.svg",
             Self::Power => "icons/control_center/cc-power.svg",
         }
     }
@@ -92,7 +92,10 @@ pub(super) fn parse_order(raw: &str) -> Option<[Control; CONTROL.len()]> {
         return None;
     }
     for (item, name) in order.iter_mut().zip(names) {
-        *item = CONTROL.into_iter().find(|candidate| candidate.icon() == name)?;
+        *item = match name {
+            "icons/control_center/cc-profile.png" => Control::Profile,
+            _ => CONTROL.into_iter().find(|candidate| candidate.icon() == name)?,
+        };
     }
     (order[0] == Control::Home && order.last() == Some(&Control::Power)
         && CONTROL.iter().all(|item| order.contains(item))).then_some(order)
@@ -157,8 +160,9 @@ impl Card {
 
 const POWER_ACTIONS: [&str; 4] = ["Log Out", "Shut Down", "Suspend", "Cancel"];
 const CONTROL_CENTER_Y: f64 = 1685.;
-const CONTROL_ICON_SCALE: f64 = 0.75;
-const CONTROL_FOCUS_RADIUS: f64 = 50.;
+// Dock artwork uses a common 100-unit canvas, with 280 units between centers.
+const CONTROL_PITCH: f64 = 171.6;
+const CONTROL_FOCUS_RADIUS: f64 = 72.;
 const CONTROL_SCRIM_HEIGHT: f64 = 244.;
 
 #[derive(Clone, Copy)]
@@ -219,16 +223,19 @@ impl VignetteEdge {
 }
 
 impl Layout {
+    fn control_unit(self) -> f64 {
+        (CONTROL_PITCH / 280.).min(self.y(0.68))
+    }
+
     fn control_center(self, index: usize) -> (f64, f64) {
-        const PITCH: f64 = 171.6;
         let offset = index as f64 - (CONTROL.len() - 1) as f64 / 2.0;
-        (DESIGN_WIDTH / 2.0 - 1.0 + offset * PITCH, self.y(CONTROL_CENTER_Y))
+        (DESIGN_WIDTH / 2.0 - 1.0 + offset * CONTROL_PITCH, self.y(CONTROL_CENTER_Y))
     }
 
     fn control_cell(self, index: usize) -> Rect {
         let (x, _) = self.control_center(index);
         let top = self.control_top(false);
-        Rect(x - 85.8, top, 171.6, self.height - top)
+        Rect(x - CONTROL_PITCH / 2., top, CONTROL_PITCH, self.height - top)
     }
 
     fn power_item(self, index: usize) -> Rect {
@@ -247,7 +254,7 @@ impl Layout {
         if power_open {
             self.power_item(0).1 - 2.0
         } else {
-            self.y(CONTROL_CENTER_Y - CONTROL_FOCUS_RADIUS - 51.)
+            self.y(CONTROL_CENTER_Y - 51.) - self.control_unit() * CONTROL_FOCUS_RADIUS
         }
     }
 
@@ -430,6 +437,59 @@ impl Home {
         cr.fill()
     }
 
+    fn paint_control_icon(
+        &mut self,
+        cr: &Context,
+        item: Control,
+        selected: bool,
+    ) -> Result<(), cairo::Error> {
+        let fallback = self.asset(item.icon());
+        if item == Control::Profile && self.profile != fallback {
+            if let Some(photo) = self.art(&self.profile.clone()) {
+                cr.arc(0., 0., 60., 0., std::f64::consts::TAU);
+                cr.clip();
+                return super::image(cr, &photo, (-60., -60., 120., 120.), true);
+            }
+        }
+
+        let Some(art) = self.art(&fallback) else { return Ok(()) };
+        let connected = item == Control::Accessories && self.devices.count > 0;
+        let ink = if selected { 0. } else { 1. };
+        // The same alpha mask preserves cutouts in both focus states.
+        cr.save()?;
+        cr.translate(-50., if connected { -36. } else { -50. });
+        cr.scale(100. / f64::from(art.width()), 100. / f64::from(art.height()));
+        cr.set_source_rgba(ink, ink, ink, if selected { 1. } else { 0.9 });
+        cr.mask_surface(&art, 0., 0.)?;
+        cr.restore()?;
+
+        if connected {
+            super::native::tab_label(cr, &self.devices.count.to_string(), (0., -30.), 30.,
+                700, (ink, ink, ink));
+            if let Some(percent) = self.status.battery {
+                // The battery sits just outside the focus disk on the dark scrim.
+                if selected {
+                    cr.translate(25., 0.);
+                }
+                cr.set_source_rgb(1., 1., 1.);
+                super::rounded(cr, 66., 34., 56., 36., 2.);
+                cr.set_line_width(4.);
+                cr.stroke()?;
+                super::rounded(cr, 56., 44., 10., 16., 2.);
+                for bar in 0..(u16::from(percent.min(100)) * 3).div_ceil(100) {
+                    cr.rectangle(106. - 16. * f64::from(bar), 41., 11., 22.);
+                }
+                cr.fill()?;
+            }
+        } else if item == Control::Notifications && self.notifications_unread {
+            let offset = if selected { 74. } else { 52. };
+            cr.arc(offset, -offset, 12.5, 0., std::f64::consts::TAU);
+            cr.set_source_rgb(0.17, 0.65, 1.);
+            cr.fill()?;
+        }
+        Ok(())
+    }
+
     pub(super) fn paint_control(
         &mut self,
         cr: &Context,
@@ -438,8 +498,8 @@ impl Home {
         if self.capture_panel_open() {
             return Ok(());
         }
-        let side = layout.y(82.5 * CONTROL_ICON_SCALE);
-        let radius = layout.y(CONTROL_FOCUS_RADIUS);
+        let unit = layout.control_unit();
+        let radius = unit * CONTROL_FOCUS_RADIUS;
         for (index, item) in self.dock.into_iter().enumerate() {
             let (x, y) = layout.control_center(index);
             let selected = index == self.control && self.live_focus().is_none();
@@ -452,40 +512,15 @@ impl Home {
                 cr.set_source_rgba(0.91, 0.93, 0.97, 0.98);
                 cr.fill()?;
                 if self.control_power.is_none() {
-                    let r = radius + 5.;
+                    let r = radius + 10. * unit;
                     orbit(cr, Rect(x - r, y - r, 2. * r, 2. * r), r)?;
                 }
             }
-            let fallback = self.asset(item.icon());
-            let art = if item == Control::Profile {
-                self.art(&self.profile.clone())
-                    .or_else(|| self.art(&fallback))
-            } else {
-                self.art(&fallback)
-            };
-            if let Some(art) = art {
-                let width = side * f64::from(art.width()) / f64::from(art.height());
-                cr.save()?;
-                if item == Control::Profile {
-                    cr.arc(x, y, side * 0.5, 0., std::f64::consts::TAU);
-                    cr.clip();
-                }
-                cr.translate(x - width / 2.0, y - side / 2.0);
-                cr.scale(
-                    width / f64::from(art.width()),
-                    side / f64::from(art.height()),
-                );
-                // The photo and the power icon already contain their own colors.
-                if selected && !matches!(item, Control::Profile | Control::Power) {
-                    cr.set_source_rgb(0.0, 0.0, 0.0);
-                    cr.mask_surface(&art, 0.0, 0.0)?;
-                } else {
-                    cr.set_source_surface(&art, 0.0, 0.0)?;
-                    cr.source().set_extend(Extend::None);
-                    cr.paint_with_alpha(if selected { 1.0 } else { 0.72 })?;
-                }
-                cr.restore()?;
-            }
+            cr.save()?;
+            cr.translate(x, y);
+            cr.scale(unit, unit);
+            self.paint_control_icon(cr, item, selected)?;
+            cr.restore()?;
         }
         if let Some(selected) = self.control_power {
             let Rect(x, y, w, _) = layout.power_item(0);
@@ -558,6 +593,9 @@ impl Home {
         self.cancel_dock_edit();
         self.panel_opened = Some(Instant::now());
         self.confirming_close = false;
+        if panel == Panel::Notifications {
+            self.notifications_unread = false;
+        }
         self.control_panel = Some(panel);
         self.control_parent = None;
         self.control_row = 0;
@@ -634,6 +672,7 @@ impl Home {
         {
             return;
         }
+        self.notifications_unread = self.control_panel != Some(Panel::Notifications);
         self.notifications.push_front(message.to_owned());
         self.notifications.truncate(20);
         self.changed();
@@ -1260,6 +1299,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dock_symbols_invert_without_losing_their_cutouts() {
+        let mut home = Home::new_before_catalog();
+        home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        home.profile = home.asset(Control::Profile.icon());
+        for item in CONTROL {
+            let mut draw = |selected| {
+                let mut surface = cairo::ImageSurface::create(cairo::Format::ARgb32, 100, 100).unwrap();
+                let cr = Context::new(&surface).unwrap();
+                cr.translate(50., 50.);
+                home.paint_control_icon(&cr, item, selected).unwrap();
+                drop(cr);
+                let bytes = surface.data().unwrap();
+                bytes.chunks_exact(4).map(|p| u32::from_ne_bytes(p.try_into().unwrap())).collect::<Vec<_>>()
+            };
+            let normal = draw(false);
+            let focused = draw(true);
+            assert!(normal.iter().any(|&p| p & 0xff > 200), "missing {item:?}");
+            for (a, b) in normal.iter().zip(&focused) {
+                assert_eq!(b & 0x00ff_ffff, 0, "{item:?} must invert to black");
+                assert!((i64::from(a >> 24) * 10 - i64::from(b >> 24) * 9).abs() <= 16);
+            }
+            if matches!(item, Control::Power | Control::Accessories) {
+                let y = if item == Control::Power { 57 } else { 43 };
+                assert_eq!(focused[y * 100 + 50], 0, "{item:?} gap");
+            }
+        }
+    }
+
+    #[test]
+    fn dock_indicators_follow_device_changes_and_read_status() {
+        let mut home = Home::new_before_catalog();
+        home.toggle_control();
+        home.record_notification("New message");
+        assert!(home.notifications_unread);
+        home.open_panel(Panel::Notifications);
+        assert!(!home.notifications_unread);
+        home.record_notification("Already visible");
+        assert!(!home.notifications_unread);
+        home.press_control(Keysym::Escape);
+        home.update_controller(1, Some(50));
+        let version = home.version;
+        home.update_controller(1, Some(50));
+        assert_eq!(home.version, version);
+        home.update_controller(1, Some(88));
+        assert_ne!(home.version, version);
+    }
+
+    #[test]
     fn accessories_return_to_guide_and_preserve_the_game() {
         let mut home = Home::new_before_catalog();
         home.intro.done = true;
@@ -1323,6 +1410,7 @@ mod tests {
     fn legacy_layout_keeps_custom_positions_without_extra_controls() {
         let mut icons = CONTROL.map(Control::icon).to_vec();
         icons[3] = CAPTURE_ICON;
+        icons[8] = "icons/control_center/cc-profile.png";
         icons.insert(5, "icons/control_center/cc-downloads.svg");
         assert_eq!(parse_order(&icons.join(" ")), Some(CONTROL));
         icons.swap(3, 7);
