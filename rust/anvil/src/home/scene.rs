@@ -1937,13 +1937,14 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let initial = frame(&mut home, Instant::now() + Duration::from_secs(1));
-        assert_eq!(initial.iter().filter(|(_, _, r)| r.size.w == 318).count(), 1);
+        let selected_width = (318_f64 * 0.85).round() as i32;
+        assert_eq!(initial.iter().filter(|(_, _, r)| r.size.w == selected_width).count(), 1);
         home.press_gamepad(Keysym::Right);
         let now = Instant::now();
         assert!(home.music_moving(now));
         let moving = frame(&mut home, now + Duration::from_millis(50));
         let settled = frame(&mut home, now + Duration::from_millis(400));
-        let focused = settled.iter().find(|(_, _, r)| r.size.w == 318).unwrap();
+        let focused = settled.iter().find(|(_, _, r)| r.size.w == selected_width).unwrap();
         let earlier = moving.iter().find(|e| e.0 == focused.0).unwrap();
         assert_eq!(earlier.1, focused.1);
         assert!(earlier.2.size.w < focused.2.size.w);

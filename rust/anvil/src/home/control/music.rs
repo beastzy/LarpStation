@@ -13,6 +13,7 @@ pub(in crate::home) use playlists::MusicCarousel;
 use playlists::FIRST;
 use std::f64::consts::{PI, TAU};
 
+const MUSIC_SCALE: f64 = 0.85;
 const WIDTH: f64 = 996.;
 const HEIGHT: f64 = 648.;
 const LIBRARY_HEIGHT: f64 = 670.;
@@ -39,6 +40,8 @@ fn frame(layout: Layout, height: f64) -> (f64, f64, f64) {
     } else {
         (WIDTH, (layout.height / 1080.).min(1.5))
     };
+    // Keep the player anchored above the dock and hit testing in sync.
+    let scale = scale * MUSIC_SCALE;
     (
         (DESIGN_WIDTH - width * scale) / 2.,
         layout.y(1544.) - height * scale,
