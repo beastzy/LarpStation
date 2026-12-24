@@ -5,6 +5,7 @@ use super::{
     rail::{frame, HEIGHT, WIDTH},
     Control, Home, HomeAction, Keysym, Layout, Panel, Rect,
 };
+use crate::game_session::Mode;
 use crate::{
     home::{
         image,
@@ -15,7 +16,8 @@ use crate::{
     },
     window::Identity,
 };
-use cairo::{Context, Error};
+use cairo::{Context, Error, ImageSurface};
+use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use std::{f64::consts::TAU, path::PathBuf, time::Instant};
 
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
@@ -35,6 +37,9 @@ pub(crate) struct SwitcherEntry {
     status: &'static str,
     game: bool,
     artwork: Option<PathBuf>,
+    logo: Option<PathBuf>,
+    game_id: Option<String>,
+    surface: Option<WlSurface>,
 }
 
 impl SwitcherEntry {
@@ -45,6 +50,9 @@ impl SwitcherEntry {
             status,
             game: false,
             artwork: None,
+            logo: None,
+            game_id: None,
+            surface: None,
         }
     }
 
@@ -55,8 +63,15 @@ impl SwitcherEntry {
             status,
             game,
             artwork: entry.image.clone(),
+            logo: entry.logo.clone(),
+            game_id: game.then(|| entry.id.clone()),
+            surface: None,
         }
     }
+}
+
+fn preview_allowed(mode: Mode) -> bool {
+    matches!(mode, Mode::Playing | Mode::Muted)
 }
 
 const RESUME: Rect = Rect(560., 551., 218., 74.);
@@ -68,10 +83,11 @@ impl Home {
     pub(crate) fn switcher_entry(
         &self,
         id: &Identity,
-        game: Option<&str>,
+        game: Option<(&str, Mode)>,
+        surface: &WlSurface,
         status: &'static str,
     ) -> SwitcherEntry {
-        let entry = if let Some(app_id) = game {
+        let entry = if let Some((app_id, _)) = game {
             self.games
                 .iter()
                 .chain(&self.library.games)
@@ -82,14 +98,28 @@ impl Home {
                 id.matches_desktop(&e.id, name) || id.matches_desktop(&e.id, Some(&e.label))
             })
         };
-        if let Some(entry) = entry {
+        let mut row = if let Some(entry) = entry {
             SwitcherEntry::from_entry(entry, id.label(), game.is_some(), status)
         } else {
             SwitcherEntry {
                 game: game.is_some(),
                 ..SwitcherEntry::fallback(id.label(), status)
             }
+        };
+        if let Some((app_id, mode)) = game {
+            row.game_id = Some(app_id.into());
+            if preview_allowed(mode) {
+                row.surface = Some(surface.clone());
+            }
         }
+        row
+    }
+
+    pub(in crate::home) fn switcher_surface(&self, index: usize) -> Option<&WlSurface> {
+        if self.control_panel != Some(Panel::Switcher) {
+            return None;
+        }
+        self.control_windows.get(index)?.surface.as_ref()
     }
 
     pub(crate) fn set_switcher(&mut self, windows: Vec<SwitcherEntry>) {
@@ -128,6 +158,7 @@ impl Home {
         match (self.switcher_focus, sym) {
             (Tiles, Keysym::Escape) => {
                 self.control_panel = None;
+                self.control_windows.clear();
                 self.rail_motion = None;
                 self.control_row = 0;
             }
@@ -150,6 +181,7 @@ impl Home {
             (Confirm, _) if accept => {
                 self.switcher_focus = Tiles;
                 self.changed();
+                self.control_windows[self.control_row].surface = None;
                 return HomeAction::CloseWindow(self.control_row);
             }
             (Confirm, _) => self.switcher_focus = Close,
@@ -184,11 +216,69 @@ impl Home {
         self.press_switcher(Keysym::Return)
     }
 
-    pub(super) fn paint_switcher_tile(&mut self, cr: &Context, i: usize) -> Result<(), Error> {
+    // Resolve icons through the same asynchronous image cache as the covers.
+    // Steam's desktop shortcuts provide square game art, even for Proton games.
+    fn switcher_logo(&mut self, index: usize) -> Option<(ImageSurface, bool)> {
+        let row = &self.control_windows[index];
+        let icon = row.artwork.clone();
+        let logo = row.logo.clone();
+        if let Some(id) = row
+            .game_id
+            .clone()
+            .filter(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
+        {
+            let root = gio::glib::user_data_dir().join("icons/hicolor");
+            for side in [256, 128, 96, 64, 48, 32] {
+                let path = root.join(format!("{side}x{side}/apps/steam_icon_{id}.png"));
+                if let Some(image) = self.art(&path) {
+                    return Some((image, true));
+                }
+            }
+        }
+        if let Some(image) = logo.and_then(|p| self.art(&p)) {
+            return Some((image, false));
+        }
+        icon.and_then(|p| self.art(&p))
+            .map(|art| (art, self.control_windows[index].game))
+    }
+
+    fn paint_switcher_logo(
+        &mut self,
+        cr: &Context,
+        index: usize,
+        x: f64,
+        y: f64,
+        r: f64,
+    ) -> Result<(), Error> {
+        let art = self.switcher_logo(index);
+        cr.save()?;
+        cr.translate(x, y);
+        cr.arc(0., 0., r, 0., TAU);
+        cr.set_source_rgb(0.065, 0.075, 0.11);
+        cr.fill_preserve()?;
+        cr.clip();
+        if let Some((icon, cover)) = art {
+            let side = if cover { r } else { r * 0.79 };
+            image(cr, &icon, (-side, -side, side * 2., side * 2.), cover)?;
+        } else {
+            let letter = self.control_windows[index]
+                .name
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .unwrap_or('•');
+            tab_label(cr, &letter.to_uppercase().to_string(), (0., 0.), r, 650, WHITE);
+        }
+        cr.restore()?;
+        cr.set_source_rgba(1., 1., 1., 0.85);
+        cr.set_line_width(2.);
+        cr.arc(x, y, r, 0., TAU);
+        cr.stroke()
+    }
+
+    pub(super) fn paint_switcher_tile(&mut self, cr: &Context, i: usize, live: bool) -> Result<(), Error> {
         let focus = self.switcher_focused(i);
         let game = self.control_windows[i].game;
         let art = self.control_windows[i].artwork.clone().and_then(|p| self.art(&p));
-        let entry = &self.control_windows[i];
         cr.save()?;
         rounded(cr, 0., 0., 294., 294., 16.);
         cr.clip();
@@ -203,7 +293,11 @@ impl Home {
                 game,
             )?;
         } else {
-            let letter = entry.name.chars().find(|c| c.is_alphanumeric()).unwrap_or('•');
+            let letter = self.control_windows[i]
+                .name
+                .chars()
+                .find(|c| c.is_alphanumeric())
+                .unwrap_or('•');
             tab_label(
                 cr,
                 &letter.to_uppercase().to_string(),
@@ -213,31 +307,22 @@ impl Home {
                 WHITE,
             );
         }
-        if !focus {
+        if live {
+            cr.set_source_rgba(0.012, 0.018, 0.032, 0.88);
+            cr.paint()?;
+        } else if !focus {
             cr.set_source_rgba(0.03, 0.05, 0.1, 0.17);
             cr.paint()?;
         }
         cr.restore()?;
         if focus {
             self.focus_ring(cr, Rect(-7., -7., 308., 308.), 22.)?;
-            cr.set_source_rgb(0.96, 0.97, 1.);
-            cr.arc(250., 250., 27., 0., TAU);
-            cr.fill()?;
-            cr.set_source_rgb(0.035, 0.04, 0.07);
-            cr.move_to(243., 238.);
-            cr.line_to(263., 250.);
-            cr.line_to(243., 262.);
-            cr.close_path();
-            cr.fill()?;
         }
-        if i == self.control_row {
-            let color = match entry.status {
-                "Current" => (0.50, 0.97, 0.77),
-                "Running" => (0.70, 0.84, 1.),
-                _ => MUTED,
-            };
-            tab_label(cr, entry.status, (147., 331.), 25., 550, color);
-        } else {
+        if game || self.control_row == i {
+            self.paint_switcher_logo(cr, i, 252., 253., 32.)?;
+        }
+        let entry = &self.control_windows[i];
+        if i != self.control_row {
             bounded_label(cr, &entry.name, (147., 331.), 284., 29., 1);
         }
         Ok(())
@@ -248,17 +333,14 @@ impl Home {
         cr.save()?;
         cr.translate(x, y);
         cr.scale(s, s);
-        self.icon(cr, Control::Switcher.icon(), (-3., 20., 58., 58.))?;
-        label(cr, "Switcher", (64., 60.), 33., 720, WHITE, Align::Left);
-        cr.set_source_rgba(1., 1., 1., 0.4);
-        cr.rectangle(228., 33., 1.5, 32.);
-        cr.fill()?;
-        label(cr, "Games and apps", (250., 59.), 30., 460, WHITE, Align::Left);
-        let Some(entry) = self.control_windows.get(self.control_row) else {
+        if self.control_windows.is_empty() {
             self.icon(cr, Control::Switcher.icon(), (438., 197., 120., 120.))?;
             tab_label(cr, "No open games or apps", (WIDTH / 2., 368.), 33., 550, WHITE);
             return cr.restore();
-        };
+        }
+        self.paint_switcher_logo(cr, self.control_row, 40., 49., 39.)?;
+        let entry = &self.control_windows[self.control_row];
+        short_label(cr, &entry.name, (102., 61.), 745., 35., 680);
         label(
             cr,
             &format!("{}  /  {}", self.control_row + 1, self.control_windows.len()),
@@ -271,7 +353,14 @@ impl Home {
         cr.set_source_rgba(1., 1., 1., 0.27);
         cr.rectangle(0., 515., WIDTH, 1.3);
         cr.fill()?;
-        short_label(cr, &entry.title, (2., 583.), 518., 29., 680);
+        let detail = if entry.game {
+            "Steam game"
+        } else if entry.name == entry.title {
+            "App"
+        } else {
+            &entry.title
+        };
+        short_label(cr, detail, (2., 583.), 518., 29., 680);
         let confirming = self.switcher_focus == Confirm;
         if confirming {
             label(
@@ -284,14 +373,7 @@ impl Home {
                 Align::Left,
             );
         } else {
-            let subtitle = if entry.game {
-                "Steam game"
-            } else if entry.name == entry.title {
-                "App"
-            } else {
-                &entry.name
-            };
-            crate::home::native::ellipsized(cr, subtitle, (2., 619.), 518., 22., 470, 0.8);
+            crate::home::native::ellipsized(cr, entry.status, (2., 619.), 518., 22., 470, 0.8);
         }
         for (rect, caption, active) in [
             (RESUME, "Resume", self.switcher_focus == Resume),
@@ -360,9 +442,20 @@ impl Home {
     }
 }
 
+#[cfg(all(test, feature = "udev"))]
+mod preview_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn never_preview_a_suspended_or_closing_game() {
+        assert!(preview_allowed(Mode::Playing));
+        assert!(preview_allowed(Mode::Muted));
+        assert!(!preview_allowed(Mode::Parked));
+        assert!(!preview_allowed(Mode::Closing));
+    }
 
     fn open(count: usize) -> Home {
         let mut home = Home::new_before_catalog();

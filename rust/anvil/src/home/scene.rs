@@ -660,7 +660,23 @@ impl Scene {
                     let raster = ((318. * pixels).ceil() as i32, (368. * pixels).ceil() as i32);
                     for (i, Rect(x, y, size, _), alpha) in home.rail_tiles(layout, Some(now)) {
                         if alpha <= 0.0 { continue; }
-                        let key = (i, home.rail_tile_key(i));
+                        let ratio = size / 294.;
+                        let dy = layout.y(34.) * (1. - progress);
+                        let opacity = progress * alpha;
+                        let before = elements.len();
+                        if let Some(surface) = home.switcher_surface(i) {
+                            // The client fits between the rounded corners and logo.
+                            let loc = ((x * factor).round() as i32,
+                                ((y + dy + ratio * 49.) * factor).round() as i32);
+                            let extent = ((size * factor).round() as i32,
+                                (ratio * 170. * factor).round() as i32);
+                            let bounds = Rectangle::new(loc.into(), extent.into());
+                            elements.extend(crate::render::game_preview(
+                                renderer, surface, bounds, scale, opacity as f32,
+                            ));
+                        }
+                        let live = elements.len() > before;
+                        let key = (i, home.rail_tile_key(i, live));
                         let slot = lru(&mut self.rail_covers, key, 10);
                         if slot.as_ref().is_none_or(|layer| layer.raster != raster) {
                             *slot = Some(Layer::new(raster, false));
@@ -669,16 +685,14 @@ impl Scene {
                         if let Err(error) = layer.upload(Revision::fixed(0,home.art_revision), |cr| {
                             cr.scale(pixels,pixels);
                             cr.translate(12.,12.);
-                            home.paint_rail_tile(cr, i)
+                            home.paint_rail_tile(cr, i, live)
                         }) {
                             tracing::warn!(%error, "Could not draw Control Center tile");
                             continue;
                         }
-                        let ratio = size / 294.;
-                        let dy = layout.y(34.) * (1. - progress);
                         output.add_element(&mut elements, renderer, layer,
                             ((x - ratio*12.)*factor,(y - ratio*12. + dy)*factor),
-                            (318.*ratio*factor,368.*ratio*factor),progress * alpha,false,None);
+                            (318.*ratio*factor,368.*ratio*factor),opacity,false,None);
                     }
                 }
                 let panel = output.region(480.0, home.panel_top(layout), 2340.0, layout.y(1577.0));

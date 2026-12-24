@@ -5,12 +5,12 @@ use smithay::{
         damage::{Error as OutputDamageTrackerError, OutputDamageTracker, RenderOutputResult},
         element::{
             memory::MemoryRenderBufferRenderElement,
-            surface::WaylandSurfaceRenderElement,
+            surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
             utils::{
-                ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, RelocateRenderElement,
+                ConstrainAlign, ConstrainScaleBehavior, CropRenderElement, Relocate, RelocateRenderElement,
                 RescaleRenderElement,
             },
-            RenderElement, Wrap,
+            Element, Kind, RenderElement, Wrap,
         },
         Color32F, ImportAll, ImportMem, Renderer,
     },
@@ -18,7 +18,8 @@ use smithay::{
         constrain_space_element, ConstrainBehavior, ConstrainReference, Space, SpaceRenderElements,
     },
     output::Output,
-    utils::{Point, Rectangle, Size},
+    reexports::wayland_server::{protocol::wl_surface::WlSurface, Resource},
+    utils::{Physical, Point, Rectangle, Size},
 };
 
 #[cfg(feature = "debug")]
@@ -36,6 +37,7 @@ smithay::backend::renderer::element::render_elements! {
     Cover=CropRenderElement<MemoryRenderBufferRenderElement<R>>,
     Pointer=PointerRenderElement<R>,
     Surface=WaylandSurfaceRenderElement<R>,
+    GamePreview=CropRenderElement<RelocateRenderElement<RescaleRenderElement<WaylandSurfaceRenderElement<R>>>>,
     #[cfg(feature = "debug")]
     // Note: We would like to borrow this element instead, but that would introduce
     // a feature-dependent lifetime, which introduces a lot more feature bounds
@@ -48,6 +50,7 @@ impl<R: Renderer> std::fmt::Debug for CustomRenderElements<R> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Home(_) | Self::HomeClip(_) => f.write_str("ConsoleHome"),
+            Self::GamePreview(_) => f.write_str("GamePreview"),
             Self::Cover(_) => f.write_str("GameLaunchCover"),
             Self::Pointer(arg0) => f.debug_tuple("Pointer").field(arg0).finish(),
             Self::Surface(arg0) => f.debug_tuple("Surface").field(arg0).finish(),
@@ -76,6 +79,48 @@ impl<R: Renderer + ImportAll + ImportMem, E: RenderElement<R> + std::fmt::Debug>
             Self::_GenericCatcher(arg0) => f.debug_tuple("_GenericCatcher").field(arg0).finish(),
         }
     }
+}
+
+/// Import the game's own surface tree, including any video subsurfaces. The
+/// scaled elements keep their original buffer, commit and damage information.
+pub(crate) fn game_preview<R>(
+    renderer: &mut R,
+    surface: &WlSurface,
+    bounds: Rectangle<i32, Physical>,
+    scale: f64,
+    alpha: f32,
+) -> Vec<CustomRenderElements<R>>
+where
+    R: Renderer + ImportAll + ImportMem,
+    R::TextureId: Clone + 'static,
+{
+    if !surface.is_alive() || bounds.is_empty() {
+        return Vec::new();
+    }
+    let layers: Vec<WaylandSurfaceRenderElement<R>> =
+        render_elements_from_surface_tree(renderer, surface, (0, 0), scale, alpha, Kind::Unspecified);
+    let Some(source) = layers
+        .iter()
+        .map(|layer| layer.geometry(scale.into()))
+        .filter(|r| !r.is_empty())
+        .reduce(Rectangle::merge)
+    else {
+        return Vec::new();
+    };
+    // Fit the entire tree as a unit, including negative subsurface offsets.
+    let fit = (f64::from(bounds.size.w) / f64::from(source.size.w))
+        .min(f64::from(bounds.size.h) / f64::from(source.size.h));
+    let size: Size<i32, Physical> = source.size.to_f64().upscale(fit).to_i32_round();
+    let center = Point::from(((bounds.size.w - size.w) / 2, (bounds.size.h - size.h) / 2));
+    let offset = bounds.loc + center - source.loc;
+    layers
+        .into_iter()
+        .filter_map(|layer| {
+            let scaled = RescaleRenderElement::from_element(layer, source.loc, fit);
+            let positioned = RelocateRenderElement::from_element(scaled, offset, Relocate::Relative);
+            CropRenderElement::from_element(positioned, scale, bounds).map(CustomRenderElements::GamePreview)
+        })
+        .collect()
 }
 
 pub(crate) fn refresh_period(millihertz: i32) -> Option<Duration> {

@@ -541,6 +541,7 @@ impl Home {
         }
         self.cancel_dock_edit();
         self.rail_motion = None;
+        self.control_windows.clear();
         self.panel_opened = None;
         self.control_game = None;
         self.control_opened = None;
@@ -2078,7 +2079,7 @@ impl Home {
                             cr.save()?;
                             cr.translate(x,y);
                             cr.scale(w/294.,w/294.);
-                            self.paint_rail_tile(cr,i)?;
+                            self.paint_rail_tile(cr,i,false)?;
                             cr.restore()?;
                         }
                     }

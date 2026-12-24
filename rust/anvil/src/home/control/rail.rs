@@ -15,7 +15,7 @@ pub(in crate::home) type RailMotion = (Instant, Vec<(usize, Rect, f64)>);
 #[derive(Debug, PartialEq)]
 pub(in crate::home) enum RailKey {
     Music((String, bool, bool, bool)),
-    Window(u64, bool, bool, bool),
+    Window(u64, bool, bool, bool, bool),
 }
 
 pub(super) fn frame(layout: Layout, height: f64) -> (f64, f64, f64) {
@@ -64,10 +64,11 @@ impl Home {
         self.rail_motion = Some((now, self.rail_rects(Some(now))));
     }
 
-    pub(in crate::home) fn rail_tile_key(&self, i: usize) -> RailKey {
+    pub(in crate::home) fn rail_tile_key(&self, i: usize, live: bool) -> RailKey {
         if self.control_panel == Some(Panel::Switcher) {
             RailKey::Window(
                 self.switcher_revision,
+                live,
                 self.control_row == i,
                 self.switcher_focused(i),
                 self.high_contrast,
@@ -77,9 +78,14 @@ impl Home {
         }
     }
 
-    pub(in crate::home) fn paint_rail_tile(&mut self, cr: &Context, i: usize) -> Result<(), Error> {
+    pub(in crate::home) fn paint_rail_tile(
+        &mut self,
+        cr: &Context,
+        i: usize,
+        live: bool,
+    ) -> Result<(), Error> {
         if self.control_panel == Some(Panel::Switcher) {
-            self.paint_switcher_tile(cr, i)
+            self.paint_switcher_tile(cr, i, live)
         } else {
             self.paint_music_tile(cr, i)
         }

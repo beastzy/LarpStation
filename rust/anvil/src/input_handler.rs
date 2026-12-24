@@ -535,7 +535,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             } else {
                 "Running"
             };
-            labels.push(self.home.switcher_entry(&identity, game.map(|g| g.app_id.as_str()), status));
+            labels.push(self.home.switcher_entry(
+                &identity, game.map(|g| (g.app_id.as_str(), g.session.mode)), &surface, status,
+            ));
             windows.push(window.clone());
         }
         self.switcher_windows = windows;
