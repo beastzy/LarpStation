@@ -1,5 +1,9 @@
 mod live;
 mod music;
+mod rail;
+mod switcher;
+pub(super) use rail::{RailMotion, RailKey};
+pub(super) use switcher::{SwitcherEntry, SwitcherFocus};
 pub(super) use music::MusicCarousel;
 pub(super) use live::LiveCard;
 
@@ -594,7 +598,8 @@ impl Home {
     fn open_panel(&mut self, panel: Panel) {
         self.cancel_dock_edit();
         self.panel_opened = Some(Instant::now());
-        self.confirming_close = false;
+        self.rail_motion = None;
+        self.switcher_focus = SwitcherFocus::Tiles;
         if panel == Panel::Notifications {
             self.notifications_unread = false;
         }
@@ -602,13 +607,12 @@ impl Home {
         self.control_panel = Some(panel);
         self.control_parent = None;
         self.control_row = if panel == Panel::Music { self.enter_music() } else { 0 };
-        self.control_close_window = false;
         self.control_message = None;
         self.changed();
     }
 
     pub(super) fn panel_hides_details(&self) -> bool {
-        self.capture_panel_open() || self.control_panel == Some(Panel::Music)
+        self.capture_panel_open() || matches!(self.control_panel, Some(Panel::Music | Panel::Switcher))
     }
 
     fn capture_panel_open(&self) -> bool {
@@ -620,30 +624,6 @@ impl Home {
         self.control_power = None;
         self.select_live(None);
         self.open_panel(Panel::Create);
-    }
-
-    pub(crate) fn set_switcher(&mut self, windows: Vec<(String, &'static str)>) {
-        self.confirming_close = false;
-        self.control_windows = windows;
-        self.control_row = self
-            .control_row
-            .min(self.control_windows.len().saturating_sub(1));
-        self.changed();
-    }
-
-    pub(crate) fn remove_switcher_row(&mut self, index: usize) {
-        if index < self.control_windows.len() {
-            self.confirming_close = false;
-            self.control_windows.remove(index);
-            if index < self.control_row {
-                self.control_row -= 1;
-            }
-            self.control_row = self
-                .control_row
-                .min(self.control_windows.len().saturating_sub(1));
-            self.control_close_window = false;
-            self.changed();
-        }
     }
 
     pub(super) fn notify(&mut self, message: &str, cue: super::Cue) {
@@ -714,6 +694,7 @@ impl Home {
 
     fn click_panel(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
+        if panel == Panel::Switcher { return self.click_switcher(layout, x, y); }
         if panel == Panel::Music { return self.click_music(layout, x, y); }
         if panel == Panel::Create {
             for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
@@ -744,11 +725,7 @@ impl Home {
         if let Some(index) = (0..count.saturating_sub(start).min(VISIBLE_ROWS))
             .find(|&i| card.item(i, layout).contains(x, y))
         {
-            if self.control_row != start + index {
-                self.confirming_close = false;
-            }
             self.control_row = start + index;
-            self.control_close_window = panel == Panel::Switcher && x > card.x + card.width - 230.0;
             self.changed();
             if matches!(panel, Panel::Audio(_)) && x > card.x + card.width - 180.0 {
                 return self.press_panel(if x < card.x + card.width - 100.0 {
@@ -767,6 +744,7 @@ impl Home {
 
     fn press_panel(&mut self, sym: Keysym) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
+        if panel == Panel::Switcher { return self.press_switcher(sym); }
         if panel == Panel::Music && (sym != Keysym::Escape || self.spotify_library.open()) {
             return self.press_music(sym);
         }
@@ -774,14 +752,6 @@ impl Home {
         self.control_row = self.control_row.min(count.saturating_sub(1));
         let index = self.control_row;
         let confirm = matches!(sym, Keysym::Return | Keysym::KP_Enter | Keysym::space);
-        if self.confirming_close && !confirm {
-            self.confirming_close = false;
-            self.changed();
-            if sym == Keysym::Escape {
-                self.control_close_window = false;
-                return HomeAction::None;
-            }
-        }
         match sym {
             Keysym::Escape => {
                 self.control_panel = self.control_parent.take();
@@ -798,27 +768,8 @@ impl Home {
             Keysym::Up | Keysym::Down => {
                 let delta = if sym == Keysym::Up { -1 } else { 1 };
                 self.control_row = bounded(index, delta, count);
-                self.control_close_window = false;
-            }
-            Keysym::Left | Keysym::Right if panel == Panel::Switcher => {
-                self.control_close_window = sym == Keysym::Right;
             }
             _ => match panel {
-                Panel::Switcher if confirm && index < self.control_windows.len() => {
-                    return if self.control_close_window {
-                        if !self.confirming_close {
-                            self.confirming_close = true;
-                            self.changed();
-                            return HomeAction::None;
-                        }
-                        self.confirming_close = false;
-                        self.control_close_window = false;
-                        self.changed();
-                        HomeAction::CloseWindow(index)
-                    } else {
-                        HomeAction::ResumeWindow(index)
-                    };
-                }
                 Panel::Audio(kind) => {
                     if let Some(device) = self.services.devices(kind).get(index) {
                         let id = device.id.clone();
@@ -912,6 +863,8 @@ impl Home {
             layout.y(1160.)
         } else if self.control_panel == Some(Panel::Gallery) {
             Self::gallery_rect(layout).1 - 2.0
+        } else if self.control_panel == Some(Panel::Switcher) {
+            rail::frame(layout, rail::HEIGHT).1 - 3.
         } else if self.control_panel == Some(Panel::Music) {
             self.music_top(layout)
         } else if let Some(panel) = self.control_panel {
@@ -1041,6 +994,7 @@ impl Home {
         let Some(panel) = self.control_panel else {
             return self.paint_live(cr, layout);
         };
+        if panel == Panel::Switcher { return self.paint_switcher(cr, layout); }
         if panel == Panel::Music { return self.paint_music(cr, layout); }
         if panel == Panel::Create {
             return self.paint_create(cr, layout);
@@ -1096,11 +1050,10 @@ impl Home {
         let title = match panel {
             Panel::Audio(Audio::Output) => "Sound",
             Panel::Audio(Audio::Input) => "Mic",
-            Panel::Switcher => "Switcher",
             Panel::Profile => "Profile",
             Panel::Accessories => "Accessories",
             Panel::Notifications => "Notifications",
-            Panel::Music | Panel::Create | Panel::Gallery => unreachable!(),
+            Panel::Music | Panel::Switcher | Panel::Create | Panel::Gallery => unreachable!(),
         };
         label(
             cr,
@@ -1118,8 +1071,6 @@ impl Home {
             match panel {
                 Panel::Accessories => summary.as_deref().unwrap_or_default(),
                 Panel::Audio(_) if count > 0 => "← / → Level     Enter Default     Options Mute",
-                Panel::Switcher if self.confirming_close => "Select Close again to confirm     Back to cancel",
-                Panel::Switcher if count > 0 => "← / → Resume or Close",
                 Panel::Notifications if count > 1 => "Options removes a selected notification",
                 _ => "",
             }
@@ -1139,9 +1090,8 @@ impl Home {
             let value = match panel {
                 Panel::Audio(Audio::Output) => "No audio outputs detected",
                 Panel::Audio(Audio::Input) => "No microphones detected",
-                Panel::Switcher => "No open games or apps",
                 Panel::Notifications => "No notifications",
-                Panel::Accessories | Panel::Profile | Panel::Music | Panel::Create | Panel::Gallery => unreachable!(),
+                Panel::Accessories | Panel::Profile | Panel::Music | Panel::Switcher | Panel::Create | Panel::Gallery => unreachable!(),
             };
             let Rect(x, y, _, h) = card.item(0, layout);
             label(
@@ -1170,9 +1120,8 @@ impl Home {
                     };
                     (format!("{mark}{}", device.name), format!("{level}   −  +"))
                 }
-                Panel::Switcher => (self.control_windows[index].0.clone(), self.control_windows[index].1.into()),
                 Panel::Profile => (["Profile", "Log Out"][index].into(), String::new()),
-                Panel::Music | Panel::Create | Panel::Gallery => unreachable!(),
+                Panel::Music | Panel::Switcher | Panel::Create | Panel::Gallery => unreachable!(),
                 Panel::Notifications => {
                     if index == 0 {
                         (
@@ -1185,18 +1134,17 @@ impl Home {
                 }
                 Panel::Accessories => ("Bluetooth Accessories".into(), String::new()),
             };
-            if focused && panel != Panel::Switcher {
+            if focused {
                 super::focus_sheen::mark(cr, Rect(x, y + 3., w, h - 6.), ((h - 6.) / 2.).min(24.));
                 super::pill(cr, x, y + 3.0, w, h - 6.0, (0.91, 0.93, 0.98, 1.0))?;
             }
-            let color = if focused && panel != Panel::Switcher {
+            let color = if focused {
                 ON_WHITE
             } else {
                 ON_PANEL
             };
             let label_width = w - match panel {
                 Panel::Audio(_) => 260.0,
-                Panel::Switcher => 550.0,
                 _ => 36.0,
             };
             card_line(
@@ -1207,28 +1155,7 @@ impl Home {
                 color,
                 Align::Left,
             )?;
-            if panel == Panel::Switcher {
-                label(cr, &value, (x + w - 368., y + h * 0.64), layout.y(27.), 400, (0.72, 0.76, 0.82), Align::Right);
-                for (left, name, close) in [
-                    (x + w - 342.0, "Resume", false),
-                    (x + w - 163.0, if focused && self.confirming_close { "Confirm" } else { "Close" }, true),
-                ] {
-                    let active = focused && close == self.control_close_window;
-                    if active {
-                        super::focus_sheen::mark(cr, Rect(left, y + 6., 160., h - 12.), ((h - 12.) / 2.).min(24.));
-                        super::pill(cr, left, y + 6.0, 160.0, h - 12.0, (0.91, 0.93, 0.98, 1.0))?;
-                    }
-                    label(
-                        cr,
-                        name,
-                        (left + 80.0, y + h * 0.66),
-                        layout.y(32.0),
-                        600,
-                        if active { ON_WHITE } else { ON_PANEL },
-                        Align::Center,
-                    );
-                }
-            } else if !value.is_empty() {
+            if !value.is_empty() {
                 label(
                     cr,
                     &value,
@@ -1430,13 +1357,14 @@ mod tests {
         assert_eq!(home.dock, dock);
         assert_eq!(home.control, 2);
         home.open_panel(Panel::Switcher);
-        home.set_switcher(vec![("Game".into(), "Parked"), ("App".into(), "Running")]);
+        home.set_switcher(vec![SwitcherEntry::fallback("Game", "Parked"), SwitcherEntry::fallback("App", "Running")]);
+        home.press_control(Keysym::Down);
         home.press_control(Keysym::Right);
         assert!(matches!(home.press_control(Keysym::Return), HomeAction::None));
-        assert!(home.confirming_close);
+        assert_eq!(home.switcher_focus, SwitcherFocus::Confirm);
         home.remove_switcher_row(0);
-        assert!(!home.confirming_close);
-        assert!(!home.control_close_window);
+        assert_eq!(home.switcher_focus, SwitcherFocus::Tiles);
+        home.press_control(Keysym::Down);
         home.press_control(Keysym::Right);
         home.press_control(Keysym::Return);
         assert!(matches!(home.press_control(Keysym::Return), HomeAction::CloseWindow(0)));

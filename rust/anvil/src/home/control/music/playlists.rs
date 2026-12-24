@@ -12,16 +12,13 @@ const PICKS: [(&str, &str, &str); 5] = [
     ("RapCaviar", "Hip-hop", "37i9dQZF1DX0XUsuxWHRQd"),
 ];
 
-pub(super) const VISIBLE: usize = 4;
 const COVERS: [&str; 6] = ["moon", "blue", "spin", "gold", "pulse", "sunset"];
-const SECONDS: f64 = 0.235;
 
 // Tile centers and extents are expressed in the draft's 1080p coordinates.
 // Keep the last position when switching between the rail, header and player.
 #[derive(Debug, Default)]
 pub(in crate::home) struct MusicCarousel {
     index: usize,
-    motion: Option<(Instant, Vec<(usize, Rect, f64)>)>,
     requested: Option<String>,
 }
 
@@ -51,7 +48,7 @@ impl Home {
     }
 
     pub(in crate::home::control) fn enter_music(&mut self) -> usize {
-        self.music.motion = None;
+        self.rail_motion = None;
         self.clamp_playlist();
         FIRST + self.music.index
     }
@@ -64,108 +61,30 @@ impl Home {
         }
     }
 
-    pub(super) fn playlist_count(&self) -> usize {
+    pub(in crate::home::control) fn playlist_count(&self) -> usize {
         // Fill short libraries with clearly distinguished Spotify suggestions.
         self.personal_count().max(PICKS.len())
     }
 
-    pub(super) fn playlist_index(&self) -> usize {
+    pub(in crate::home::control) fn playlist_index(&self) -> usize {
         self.music.index.min(self.playlist_count() - 1)
     }
 
     pub(super) fn clamp_playlist(&mut self) {
         if self.music.index >= self.playlist_count() {
             self.music.index = self.playlist_count() - 1;
-            self.music.motion = None;
+            self.rail_motion = None;
         }
-    }
-
-    pub(super) fn playlist_offset(&self) -> usize {
-        self.playlist_index()
-            .saturating_sub(1)
-            .min(self.playlist_count() - VISIBLE)
     }
 
     pub(super) fn focus_playlist(&mut self, index: usize) {
         let index = index.min(self.playlist_count() - 1);
         if index != self.music.index && !self.reduced_motion {
             let now = Instant::now();
-            self.music.motion = Some((now, self.playlist_rects(Some(now))));
+            self.begin_rail_slide(now);
         }
         self.music.index = index;
         self.control_row = FIRST + index;
-    }
-
-    pub(in crate::home) fn music_moving(&self, now: Instant) -> bool {
-        self.music_visible()
-            && !self.reduced_motion
-            && self
-                .music
-                .motion
-                .as_ref()
-                .is_some_and(|(at, _)| now.saturating_duration_since(*at).as_secs_f64() < SECONDS)
-    }
-
-    fn target_rect(&self, index: usize) -> Rect {
-        let current = self.playlist_index();
-        let x = 2.
-            + (index as f64 - self.playlist_offset() as f64) * 233.
-            + if index > current { 85. } else { 0. };
-        let w = if index == current { 294. } else { 209. };
-        Rect(x, 286. - w / 2., w, w)
-    }
-
-    fn playlist_rects(&self, now: Option<Instant>) -> Vec<(usize, Rect, f64)> {
-        let start = self.playlist_offset();
-        let mut tiles: Vec<_> = (start..start + VISIBLE)
-            .map(|i| (i, self.target_rect(i), 1.))
-            .collect();
-        let Some(now) = now.filter(|&now| self.music_moving(now)) else {
-            return tiles;
-        };
-        let Some((at, previous)) = &self.music.motion else {
-            return tiles;
-        };
-        let t = 1. - (1. - now.saturating_duration_since(*at).as_secs_f64() / SECONDS).powi(3);
-        // Resume from the on-screen positions if another press interrupts a slide.
-        for (index, r, alpha) in &mut tiles {
-            let Rect(x, y, w, _) = *r;
-            let (Rect(a, b, s, _), opacity) = previous
-                .iter()
-                .find(|(id, _, _)| id == index)
-                .map(|(_, r, o)| (*r, *o))
-                .unwrap_or((Rect(x + if *index == start { -233. } else { 233. }, y, w, w), 0.));
-            let size = s + (w - s) * t;
-            *r = Rect(a + (x - a) * t, b + (y - b) * t, size, size);
-            *alpha = opacity + (1. - opacity) * t;
-        }
-        for &(index, Rect(x, y, w, h), opacity) in previous {
-            if index < self.playlist_count() && (index + 1 == start || index == start + VISIBLE) {
-                let end = self.target_rect(index).0;
-                tiles.push((index, Rect(x + (end - x) * t, y, w, h), opacity * (1. - t)));
-            }
-        }
-        tiles
-    }
-
-    pub(super) fn hit_playlist(&self, x: f64, y: f64) -> Option<usize> {
-        self.playlist_rects(Some(Instant::now()))
-            .into_iter()
-            .take(VISIBLE)
-            .find(|(_, Rect(a, b, w, h), alpha)| *alpha > 0.15 && Rect(*a, *b, *w, *h + 48.).contains(x, y))
-            .map(|(i, _, _)| i)
-    }
-
-    pub(in crate::home) fn music_tiles(
-        &self,
-        layout: Layout,
-        now: Option<Instant>,
-    ) -> Vec<(usize, Rect, f64)> {
-        let (ox, oy, s) = frame(layout, HEIGHT);
-        self.playlist_rects(now)
-            .into_iter()
-            .map(|(i, Rect(x, y, w, _), alpha)| (i, Rect(ox + x * s, oy + y * s, w * s, w * s), alpha))
-            .collect()
     }
 
     fn playlist(&self, i: usize) -> (&str, &str) {
@@ -267,6 +186,7 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::home::control::rail::VISIBLE;
     use std::time::Duration;
 
     #[test]
@@ -275,17 +195,17 @@ mod tests {
         home.preview_music(false);
         home.reduced_motion = false;
         home.focus_playlist(1);
-        home.music.motion = None;
+        home.rail_motion = None;
         home.focus_playlist(2);
-        let start = home.music.motion.as_ref().unwrap().0;
-        home.music.motion.as_mut().unwrap().0 = start - Duration::from_millis(70);
-        let forward = home.music.motion.clone();
+        let start = home.rail_motion.as_ref().unwrap().0;
+        home.rail_motion.as_mut().unwrap().0 = start - Duration::from_millis(70);
+        let forward = home.rail_motion.clone();
         home.focus_playlist(1);
-        let reverse = home.music.motion.as_ref().unwrap().0;
-        let pose = home.playlist_rects(Some(reverse));
-        home.music.motion = forward;
+        let reverse = home.rail_motion.as_ref().unwrap().0;
+        let pose = home.rail_rects(Some(reverse));
+        home.rail_motion = forward;
         home.music.index = 2;
-        let previous = home.playlist_rects(Some(reverse));
+        let previous = home.rail_rects(Some(reverse));
         for (index, Rect(x, _, w, _), a) in previous {
             let (_, Rect(left, _, size, _), opacity) = pose.iter().find(|tile| tile.0 == index).unwrap();
             assert!((left - x).abs() < 0.001 && (size - w).abs() < 0.001);
@@ -293,8 +213,8 @@ mod tests {
         }
         home.reduced_motion = true;
         home.focus_playlist(4);
-        assert!(!home.music_moving(reverse));
-        let final_pose = home.playlist_rects(Some(reverse));
+        assert!(!home.rail_moving(reverse));
+        let final_pose = home.rail_rects(Some(reverse));
         assert_eq!(final_pose.len(), VISIBLE);
         assert!(matches!(final_pose.last(), Some((4, Rect(_, _, 294., _), 1.))));
     }

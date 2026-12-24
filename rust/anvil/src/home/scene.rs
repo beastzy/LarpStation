@@ -72,8 +72,8 @@ pub(super) struct Scene {
     volume_notice: Option<Layer>,
     control: Option<Layer>,
     control_panel: Option<Layer>,
-    music_covers: VecDeque<((usize, (String, bool, bool, bool)), Option<Layer>)>,
-    music_veil: Option<Layer>,
+    rail_covers: VecDeque<((usize, super::control::RailKey), Option<Layer>)>,
+    rail_veil: Option<Layer>,
     live_cards: [Option<Layer>; 3],
     control_scrim: Option<Layer>,
     control_vignette: [Option<Layer>; VignetteEdge::ALL.len()],
@@ -652,16 +652,16 @@ impl Scene {
                 }
             } else if home.has_control_panel() {
                 let progress = progress.min(home.panel_progress(now));
-                if home.music_visible() {
+                if home.rail_visible() {
                     // Reuse cover textures at their largest size. During a slide
                     // only the destination rectangles and opacity change.
                     let factor = f64::from(output.width) / DESIGN_WIDTH;
                     let pixels = (f64::from(output.height) / 1080.).min(1.5 * factor);
                     let raster = ((318. * pixels).ceil() as i32, (368. * pixels).ceil() as i32);
-                    for (i, Rect(x, y, size, _), alpha) in home.music_tiles(layout, Some(now)) {
+                    for (i, Rect(x, y, size, _), alpha) in home.rail_tiles(layout, Some(now)) {
                         if alpha <= 0.0 { continue; }
-                        let key = (i, home.music_tile_key(i));
-                        let slot = lru(&mut self.music_covers, key, 10);
+                        let key = (i, home.rail_tile_key(i));
+                        let slot = lru(&mut self.rail_covers, key, 10);
                         if slot.as_ref().is_none_or(|layer| layer.raster != raster) {
                             *slot = Some(Layer::new(raster, false));
                         }
@@ -669,9 +669,9 @@ impl Scene {
                         if let Err(error) = layer.upload(Revision::fixed(0,home.art_revision), |cr| {
                             cr.scale(pixels,pixels);
                             cr.translate(12.,12.);
-                            home.paint_music_tile(cr, i)
+                            home.paint_rail_tile(cr, i)
                         }) {
-                            tracing::warn!(%error, "Could not draw playlist");
+                            tracing::warn!(%error, "Could not draw Control Center tile");
                             continue;
                         }
                         let ratio = size / 294.;
@@ -736,10 +736,10 @@ impl Scene {
                     |cr| edge.paint(cr, layout),
                 );
             }
-            if home.music_visible() {
-                output.add(&mut elements,renderer,&mut self.music_veil,whole,6,false,
+            if home.rail_visible() {
+                output.add(&mut elements,renderer,&mut self.rail_veil,whole,6,false,
                     Revision::fixed(0,0),progress.min(home.panel_progress(now)),0.,
-                    |cr| home.paint_music_veil(cr,layout));
+                    |cr| home.paint_rail_veil(cr,layout));
             }
             if !home.visible {
                 return elements;
@@ -1941,14 +1941,14 @@ mod tests {
         assert_eq!(initial.iter().filter(|(_, _, r)| r.size.w == selected_width).count(), 1);
         home.press_gamepad(Keysym::Right);
         let now = Instant::now();
-        assert!(home.music_moving(now));
+        assert!(home.rail_moving(now));
         let moving = frame(&mut home, now + Duration::from_millis(50));
         let settled = frame(&mut home, now + Duration::from_millis(400));
         let focused = settled.iter().find(|(_, _, r)| r.size.w == selected_width).unwrap();
         let earlier = moving.iter().find(|e| e.0 == focused.0).unwrap();
         assert_eq!(earlier.1, focused.1);
         assert!(earlier.2.size.w < focused.2.size.w);
-        assert_eq!(scene.music_covers.len(), 6);
+        assert_eq!(scene.rail_covers.len(), 6);
     }
 
     #[test]

@@ -255,12 +255,13 @@ pub struct Home {
     control_row: usize,
     music: control::MusicCarousel,
     pub(crate) control_game: Option<String>,
-    control_windows: Vec<(String, &'static str)>,
+    control_windows: Vec<control::SwitcherEntry>,
+    switcher_revision: u64,
+    switcher_focus: control::SwitcherFocus,
+    rail_motion: Option<control::RailMotion>,
     dock: [control::Control; CONTROL.len()],
     editing_dock: Option<([control::Control; CONTROL.len()], usize)>,
     panel_opened: Option<Instant>,
-    confirming_close: bool,
-    control_close_window: bool,
     live_card: Option<control::LiveCard>,
     live_motion: Option<(Instant, [f64; 3])>,
     recording_since: Option<Instant>,
@@ -407,11 +408,12 @@ impl Home {
             music: Default::default(),
             control_game: None,
             control_windows: Vec::new(),
+            switcher_revision: 0,
+            switcher_focus: Default::default(),
+            rail_motion: None,
             dock,
             editing_dock: None,
             panel_opened: None,
-            confirming_close: false,
-            control_close_window: false,
             live_card: None,
             live_motion: None,
             recording_since: None,
@@ -538,7 +540,7 @@ impl Home {
             self.watch_services(false);
         }
         self.cancel_dock_edit();
-        self.confirming_close = false;
+        self.rail_motion = None;
         self.panel_opened = None;
         self.control_game = None;
         self.control_opened = None;
@@ -1298,7 +1300,7 @@ impl Home {
             || (!self.reduced_motion && self.status.capture_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (!self.reduced_motion && self.status.volume_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (self.overlay == Overlay::Hubs && self.hub_progress(now) < 1.0)
-            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0 || self.live_moving(now) || self.music_moving(now)))
+            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0 || self.live_moving(now) || self.rail_moving(now)))
             || (self.scene.border_animating && (self.visible || self.control_open()))
             || self.focus_sheen_phase(now).is_some()
             || (self.visible
@@ -1935,18 +1937,18 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "launch" | "control" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "launch" | "control" | "switcher" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+        if matches!(view, "control" | "switcher" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
@@ -1964,6 +1966,7 @@ impl Home {
                 self.preview_music(view == "music");
                 self.preview_spotify_library(view);
             }
+            "switcher" | "switcher-empty" | "switcher-close" => self.preview_switcher(view),
             "control-controller" => self.preview_controller_panel(),
             "control-live" | "control-goal" => {
                 // Standalone preview only. Never start a recording or contact a player.
@@ -2062,20 +2065,20 @@ impl Home {
             let now = Instant::now();
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+                if matches!(view, "control" | "switcher" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }
                     self.paint_control_scrim(cr, layout)?;
-                    if self.music_visible() { self.paint_music_veil(cr, layout)?; }
+                    if self.rail_visible() { self.paint_rail_veil(cr, layout)?; }
                     self.paint_control(cr, layout)?;
                     if self.has_control_panel() { self.paint_control_panel(cr, layout)?; }
-                    if self.music_visible() {
-                        for (i, visual::Rect(x,y,w,_), _) in self.music_tiles(layout,None) {
+                    if self.rail_visible() {
+                        for (i, visual::Rect(x,y,w,_), _) in self.rail_tiles(layout,None) {
                             cr.save()?;
                             cr.translate(x,y);
                             cr.scale(w/294.,w/294.);
-                            self.paint_music_tile(cr,i)?;
+                            self.paint_rail_tile(cr,i)?;
                             cr.restore()?;
                         }
                     }

@@ -30,7 +30,7 @@ To render a dashboard screenshot without opening a Wayland session:
 
 The accepted views are `welcome`, `games`, `launch`, `control-controller`, `apps`, `header`, `library`,
 `app-library`, `search`, `settings`, `sound`, `control`, `music`, `music-idle`,
-`music-app`, `music-stream`, `create`,
+`music-app`, `music-stream`, `switcher`, `switcher-empty`, `switcher-close`, `create`,
 `play`, `activities`, `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
 Use `play` and `activities` to compare the two positions of the same game page.

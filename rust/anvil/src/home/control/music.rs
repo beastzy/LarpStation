@@ -2,7 +2,7 @@
 mod library;
 mod player;
 mod playlists;
-use super::{Home, HomeAction, Keysym, Layout, Panel, Rect, Request, DESIGN_WIDTH};
+use super::{Home, HomeAction, Keysym, Layout, Panel, Rect, Request};
 use crate::home::{
     native::{label, short_label, tab_label, Align},
     rounded,
@@ -13,10 +13,8 @@ pub(in crate::home) use playlists::MusicCarousel;
 use playlists::FIRST;
 use std::f64::consts::{PI, TAU};
 
-const MUSIC_SCALE: f64 = 0.85;
-const WIDTH: f64 = 996.;
-const HEIGHT: f64 = 648.;
-const LIBRARY_HEIGHT: f64 = 670.;
+use super::rail::{frame, HEIGHT, LIBRARY_HEIGHT, WIDTH};
+
 const GREEN: (f64, f64, f64) = (0.118, 0.843, 0.376);
 const WHITE: (f64, f64, f64) = (1., 1., 1.);
 const MUTED: (f64, f64, f64) = (0.74, 0.76, 0.75);
@@ -33,21 +31,6 @@ const CY: f64 = 588.;
 const BAR: f64 = 586.;
 const LEFT: f64 = 645.;
 const SPAN: f64 = 343.;
-
-fn frame(layout: Layout, height: f64) -> (f64, f64, f64) {
-    let (width, scale) = if height == LIBRARY_HEIGHT {
-        (1500., layout.y(1.).min(1.) * 0.95)
-    } else {
-        (WIDTH, (layout.height / 1080.).min(1.5))
-    };
-    // Keep the player anchored above the dock and hit testing in sync.
-    let scale = scale * MUSIC_SCALE;
-    (
-        (DESIGN_WIDTH - width * scale) / 2.,
-        layout.y(1544.) - height * scale,
-        scale,
-    )
-}
 
 fn clock(t: u64) -> String {
     format!("{}:{:02}", t / 60, t % 60)
@@ -261,7 +244,7 @@ impl Home {
             }
             return self.click_library_panel(x, y);
         }
-        if let Some(i) = self.hit_playlist(x, y) {
+        if let Some(i) = self.hit_rail(x, y) {
             self.focus_playlist(i);
             self.control_message = None;
             return self.activate_playlist(i);
@@ -636,7 +619,7 @@ mod tests {
             home.press_music(Keysym::Right);
         }
         assert_eq!(home.control_row, FIRST + 6);
-        assert_eq!(home.playlist_offset(), 3);
+        assert_eq!(home.rail_offset(), 3);
         assert!(matches!(home.press_music(Keysym::Return), HomeAction::None));
         assert!(matches!(rx.try_recv(),Ok(Request::Spotify(Action::OpenPlaylist(uri))) if uri == path));
         home.services.playlists.truncate(1);
@@ -646,7 +629,7 @@ mod tests {
             home.press_music(Keysym::Left);
         }
         assert_eq!(home.control_row, FIRST);
-        assert_eq!(home.playlist_offset(), 0);
+        assert_eq!(home.rail_offset(), 0);
         home.press_music(Keysym::Right);
         home.press_music(Keysym::Return);
         assert!(

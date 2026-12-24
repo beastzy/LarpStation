@@ -328,9 +328,12 @@ or the keyboard Menu key on the icon row, move a control with Left or Right,
 then Select to save or Back to cancel. Home and Power stay at the ends.
 Opening another panel or closing the dock cancels an unfinished move.
 
-- **Switcher** shows the current, running and parked windows. Move right to
-  Close and confirm a second time. Switching away from a running game here
-  uses its When I Go Home setting. Running · Muted identifies a game left active.
+- **Switcher** shows up to four open games and apps at a time. Browse with
+  Left and Right, then press Select or click a cover to resume that window.
+  Down moves to Resume. Move Right to Close, or use Options on a cover to
+  focus Close directly. Select twice to confirm. Back cancels the action
+  and returns to the covers. Switching away from a running game uses its
+  When I Go Home setting. Running · Muted identifies a game left active.
 - **Game Base** opens Steam Friends for friends and chat.
 - **Accessories** shows controller status and opens Bluetooth Accessories.
 - **Profile** opens your Steam profile or takes you to the Log Out action.

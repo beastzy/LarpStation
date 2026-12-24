@@ -525,16 +525,17 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         for window in self.space.elements().rev().filter(|window| self.console_window_ready(window)) {
             let Some(surface) = window.wl_surface() else { continue };
             let identity = Identity::read(window, &surface, &self.display_handle);
+            let game = self.console_games.iter().find(|g| g.window == *window);
             let status = if self.control_return.as_ref() == Some(window) {
                 "Current"
-            } else if window.hidden() && self.console_games.iter().any(|g| g.window == *window && g.session.mode == Mode::Muted) {
+            } else if window.hidden() && game.is_some_and(|g| g.session.mode == Mode::Muted) {
                 "Running · Muted"
             } else if window.hidden() && self.is_parked_game(window) {
                 "Parked"
             } else {
                 "Running"
             };
-            labels.push((identity.label().to_owned(), status));
+            labels.push(self.home.switcher_entry(&identity, game.map(|g| g.app_id.as_str()), status));
             windows.push(window.clone());
         }
         self.switcher_windows = windows;

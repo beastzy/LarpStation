@@ -6,15 +6,6 @@ use crate::home::{
 };
 
 impl Home {
-    pub(in crate::home) fn paint_music_veil(&self, cr: &Context, layout: Layout) -> Result<(), Error> {
-        let fade = LinearGradient::new(0., 0., 0., layout.height);
-        for (offset, alpha) in [(0., 0.30), (0.34, 0.79), (0.7, 0.92), (1., 0.98)] {
-            fade.add_color_stop_rgba(offset, 0.018, 0.026, 0.062, alpha);
-        }
-        cr.set_source(&fade)?;
-        cr.paint()
-    }
-
     pub(in crate::home::control) fn paint_music(&self, cr: &Context, layout: Layout) -> Result<(), Error> {
         let (x, y, s) = frame(layout, self.panel_height());
         cr.save()?;
