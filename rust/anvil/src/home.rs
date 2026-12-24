@@ -1938,18 +1938,18 @@ impl Home {
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
-            "welcome" | "games" | "launch" | "control" | "switcher" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
+            "welcome" | "games" | "launch" | "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
             | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "switcher" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+        if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
             self.overlay = Overlay::Control;
         }
         match view {
@@ -1967,7 +1967,7 @@ impl Home {
                 self.preview_music(view == "music");
                 self.preview_spotify_library(view);
             }
-            "switcher" | "switcher-empty" | "switcher-close" => self.preview_switcher(view),
+            "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" => self.preview_switcher(view),
             "control-controller" => self.preview_controller_panel(),
             "control-live" | "control-goal" => {
                 // Standalone preview only. Never start a recording or contact a player.
@@ -2064,9 +2064,10 @@ impl Home {
             visual::paint_welcome(&cr, layout, 5.15, &self.particles)?;
         } else {
             let now = Instant::now();
+            let mut badge = None;
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "switcher" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+                if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }
@@ -2080,6 +2081,9 @@ impl Home {
                             cr.translate(x,y);
                             cr.scale(w/294.,w/294.);
                             self.paint_rail_tile(cr,i,false)?;
+                            if let Some(rect) = self.switcher_badge(i, visual::Rect(x,y,w,w)) {
+                                badge = Some((i, rect));
+                            }
                             cr.restore()?;
                         }
                     }
@@ -2089,6 +2093,10 @@ impl Home {
             if let Some(area) = selection {
                 let phase = if self.reduced_motion { 0 } else { self.orbit_phase(now) };
                 area.map((0., 0.), (1. / scale, 1. / scale)).paint_border(&cr, phase, self.high_contrast)?;
+            }
+            if let Some((i, visual::Rect(x, y, side, _))) = badge {
+                cr.translate(x, y);
+                self.paint_switcher_badge(&cr, i, side)?;
             }
         }
         surface.write_to_png(&mut fs::File::create(file)?)?;

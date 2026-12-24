@@ -242,6 +242,25 @@ impl Home {
             .map(|art| (art, self.control_windows[index].game))
     }
 
+    // Render the selected badge in front of the animated focus stroke.
+    pub(in crate::home) fn switcher_badge(&self, i: usize, Rect(x, y, w, h): Rect) -> Option<Rect> {
+        if self.control_panel != Some(Panel::Switcher) || i != self.control_row {
+            return None;
+        }
+        // Two units of padding on each side leave room for the game outline.
+        let side = w * 68. / 294.;
+        Some(Rect(x + (w - side) / 2., y + h - side / 2., side, side))
+    }
+
+    pub(in crate::home) fn paint_switcher_badge(
+        &mut self,
+        cr: &Context,
+        i: usize,
+        side: f64,
+    ) -> Result<(), Error> {
+        self.paint_switcher_logo(cr, i, side / 2., side / 2., side * 32. / 68.)
+    }
+
     fn paint_switcher_logo(
         &mut self,
         cr: &Context,
@@ -250,15 +269,18 @@ impl Home {
         y: f64,
         r: f64,
     ) -> Result<(), Error> {
+        let game = self.control_windows[index].game;
         let art = self.switcher_logo(index);
         cr.save()?;
         cr.translate(x, y);
-        cr.arc(0., 0., r, 0., TAU);
-        cr.set_source_rgb(0.065, 0.075, 0.11);
-        cr.fill_preserve()?;
-        cr.clip();
+        if game {
+            cr.arc(0., 0., r, 0., TAU);
+            cr.set_source_rgb(0.065, 0.075, 0.11);
+            cr.fill_preserve()?;
+            cr.clip();
+        }
         if let Some((icon, cover)) = art {
-            let side = if cover { r } else { r * 0.79 };
+            let side = if cover || !game { r } else { r * 0.79 };
             image(cr, &icon, (-side, -side, side * 2., side * 2.), cover)?;
         } else {
             let letter = self.control_windows[index]
@@ -269,6 +291,9 @@ impl Home {
             tab_label(cr, &letter.to_uppercase().to_string(), (0., 0.), r, 650, WHITE);
         }
         cr.restore()?;
+        if !game {
+            return Ok(());
+        }
         cr.set_source_rgba(1., 1., 1., 0.85);
         cr.set_line_width(2.);
         cr.arc(x, y, r, 0., TAU);
@@ -318,12 +343,11 @@ impl Home {
         if focus {
             self.focus_ring(cr, Rect(-7., -7., 308., 308.), 22.)?;
         }
-        if game || self.control_row == i {
-            self.paint_switcher_logo(cr, i, 252., 253., 32.)?;
-        }
-        let entry = &self.control_windows[i];
         if i != self.control_row {
-            bounded_label(cr, &entry.name, (147., 331.), 284., 29., 1);
+            if game {
+                self.paint_switcher_logo(cr, i, 147., 294., 32.)?;
+            }
+            bounded_label(cr, &self.control_windows[i].name, (147., 352.), 284., 29., 1);
         }
         Ok(())
     }
@@ -436,6 +460,9 @@ impl Home {
             }
         }
         self.set_switcher(rows);
+        if view == "switcher-app" {
+            self.control_row = self.control_windows.iter().position(|row| !row.game).unwrap_or(0);
+        }
         if view == "switcher-close" {
             self.switcher_focus = Confirm;
         }
@@ -469,6 +496,47 @@ mod tests {
                 .collect(),
         );
         home
+    }
+
+    #[test]
+    fn badge_straddles_the_bottom_edge_and_accepts_clicks_below_it() {
+        let mut home = open(2);
+        for game in [false, true] {
+            home.control_windows[0].game = game;
+            for height in [1200., 1620., 1800.] {
+                let layout = Layout { height };
+                let tile = home.rail_tiles(layout, None)[0].1;
+                let Rect(x, y, w, h) = tile;
+                let Rect(a, b, size, _) = home.switcher_badge(0, tile).unwrap();
+                assert!((a + size / 2. - (x + w / 2.)).abs() < 1e-6);
+                assert!((b + size / 2. - (y + h)).abs() < 1e-6);
+                assert!(matches!(
+                    home.click_control(layout, a + size / 2., b + size * 0.75),
+                    HomeAction::ResumeWindow(0)
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn app_badge_preserves_icon_corners_and_transparency() {
+        let mut home = open(1);
+        let icon = ImageSurface::create(cairo::Format::ARgb32, 64, 64).unwrap();
+        let path = PathBuf::from("square-app.png");
+        let cr = Context::new(&icon).unwrap();
+        cr.set_source_rgb(1., 1., 1.);
+        cr.rectangle(0., 0., 64., 32.);
+        cr.fill().unwrap();
+        home.art.insert(path.clone(), Some(icon));
+        home.control_windows[0].artwork = Some(path);
+        let mut target = ImageSurface::create(cairo::Format::ARgb32, 68, 68).unwrap();
+        home.paint_switcher_badge(&Context::new(&target).unwrap(), 0, 68.)
+            .unwrap();
+        let pixels = target.data().unwrap();
+        let pixel = |x: usize, y: usize| &pixels[(68 * y + x) * 4..(68 * y + x + 1) * 4];
+        assert_eq!(pixel(4, 4), &[255; 4]);
+        assert_eq!(pixel(34, 54), &[0; 4]);
+        assert_eq!(pixel(34, 66), &[0; 4]);
     }
 
     #[test]

@@ -72,6 +72,7 @@ pub(super) struct Scene {
     volume_notice: Option<Layer>,
     control: Option<Layer>,
     control_panel: Option<Layer>,
+    switcher_badge: Option<Layer>,
     rail_covers: VecDeque<((usize, super::control::RailKey), Option<Layer>)>,
     rail_veil: Option<Layer>,
     live_cards: [Option<Layer>; 3],
@@ -657,7 +658,8 @@ impl Scene {
                     // only the destination rectangles and opacity change.
                     let factor = f64::from(output.width) / DESIGN_WIDTH;
                     let pixels = (f64::from(output.height) / 1080.).min(1.5 * factor);
-                    let raster = ((318. * pixels).ceil() as i32, (368. * pixels).ceil() as i32);
+                    let tile_height = if home.control_panel == Some(super::control::Panel::Switcher) { 394. } else { 368. };
+                    let raster = ((318. * pixels).ceil() as i32, (tile_height * pixels).ceil() as i32);
                     for (i, Rect(x, y, size, _), alpha) in home.rail_tiles(layout, Some(now)) {
                         if alpha <= 0.0 { continue; }
                         let ratio = size / 294.;
@@ -676,6 +678,22 @@ impl Scene {
                             ));
                         }
                         let live = elements.len() > before;
+                        // Front-to-back order keeps the focus animation behind the icon.
+                        if let Some(Rect(bx, by, side, _)) = home.switcher_badge(i, Rect(x, y, size, size)) {
+                            let px = (68. * pixels).ceil().max(1.) as i32;
+                            let badge = match &mut self.switcher_badge {
+                                Some(layer) if layer.raster == (px, px) => layer,
+                                _ => self.switcher_badge.insert(Layer::new((px, px), false)),
+                            };
+                            if let Err(error) = badge.upload(Revision::fixed(version, home.art_revision),
+                                |cr| home.paint_switcher_badge(cr, i, f64::from(px))) {
+                                tracing::warn!(%error, "Could not draw Switcher badge");
+                            } else {
+                                output.add_element(&mut elements, renderer, badge,
+                                    (bx * factor, (by + dy) * factor),
+                                    (side * factor, side * factor), opacity, false, None);
+                            }
+                        }
                         let key = (i, home.rail_tile_key(i, live));
                         let slot = lru(&mut self.rail_covers, key, 10);
                         if slot.as_ref().is_none_or(|layer| layer.raster != raster) {
@@ -692,7 +710,7 @@ impl Scene {
                         }
                         output.add_element(&mut elements, renderer, layer,
                             ((x - ratio*12.)*factor,(y - ratio*12. + dy)*factor),
-                            (318.*ratio*factor,368.*ratio*factor),opacity,false,None);
+                            (318.*ratio*factor,tile_height*ratio*factor),opacity,false,None);
                     }
                 }
                 let panel = output.region(480.0, home.panel_top(layout), 2340.0, layout.y(1577.0));
