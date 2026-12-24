@@ -1,5 +1,6 @@
 mod live;
 mod music;
+pub(super) use music::MusicCarousel;
 pub(super) use live::LiveCard;
 
 use std::time::Instant;
@@ -600,7 +601,7 @@ impl Home {
         if panel == Panel::Music { self.spotify_library.preview_playlists(); }
         self.control_panel = Some(panel);
         self.control_parent = None;
-        self.control_row = if panel == Panel::Music { self.first_music_button() } else { 0 };
+        self.control_row = if panel == Panel::Music { self.enter_music() } else { 0 };
         self.control_close_window = false;
         self.control_message = None;
         self.changed();

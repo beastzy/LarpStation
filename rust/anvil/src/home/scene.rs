@@ -72,6 +72,8 @@ pub(super) struct Scene {
     volume_notice: Option<Layer>,
     control: Option<Layer>,
     control_panel: Option<Layer>,
+    music_covers: VecDeque<((usize, (String, bool, bool, bool)), Option<Layer>)>,
+    music_veil: Option<Layer>,
     live_cards: [Option<Layer>; 3],
     control_scrim: Option<Layer>,
     control_vignette: [Option<Layer>; VignetteEdge::ALL.len()],
@@ -650,6 +652,35 @@ impl Scene {
                 }
             } else if home.has_control_panel() {
                 let progress = progress.min(home.panel_progress(now));
+                if home.music_visible() {
+                    // Reuse cover textures at their largest size. During a slide
+                    // only the destination rectangles and opacity change.
+                    let factor = f64::from(output.width) / DESIGN_WIDTH;
+                    let pixels = (f64::from(output.height) / 1080.).min(1.5 * factor);
+                    let raster = ((318. * pixels).ceil() as i32, (368. * pixels).ceil() as i32);
+                    for (i, Rect(x, y, size, _), alpha) in home.music_tiles(layout, Some(now)) {
+                        if alpha <= 0.0 { continue; }
+                        let key = (i, home.music_tile_key(i));
+                        let slot = lru(&mut self.music_covers, key, 10);
+                        if slot.as_ref().is_none_or(|layer| layer.raster != raster) {
+                            *slot = Some(Layer::new(raster, false));
+                        }
+                        let layer = slot.as_mut().unwrap();
+                        if let Err(error) = layer.upload(Revision::fixed(0,home.art_revision), |cr| {
+                            cr.scale(pixels,pixels);
+                            cr.translate(12.,12.);
+                            home.paint_music_tile(cr, i)
+                        }) {
+                            tracing::warn!(%error, "Could not draw playlist");
+                            continue;
+                        }
+                        let ratio = size / 294.;
+                        let dy = layout.y(34.) * (1. - progress);
+                        output.add_element(&mut elements, renderer, layer,
+                            ((x - ratio*12.)*factor,(y - ratio*12. + dy)*factor),
+                            (318.*ratio*factor,368.*ratio*factor),progress * alpha,false,None);
+                    }
+                }
                 let panel = output.region(480.0, home.panel_top(layout), 2340.0, layout.y(1577.0));
                 output.add(
                     &mut elements,
@@ -704,6 +735,11 @@ impl Scene {
                     0.0,
                     |cr| edge.paint(cr, layout),
                 );
+            }
+            if home.music_visible() {
+                output.add(&mut elements,renderer,&mut self.music_veil,whole,6,false,
+                    Revision::fixed(0,0),progress.min(home.panel_progress(now)),0.,
+                    |cr| home.paint_music_veil(cr,layout));
             }
             if !home.visible {
                 return elements;
@@ -1881,6 +1917,37 @@ mod tests {
         let next = frame(&mut home, 520);
         let cards = end.iter().find(|(_, _, r)| r.size.w > 1000 && (225..240).contains(&r.size.h)).unwrap();
         assert!(next.contains(cards), "changing focus must reuse card pixels");
+    }
+
+    #[test]
+    fn music_repositions_cached_covers_when_navigating_with_the_gamepad() {
+        let mut home = Home::new_before_catalog();
+        home.root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        home.intro.done = true;
+        home.intro.notices = false;
+        home.visible = false;
+        home.reduced_motion = false;
+        home.toggle_control();
+        home.preview_music(false);
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        let mut frame = |home: &mut Home, now| {
+            let layers = scene.render(home, &mut renderer, (1920, 1080), 1., now, "12:34", 0);
+            layers.iter().map(|e| (e.id().clone(), e.current_commit(), e.geometry(1.0.into())))
+                .collect::<Vec<_>>()
+        };
+        let initial = frame(&mut home, Instant::now() + Duration::from_secs(1));
+        assert_eq!(initial.iter().filter(|(_, _, r)| r.size.w == 318).count(), 1);
+        home.press_gamepad(Keysym::Right);
+        let now = Instant::now();
+        assert!(home.music_moving(now));
+        let moving = frame(&mut home, now + Duration::from_millis(50));
+        let settled = frame(&mut home, now + Duration::from_millis(400));
+        let focused = settled.iter().find(|(_, _, r)| r.size.w == 318).unwrap();
+        let earlier = moving.iter().find(|e| e.0 == focused.0).unwrap();
+        assert_eq!(earlier.1, focused.1);
+        assert!(earlier.2.size.w < focused.2.size.w);
+        assert_eq!(scene.music_covers.len(), 6);
     }
 
     #[test]

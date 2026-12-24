@@ -352,12 +352,16 @@ and the speaker button to mute or unmute that stream. The system volume
 stays unchanged. An app that keeps a silent audio stream open may still
 appear active.
 
-When playback stops, Music defaults to Spotify. Press Down from playback
-to browse playlists below the player. **Your library** entries come first.
-**Spotify picks** fill the remaining rows with public recommendations.
-Select a row to start playback while you stay in Control Center. When the
-desktop client is closed, LarpStation asks it to start minimized. **Open
-Spotify** is the separate shortcut for switching to the app.
+Music opens on the Spotify playlist carousel. Use **Left** and **Right** to
+browse four covers at a time. Saved playlists come first. A short library
+gets extra recommendations, marked **Spotify picks** in the heading when
+selected. The covers use bundled illustrations. The compact player below
+shows the current track's artwork when available.
+
+Press **Select** on a playlist to request playback in Control Center.
+When the desktop client is closed, LarpStation asks it to start minimized.
+Press **Down** for playback or app volume controls. Press **Up** from
+the carousel or click its heading to reveal the Spotify actions.
 
 LarpStation uses a connected Spotify library, then playlists shared by the
 desktop client over MPRIS. If neither is available, it looks for saved
@@ -375,10 +379,10 @@ Spotify desktop app. If it isn't installed, **Web player** opens Spotify in
 your default browser. Use your existing session or sign in there if prompted.
 No developer setup is required.
 
-When the desktop player responds without a track, Music shows **Spotify is
-open**. Select **Play** if available, or choose a playlist below the player. The panel
-follows the player's reported playback state. An empty queue says nothing
-about your account login. Browser controls depend on what the browser exposes.
+When the desktop player responds without a track, select **Play** if
+available or choose a playlist. The panel follows the player's reported
+playback state. An empty queue says nothing about your account login.
+Browser controls depend on what the browser exposes.
 
 ### Connecting a personal library
 
@@ -428,16 +432,17 @@ revoke authorization at Spotify.
 
 | Input | Action |
 | --- | --- |
-| Left or Right | Move between shuffle, previous, play/pause, next and repeat |
-| Select | Activate the focused control |
-| Up from playback | Focus the progress bar if seeking is supported |
-| Left or Right on the bar | Seek 10 seconds backward or forward |
-| Up from the bar | Focus the main Spotify button or Your Library |
+| Left or Right on the carousel | Browse playlists |
+| Select | Activate the focused playlist or control |
+| Up from the carousel | Show Spotify actions |
 | Left or Right on the top row | Switch between the two actions |
-| Down from the top row or timeline | Return toward playback |
-| Down from playback or Right past the last button | Focus the first playlist |
-| Up or Down in playlists | Browse playlists |
-| Left in playlists | Return to the player |
+| Down from the top row | Return to the selected playlist |
+| Down from the carousel | Focus playback or app volume controls when available |
+| Left or Right on playback | Move between shuffle, previous, play/pause, next and repeat |
+| Down from playback | Focus the timeline when seeking is supported |
+| Left or Right on the timeline | Seek 10 seconds backward or forward |
+| Select on the timeline | Return to playback controls |
+| Up from playback or the timeline | Return to the selected playlist |
 | Back | Return to the dock or the Now Playing card |
 
 The panel skips unavailable controls. Repeat cycles through off, all and one.
@@ -447,8 +452,8 @@ play/pause and next.
 Home and game theme music fade out during detected playback. Game audio and system
 effects keep their own levels. The player reads metadata from the session
 media interface. It loads local covers or requests a Spotify image by ID from
-`i.scdn.co` while Control Center is open. Covers stay in memory. When a cover
-is unavailable the panel shows a record instead.
+`i.scdn.co` while Control Center is open. Covers stay in memory. If no cover is available,
+the player shows the Spotify logo or a colored audio icon.
 
 ## Sound and app notifications
 

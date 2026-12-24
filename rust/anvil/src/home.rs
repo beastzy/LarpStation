@@ -253,6 +253,7 @@ pub struct Home {
     control_opened: Option<Instant>,
     control_panel: Option<control::Panel>,
     control_row: usize,
+    music: control::MusicCarousel,
     pub(crate) control_game: Option<String>,
     control_windows: Vec<(String, &'static str)>,
     dock: [control::Control; CONTROL.len()],
@@ -403,6 +404,7 @@ impl Home {
             control_opened: None,
             control_panel: None,
             control_row: 0,
+            music: Default::default(),
             control_game: None,
             control_windows: Vec::new(),
             dock,
@@ -1296,7 +1298,7 @@ impl Home {
             || (!self.reduced_motion && self.status.capture_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (!self.reduced_motion && self.status.volume_at(now).is_some_and(|(_, alpha)| alpha < 1.0))
             || (self.overlay == Overlay::Hubs && self.hub_progress(now) < 1.0)
-            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0 || self.live_moving(now)))
+            || (self.control_open() && (self.control_progress(now) < 1.0 || self.panel_progress(now) < 1.0 || self.live_moving(now) || self.music_moving(now)))
             || (self.scene.border_animating && (self.visible || self.control_open()))
             || self.focus_sheen_phase(now).is_some()
             || (self.visible
@@ -1957,10 +1959,7 @@ impl Home {
                     self.services.media = Some(services::preview_source(view=="music-stream"));
                 }
                 if view == "music" {
-                    self.services.playlists.push(services::spotify::Playlist {
-                        title: "Night Drive".into(),
-                        path: "/lists/preview".into(),
-                    });
+                    self.preview_playlists();
                 }
                 self.preview_music(view == "music");
                 self.preview_spotify_library(view);
@@ -2068,8 +2067,18 @@ impl Home {
                         edge.paint(cr, layout)?;
                     }
                     self.paint_control_scrim(cr, layout)?;
+                    if self.music_visible() { self.paint_music_veil(cr, layout)?; }
                     self.paint_control(cr, layout)?;
                     if self.has_control_panel() { self.paint_control_panel(cr, layout)?; }
+                    if self.music_visible() {
+                        for (i, visual::Rect(x,y,w,_), _) in self.music_tiles(layout,None) {
+                            cr.save()?;
+                            cr.translate(x,y);
+                            cr.scale(w/294.,w/294.);
+                            self.paint_music_tile(cr,i)?;
+                            cr.restore()?;
+                        }
+                    }
                 }
                 Ok(())
             })?;

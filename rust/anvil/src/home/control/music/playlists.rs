@@ -1,6 +1,7 @@
-//! Keep playback and playlists on the same narrow, controller-friendly panel.
+//! Playlist identity, navigation geometry and cover textures for Music.
 use super::*;
-use crate::home::{native::ellipsized, spotify_library::Request as Job};
+use crate::home::{native::bounded_label, spotify_library::Request as Job};
+use std::time::Instant;
 
 pub(super) const FIRST: usize = 8;
 const PICKS: [(&str, &str, &str); 5] = [
@@ -11,14 +12,51 @@ const PICKS: [(&str, &str, &str); 5] = [
     ("RapCaviar", "Hip-hop", "37i9dQZF1DX0XUsuxWHRQd"),
 ];
 
-pub(super) const VISIBLE: usize = 5;
+pub(super) const VISIBLE: usize = 4;
+const COVERS: [&str; 6] = ["moon", "blue", "spin", "gold", "pulse", "sunset"];
+const SECONDS: f64 = 0.235;
 
-pub(super) fn row(i: usize) -> Rect {
-    Rect(51., 734. + 77. * i as f64, WIDTH - 102., 70.)
+// Tile centers and extents are expressed in the draft's 1080p coordinates.
+// Keep the last position when switching between the rail, header and player.
+#[derive(Debug, Default)]
+pub(in crate::home) struct MusicCarousel {
+    index: usize,
+    motion: Option<(Instant, Vec<(usize, Rect, f64)>)>,
+    requested: Option<String>,
 }
 
 impl Home {
-    fn personal_count(&self) -> usize {
+    pub(in crate::home) fn preview_playlists(&mut self) {
+        self.services.playlists = [
+            "Night Drive",
+            "Deep Focus",
+            "On Repeat",
+            "Golden Hour",
+            "After Hours",
+            "Neon City",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, title)| crate::home::services::spotify::Playlist {
+            title: title.into(),
+            path: format!("/lists/preview{i}"),
+        })
+        .collect();
+        self.music.requested = Some("/lists/preview0".into());
+        self.album_cover = self.art(&self.asset("ui/music/sunset.jpg"));
+    }
+
+    pub(in crate::home) fn music_visible(&self) -> bool {
+        self.control_panel == Some(Panel::Music) && !self.spotify_library.open()
+    }
+
+    pub(in crate::home::control) fn enter_music(&mut self) -> usize {
+        self.music.motion = None;
+        self.clamp_playlist();
+        FIRST + self.music.index
+    }
+
+    pub(super) fn personal_count(&self) -> usize {
         if self.spotify_library.lists.rows.is_empty() {
             self.services.playlists.len()
         } else {
@@ -27,130 +65,237 @@ impl Home {
     }
 
     pub(super) fn playlist_count(&self) -> usize {
-        self.personal_count().max(VISIBLE)
+        // Fill short libraries with clearly distinguished Spotify suggestions.
+        self.personal_count().max(PICKS.len())
+    }
+
+    pub(super) fn playlist_index(&self) -> usize {
+        self.music.index.min(self.playlist_count() - 1)
+    }
+
+    pub(super) fn clamp_playlist(&mut self) {
+        if self.music.index >= self.playlist_count() {
+            self.music.index = self.playlist_count() - 1;
+            self.music.motion = None;
+        }
     }
 
     pub(super) fn playlist_offset(&self) -> usize {
-        self.control_row
-            .saturating_sub(FIRST + VISIBLE - 1)
+        self.playlist_index()
+            .saturating_sub(1)
             .min(self.playlist_count() - VISIBLE)
     }
 
-    pub(super) fn activate_playlist(&mut self, i: usize) -> HomeAction {
-        let lib = &mut self.spotify_library;
-        if let Some(list) = lib.lists.rows.get(i) {
-            let id = list.id.clone();
-            lib.lists.focus = i + 1;
-            lib.start(Job::Play { id, position: None });
+    pub(super) fn focus_playlist(&mut self, index: usize) {
+        let index = index.min(self.playlist_count() - 1);
+        if index != self.music.index && !self.reduced_motion {
+            let now = Instant::now();
+            self.music.motion = Some((now, self.playlist_rects(Some(now))));
+        }
+        self.music.index = index;
+        self.control_row = FIRST + index;
+    }
+
+    pub(in crate::home) fn music_moving(&self, now: Instant) -> bool {
+        self.music_visible()
+            && !self.reduced_motion
+            && self
+                .music
+                .motion
+                .as_ref()
+                .is_some_and(|(at, _)| now.saturating_duration_since(*at).as_secs_f64() < SECONDS)
+    }
+
+    fn target_rect(&self, index: usize) -> Rect {
+        let current = self.playlist_index();
+        let x = 2.
+            + (index as f64 - self.playlist_offset() as f64) * 233.
+            + if index > current { 85. } else { 0. };
+        let w = if index == current { 294. } else { 209. };
+        Rect(x, 286. - w / 2., w, w)
+    }
+
+    fn playlist_rects(&self, now: Option<Instant>) -> Vec<(usize, Rect, f64)> {
+        let start = self.playlist_offset();
+        let mut tiles: Vec<_> = (start..start + VISIBLE)
+            .map(|i| (i, self.target_rect(i), 1.))
+            .collect();
+        let Some(now) = now.filter(|&now| self.music_moving(now)) else {
+            return tiles;
+        };
+        let Some((at, previous)) = &self.music.motion else {
+            return tiles;
+        };
+        let t = 1. - (1. - now.saturating_duration_since(*at).as_secs_f64() / SECONDS).powi(3);
+        // Resume from the on-screen positions if another press interrupts a slide.
+        for (index, r, alpha) in &mut tiles {
+            let Rect(x, y, w, _) = *r;
+            let (Rect(a, b, s, _), opacity) = previous
+                .iter()
+                .find(|(id, _, _)| id == index)
+                .map(|(_, r, o)| (*r, *o))
+                .unwrap_or((Rect(x + if *index == start { -233. } else { 233. }, y, w, w), 0.));
+            let size = s + (w - s) * t;
+            *r = Rect(a + (x - a) * t, b + (y - b) * t, size, size);
+            *alpha = opacity + (1. - opacity) * t;
+        }
+        for &(index, Rect(x, y, w, h), opacity) in previous {
+            if index < self.playlist_count() && (index + 1 == start || index == start + VISIBLE) {
+                let end = self.target_rect(index).0;
+                tiles.push((index, Rect(x + (end - x) * t, y, w, h), opacity * (1. - t)));
+            }
+        }
+        tiles
+    }
+
+    pub(super) fn hit_playlist(&self, x: f64, y: f64) -> Option<usize> {
+        self.playlist_rects(Some(Instant::now()))
+            .into_iter()
+            .take(VISIBLE)
+            .find(|(_, Rect(a, b, w, h), alpha)| *alpha > 0.15 && Rect(*a, *b, *w, *h + 48.).contains(x, y))
+            .map(|(i, _, _)| i)
+    }
+
+    pub(in crate::home) fn music_tiles(
+        &self,
+        layout: Layout,
+        now: Option<Instant>,
+    ) -> Vec<(usize, Rect, f64)> {
+        let (ox, oy, s) = frame(layout, HEIGHT);
+        self.playlist_rects(now)
+            .into_iter()
+            .map(|(i, Rect(x, y, w, _), alpha)| (i, Rect(ox + x * s, oy + y * s, w * s, w * s), alpha))
+            .collect()
+    }
+
+    fn playlist(&self, i: usize) -> (&str, &str) {
+        if let Some(row) = self.spotify_library.lists.rows.get(i) {
+            (&row.title, &row.id)
+        } else if i < self.personal_count() {
+            let list = &self.services.playlists[i];
+            (&list.title, &list.path)
         } else {
-            let action = if i < self.personal_count() {
-                let path = self.services.playlists[i].path.clone();
-                if path.starts_with("spotify:playlist:") {
-                    Action::OpenPlaylist(path)
-                } else {
-                    Action::Playlist(path)
-                }
+            let (name, _, id) = PICKS[i - self.personal_count()];
+            (name, id)
+        }
+    }
+
+    fn playing_playlist(&self, i: usize) -> bool {
+        self.music.requested.as_deref() == Some(self.playlist(i).1)
+            && self
+                .services
+                .media
+                .as_ref()
+                .is_some_and(|m| m.is_spotify() && m.playing)
+    }
+
+    pub(super) fn activate_playlist(&mut self, i: usize) -> HomeAction {
+        if i >= self.playlist_count() {
+            return HomeAction::None;
+        }
+        if self.playing_playlist(i) && self.music_enabled(PLAY) {
+            self.send_service(Request::Spotify(Action::Toggle));
+        } else {
+            let id = self.playlist(i).1.to_owned();
+            self.music.requested = Some(id.clone());
+            let lib = &mut self.spotify_library;
+            if i < lib.lists.rows.len() {
+                lib.lists.focus = i + 1;
+                lib.start(Job::Play { id, position: None });
             } else {
-                let Some((_, _, id)) = PICKS.get(i - self.personal_count()) else {
-                    return HomeAction::None;
+                let action = if i >= self.personal_count() {
+                    Action::OpenPlaylist(format!("spotify:playlist:{id}"))
+                } else if id.starts_with("spotify:playlist:") {
+                    Action::OpenPlaylist(id)
+                } else {
+                    Action::Playlist(id)
                 };
-                Action::OpenPlaylist(format!("spotify:playlist:{id}"))
-            };
-            self.send_service(Request::Spotify(action));
+                self.send_service(Request::Spotify(action));
+            }
         }
         self.changed();
         HomeAction::None
     }
 
-    pub(super) fn paint_playlists(&self, cr: &Context) -> Result<(), Error> {
-        let count = self.personal_count();
-        let offset = self.playlist_offset();
-        cr.set_source_rgba(1., 1., 1., 0.12);
-        cr.rectangle(65., 646., WIDTH - 130., 2.);
-        cr.fill()?;
-        spotify_mark(cr, 90., 691., 22.)?;
-        label(
-            cr,
-            if count == 0 { "Spotify picks" } else { "Playlists" },
-            (130., 705.),
-            39.,
-            730,
-            WHITE,
-            Align::Left,
-        );
-        let lib = &self.spotify_library;
-        let info = if matches!(lib.pending, Some(Job::Play { .. })) {
-            "Starting playback…".to_owned()
-        } else if let Some(msg) = lib.message {
-            msg.to_owned()
-        } else if count > VISIBLE {
-            format!("{}–{} of {}", offset + 1, offset + VISIBLE, count)
+    pub(in crate::home) fn music_tile_key(&self, i: usize) -> (String, bool, bool, bool) {
+        (
+            self.playlist(i).0.to_owned(),
+            self.control_row == FIRST + i,
+            self.playing_playlist(i),
+            self.high_contrast,
+        )
+    }
+
+    pub(in crate::home) fn paint_music_tile(&mut self, cr: &Context, i: usize) -> Result<(), Error> {
+        let focused = self.control_row == FIRST + i;
+        let name = COVERS[i % COVERS.len()];
+        let art = self.art(&self.asset(&format!("ui/music/{name}.jpg")));
+        cr.save()?;
+        rounded(cr, 0., 0., 294., 294., 16.);
+        cr.clip();
+        if let Some(art) = art {
+            crate::home::image(cr, &art, (0., 0., 294., 294.), true)?;
         } else {
-            String::new()
-        };
-        label(cr, &info, (WIDTH - 72., 703.), 27., 500, MUTED, Align::Right);
-        for slot in 0..VISIBLE {
-            let i = offset + slot;
-            let (title, sub) = if let Some(list) = lib.lists.rows.get(i) {
-                (list.title.as_str(), "Your library")
-            } else if i < count {
-                (self.services.playlists[i].title.as_str(), "Your library")
-            } else {
-                let (title, genre, _) = PICKS[i - count];
-                (title, if count > 0 { "Spotify pick" } else { genre })
-            };
-            let Rect(x, y, w, h) = row(slot);
-            let focused = self.control_row == FIRST + i;
-            rounded(cr, x, y, w, h, 15.);
-            if focused {
-                cr.set_source_rgba(GREEN.0, GREEN.1, GREEN.2, 0.17);
-            } else {
-                cr.set_source_rgba(1., 1., 1., 0.043);
-            }
-            cr.fill()?;
-            if focused {
-                self.focus_ring(cr, row(slot), 15.)?;
-            }
-            let (r, g, b) = if i < count {
-                GREEN
-            } else {
-                [
-                    (0.99, 0.36, 0.52),
-                    (0.18, 0.75, 0.9),
-                    (0.64, 0.43, 1.),
-                    (1., 0.59, 0.17),
-                    (0.15, 0.85, 0.55),
-                ][i - count]
-            };
-            let grad = LinearGradient::new(x + 15., y + 9., x + 64., y + 61.);
-            grad.add_color_stop_rgb(0., r, g, b);
-            grad.add_color_stop_rgb(1., r * 0.28, g * 0.23, b * 0.49);
-            rounded(cr, x + 15., y + 9., 52., 52., 8.);
-            cr.set_source(&grad)?;
-            cr.fill()?;
-            cr.set_source_rgba(1., 1., 1., 0.94);
-            for n in 0..5 {
-                let v = 8. + ((n * 11 + (i % 23) * 17) % 24) as f64;
-                rounded(cr, x + 25. + 7. * n as f64, y + 35. - v / 2., 4., v, 2.);
-            }
-            cr.fill()?;
-            ellipsized(cr, title, (x + 91., y + 46.), 938., 33., 680, 1.);
-            label(
-                cr,
-                sub,
-                (x + w - 94., y + 45.),
-                28.,
-                500,
-                if i < count { GREEN } else { MUTED },
-                Align::Right,
-            );
-            cr.set_source_rgba(1., 1., 1., if focused { 1. } else { 0.66 });
-            cr.move_to(x + w - 53., y + 22.);
-            cr.rel_line_to(21., 13.);
-            cr.rel_line_to(-21., 13.);
-            cr.close_path();
-            cr.fill()?;
+            cr.set_source_rgb(0.11, 0.13, 0.17);
+            cr.paint()?;
+            spotify_mark(cr, 147., 147., 42.)?;
         }
+        if !focused {
+            cr.set_source_rgba(0.03, 0.05, 0.1, 0.17);
+            cr.paint()?;
+        }
+        cr.restore()?;
+        if focused {
+            self.focus_ring(cr, Rect(-7., -7., 308., 308.), 22.)?;
+            cr.arc(250., 250., 27., 0., TAU);
+            cr.set_source_rgb(GREEN.0, GREEN.1, GREEN.2);
+            cr.fill()?;
+            cr.save()?;
+            cr.translate(250., 250.);
+            cr.scale(0.53, 0.53);
+            cr.set_source_rgb(0.025, 0.075, 0.045);
+            glyph(cr, PLAY, self.playing_playlist(i))?;
+            cr.restore()?;
+        }
+        let title = self.playlist(i).0;
+        // Labels scale with the cover so the title never crosses its neighbours.
+        bounded_label(cr, title, (147., 331.), 312., if focused { 27. } else { 30. }, 1);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn fast_reversal_reuses_visible_positions_and_reduced_motion_settles_at_once() {
+        let mut home = Home::new_before_catalog();
+        home.preview_music(false);
+        home.reduced_motion = false;
+        home.focus_playlist(1);
+        home.music.motion = None;
+        home.focus_playlist(2);
+        let start = home.music.motion.as_ref().unwrap().0;
+        home.music.motion.as_mut().unwrap().0 = start - Duration::from_millis(70);
+        let forward = home.music.motion.clone();
+        home.focus_playlist(1);
+        let reverse = home.music.motion.as_ref().unwrap().0;
+        let pose = home.playlist_rects(Some(reverse));
+        home.music.motion = forward;
+        home.music.index = 2;
+        let previous = home.playlist_rects(Some(reverse));
+        for (index, Rect(x, _, w, _), a) in previous {
+            let (_, Rect(left, _, size, _), opacity) = pose.iter().find(|tile| tile.0 == index).unwrap();
+            assert!((left - x).abs() < 0.001 && (size - w).abs() < 0.001);
+            assert!((opacity - a).abs() < 0.001);
+        }
+        home.reduced_motion = true;
+        home.focus_playlist(4);
+        assert!(!home.music_moving(reverse));
+        let final_pose = home.playlist_rects(Some(reverse));
+        assert_eq!(final_pose.len(), VISIBLE);
+        assert!(matches!(final_pose.last(), Some((4, Rect(_, _, 294., _), 1.))));
     }
 }

@@ -378,6 +378,7 @@ mod tests {
         home.apps.clear();
         home.toggle_control();
         home.preview_music(false);
+        home.press_gamepad(Keysym::Up);
         home
     }
 
