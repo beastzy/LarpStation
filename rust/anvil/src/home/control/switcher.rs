@@ -70,8 +70,10 @@ impl SwitcherEntry {
     }
 }
 
+// A parked client can still have its last buffer attached. Sampling that
+// buffer requires no resume command, input focus, or audio changes.
 fn preview_allowed(mode: Mode) -> bool {
-    matches!(mode, Mode::Playing | Mode::Muted)
+    mode != Mode::Closing
 }
 
 const RESUME: Rect = Rect(560., 551., 218., 74.);
@@ -303,13 +305,20 @@ impl Home {
     pub(super) fn paint_switcher_tile(&mut self, cr: &Context, i: usize, live: bool) -> Result<(), Error> {
         let focus = self.switcher_focused(i);
         let game = self.control_windows[i].game;
-        let art = self.control_windows[i].artwork.clone().and_then(|p| self.art(&p));
+        let art = self.control_windows[i]
+            .artwork
+            .clone()
+            .filter(|_| !live)
+            .and_then(|p| self.art(&p));
         cr.save()?;
         rounded(cr, 0., 0., 294., 294., 16.);
         cr.clip();
         hub_panel_gradient(cr, Rect(0., 0., 294., 294.))?;
         cr.paint()?;
-        if let Some(art) = art {
+        if live {
+            cr.set_source_rgb(0.012, 0.018, 0.032);
+            cr.paint()?;
+        } else if let Some(art) = art {
             let inset = if game { 0. } else { 61. };
             image(
                 cr,
@@ -332,10 +341,7 @@ impl Home {
                 WHITE,
             );
         }
-        if live {
-            cr.set_source_rgba(0.012, 0.018, 0.032, 0.88);
-            cr.paint()?;
-        } else if !focus {
+        if !live && !focus {
             cr.set_source_rgba(0.03, 0.05, 0.1, 0.17);
             cr.paint()?;
         }
@@ -477,10 +483,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn never_preview_a_suspended_or_closing_game() {
+    fn use_last_buffer_for_parked_games_but_never_preview_a_closing_game() {
         assert!(preview_allowed(Mode::Playing));
         assert!(preview_allowed(Mode::Muted));
-        assert!(!preview_allowed(Mode::Parked));
+        assert!(preview_allowed(Mode::Parked));
         assert!(!preview_allowed(Mode::Closing));
     }
 

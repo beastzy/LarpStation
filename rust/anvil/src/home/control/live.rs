@@ -157,7 +157,7 @@ impl Home {
     pub(super) fn paint_live(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
         let cards: Vec<_> = self.live_rects(layout, None).collect();
         for (card, rect) in cards {
-            self.paint_live_card(cr, layout, card, rect)?;
+            self.paint_live_card(cr, layout, card, rect, false)?;
         }
         Ok(())
     }
@@ -168,6 +168,7 @@ impl Home {
         layout: Layout,
         card: LiveCard,
         Rect(x, y, w, h): Rect,
+        preview: bool,
     ) -> Result<(), cairo::Error> {
         let active = self.live_focus();
         let u = (layout.height / 1800.).min(1.);
@@ -234,6 +235,7 @@ impl Home {
         super::super::rounded(cr, x, y, w, h, 30.);
         cr.clip();
         let cover = match card {
+            Game if preview => None,
             Game => self
                 .games
                 .iter()
@@ -264,7 +266,7 @@ impl Home {
             gradient.add_color_stop_rgb(1., 0.03, 0.04, 0.057);
             cr.set_source(gradient)?;
             cr.paint()?;
-            if !artwork {
+            if !artwork && !preview {
                 if let Some(art) = self.art(&self.asset(icon)) {
                     let side = h * 0.26;
                     super::super::image(cr, &art, (x + (w - side) * 0.5, y + h * 0.23, side, side), false)?;

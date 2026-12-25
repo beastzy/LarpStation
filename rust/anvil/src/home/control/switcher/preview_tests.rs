@@ -1,4 +1,4 @@
-//! An isolated Wayland client submits two frames to the same Switcher preview.
+//! An isolated Wayland client submits frames through Control Center and Switcher.
 use super::*;
 use crate::{home::scene::Scene, render::CustomRenderElements};
 use smithay::{
@@ -8,7 +8,10 @@ use smithay::{
 use smithay::{
     backend::{
         allocator::Fourcc,
-        renderer::{pixman::PixmanRenderer, utils::on_commit_buffer_handler, Bind, ExportMem, Offscreen},
+        renderer::{
+            pixman::PixmanRenderer, utils::on_commit_buffer_handler, ExportMem, ImportAll, ImportMem,
+            Offscreen,
+        },
     },
     delegate_compositor, delegate_shm,
     reexports::{
@@ -99,6 +102,27 @@ delegate_noop!(Game: ignore wl_shm_pool::WlShmPool);
 
 #[test]
 fn live_game_feed_updates_in_place_and_stops_when_unmapped() {
+    check_feed::<_, pixman::Image<'static, 'static>>(PixmanRenderer::new().unwrap(), Fourcc::Argb8888);
+}
+
+#[test]
+#[ignore = "requires surfaceless EGL"]
+fn live_game_feed_gles() {
+    use smithay::backend::{
+        egl::{native::EGLSurfacelessDisplay, EGLContext, EGLDisplay},
+        renderer::gles::{GlesRenderbuffer, GlesRenderer},
+    };
+    let display = unsafe { EGLDisplay::new(EGLSurfacelessDisplay) }.unwrap();
+    let context = EGLContext::new(&display).unwrap();
+    let renderer = unsafe { GlesRenderer::new(context) }.unwrap();
+    check_feed::<_, GlesRenderbuffer>(renderer, Fourcc::Abgr8888);
+}
+
+fn check_feed<R, T>(mut renderer: R, format: Fourcc)
+where
+    R: ImportAll + ImportMem + Offscreen<T> + ExportMem,
+    R::TextureId: Clone + Send + 'static,
+{
     let mut display = Display::<Server>::new().unwrap();
     let mut dh = display.handle();
     let mut server = Server {
@@ -121,10 +145,7 @@ fn live_game_feed_updates_in_place_and_stops_when_unmapped() {
     queue.blocking_dispatch(&mut game).unwrap();
     let surface = game.surface.unwrap();
     let shm = game.shm.unwrap();
-    let mut renderer = PixmanRenderer::new().unwrap();
-    let mut canvas: pixman::Image<'static, 'static> = renderer
-        .create_buffer(Fourcc::Argb8888, (960, 540).into())
-        .unwrap();
+    let mut canvas = renderer.create_buffer(format, (960, 540).into()).unwrap();
     let mut target = renderer.bind(&mut canvas).unwrap();
     let mut tracker = OutputDamageTracker::new((960, 540), 1.5, Transform::Normal);
     let mut home = Home::new_before_catalog();
@@ -132,26 +153,36 @@ fn live_game_feed_updates_in_place_and_stops_when_unmapped() {
     home.intro.done = true;
     home.reduced_motion = true;
     home.toggle_control();
-    home.open_panel(Panel::Switcher);
     let mut scene = Scene::default();
-    for (age, color) in [0xffff0000u32, 0xff00ff00].into_iter().enumerate() {
+    // Start on the game card, open Switcher, then verify a second commit
+    // without rebuilding the window list or changing selection.
+    for (step, color) in [0xff0000ffu32, 0xffff0000, 0xff00ff00].into_iter().enumerate() {
         let mut file = File::from(memfd_create("switcher-test", MemfdFlags::CLOEXEC).unwrap());
-        file.write_all(&color.to_ne_bytes().repeat(320 * 180)).unwrap();
-        let pool = shm.create_pool(file.as_fd(), 320 * 180 * 4, &q, ());
-        let frame = pool.create_buffer(0, 320, 180, 320 * 4, wl_shm::Format::Argb8888, &q, ());
+        file.write_all(&color.to_ne_bytes().repeat(640 * 360)).unwrap();
+        let pool = shm.create_pool(file.as_fd(), 640 * 360 * 4, &q, ());
+        let frame = pool.create_buffer(0, 640, 360, 640 * 4, wl_shm::Format::Argb8888, &q, ());
         surface.attach(Some(&frame), 0, 0);
-        surface.damage(0, 0, 320, 180);
+        surface.damage(0, 0, 640, 360);
         surface.commit();
         conn.flush().unwrap();
         display.dispatch_clients(&mut server).unwrap();
-        if age == 0 {
-            home.set_switcher(vec![SwitcherEntry {
-                game: true,
-                surface: server.surface.clone(),
-                ..SwitcherEntry::fallback("Test", "Current")
-            }]);
+        if step == 0 {
+            home.control_game = Some("123".into());
+            home.control_game_surface = server.surface.clone();
+        } else if step == 1 {
+            home.open_panel(Panel::Switcher);
+            let identity = Identity::default();
+            let root = server.surface.as_ref().unwrap();
+            let entry = |mode| home.switcher_entry(&identity, Some(("123", mode)), root, "Current");
+            assert!(entry(Mode::Muted).surface.is_some());
+            assert!(entry(Mode::Closing).surface.is_none());
+            assert!(home
+                .switcher_entry(&identity, None, root, "Running")
+                .surface
+                .is_none());
+            home.set_switcher(vec![entry(Mode::Playing)]);
         }
-        let elements = scene.render(
+        let mut elements = scene.render(
             &mut home,
             &mut renderer,
             (960, 540),
@@ -165,20 +196,44 @@ fn live_game_feed_updates_in_place_and_stops_when_unmapped() {
             .find(|e| matches!(e, CustomRenderElements::GamePreview(_)))
             .unwrap();
         let rect = preview.geometry(1.5.into());
-        assert_eq!(rect.size, (125, 70).into());
-        assert!((rect.loc.x + rect.size.w / 2 - 480).abs() <= 1);
+        let center = rect.loc.x + rect.size.w / 2;
+        if step == 0 {
+            assert!((center - 133).abs() <= 1);
+        } else {
+            assert_eq!(rect.size, (125, 70).into());
+            assert!((center - 480).abs() <= 1);
+        }
+        // In a running game the exact same surface also fills the output.
+        use smithay::backend::renderer::element::{surface::render_elements_from_surface_tree, Kind};
+        let background: Vec<CustomRenderElements<R>> = render_elements_from_surface_tree(
+            &mut renderer,
+            server.surface.as_ref().unwrap(),
+            (0, 0),
+            1.5,
+            1.,
+            Kind::Unspecified,
+        );
+        elements.extend(background);
+        let age = usize::from(step > 0);
         let result = tracker
             .render_output(&mut renderer, &mut target, age, &elements, [0., 0., 0., 1.])
             .unwrap();
         assert!(result.damage.is_some());
         result.sync.wait().unwrap();
         let map = renderer
-            .copy_framebuffer(&target, Rectangle::from_size((960, 540).into()), Fourcc::Argb8888)
+            .copy_framebuffer(&target, Rectangle::from_size((960, 540).into()), format)
             .unwrap();
         let bytes = renderer.map_texture(&map).unwrap();
-        let at = ((rect.loc.y + rect.size.h / 2) * 960 + 480) as usize * 4;
-        assert_eq!(&bytes[at..at + 4], &color.to_ne_bytes());
-        assert_ne!(&bytes[..4], &color.to_ne_bytes());
+        let at = ((rect.loc.y + rect.size.h / 2) * 960 + center) as usize * 4;
+        let mut expected = color.to_ne_bytes();
+        if format == Fourcc::Abgr8888 {
+            expected.swap(0, 2);
+        }
+        assert_eq!(&bytes[at..at + 4], &expected, "preview frame {step}");
+        if step > 0 {
+            // A missing preview would leave the opaque tile covering these pixels.
+            assert_ne!(&bytes[at + 100 * 960 * 4..at + 100 * 960 * 4 + 4], &expected);
+        }
     }
     surface.attach(None, 0, 0);
     surface.commit();

@@ -636,17 +636,37 @@ impl Scene {
                         *slot = Some(Layer::new(raster, false));
                     }
                     let layer = slot.as_mut().unwrap();
-                    let seconds = if card == super::control::LiveCard::Recording { home.live_second() } else { 0 };
-                    if let Err(error) = layer.upload(Revision::fixed(version, seconds), |cr| {
+                    let dy = layout.y(34.) * (1. - progress);
+                    let before = elements.len();
+                    if card == super::control::LiveCard::Game {
+                        if let Some(surface) = &home.control_game_surface {
+                            // Leave space for the pinned goal above and its title below.
+                            let bounds = Rectangle::new(
+                                (((x + width * 0.05) * factor).round() as i32,
+                                 ((y + dy + height * 0.13) * factor).round() as i32).into(),
+                                ((width * 0.90 * factor).round() as i32,
+                                 (height * 0.34 * factor).round() as i32).into(),
+                            );
+                            elements.extend(crate::render::game_preview(
+                                renderer, surface, bounds, scale, progress as f32,
+                            ));
+                        }
+                    }
+                    let preview = elements.len() > before;
+                    let detail = if card == super::control::LiveCard::Recording {
+                        home.live_second()
+                    } else {
+                        u64::from(preview)
+                    };
+                    if let Err(error) = layer.upload(Revision::fixed(version, detail), |cr| {
                         cr.scale(factor, factor);
-                        home.paint_live_card(cr, layout, card, Rect(pad, pad, w, h))
+                        home.paint_live_card(cr, layout, card, Rect(pad, pad, w, h), preview)
                     }) {
                         tracing::warn!(%error, "Could not draw Control Center card");
                         continue;
                     }
                     let sx = width / w;
                     let sy = height / h;
-                    let dy = layout.y(34.) * (1. - progress);
                     output.add_element(&mut elements, renderer, layer,
                         ((x - pad * sx) * factor, (y - pad * sy + dy) * factor),
                         (f64::from(raster.0) * sx, f64::from(raster.1) * sy), progress, false, None);

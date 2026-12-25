@@ -7,6 +7,7 @@ use smithay::{
 };
 
 #[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Identity {
     names: Vec<String>,
     title: String,
@@ -86,13 +87,19 @@ impl Identity {
             .is_some_and(|comm| matches!(comm.trim(), "steam" | "steamwebhelper"))
     }
 
+    // Look for an explicit Proton/Steam window class without trusting a
+    // document or web page title as evidence that a window is a game.
+    pub(crate) fn steam_window_ids(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().filter_map(|name| {
+            let (prefix, id) = name.rsplit_once('_')?;
+            ((prefix.eq_ignore_ascii_case("steam_app") || prefix.eq_ignore_ascii_case("steam_appid"))
+                && id.parse::<u32>().is_ok_and(|id| id != 0))
+                .then_some(id)
+        })
+    }
+
     pub(crate) fn matches_game(&self, app_id: &str, title: &str) -> bool {
-        let by_name = |name: &str| {
-            let name = name.to_ascii_lowercase();
-            name.strip_prefix("steam_app_").is_some_and(|id| id == app_id)
-                || name.strip_prefix("steam_appid_").is_some_and(|id| id == app_id)
-        };
-        if self.names.iter().any(|name| by_name(name)) {
+        if self.steam_window_ids().any(|id| id == app_id) {
             return true;
         }
         if self.is_steam_ui() {
@@ -130,4 +137,27 @@ fn normalize(value: &str) -> String {
         .filter(|ch| ch.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identify_proton_windows_by_class_even_after_the_launcher_exits() {
+        let mut id = Identity {
+            title: "steam_app_123".into(),
+            ..Identity::default()
+        };
+        assert_eq!(id.steam_window_ids().next(), None);
+        for class in ["Steam_App_123", "steam_appid_123"] {
+            id.names = vec!["game.exe".into(), class.into()];
+            assert_eq!(id.steam_window_ids().next(), Some("123"));
+            assert!(id.matches_game("123", ""));
+        }
+        for class in ["steam_app_0", "steam_app_", "steam_app_123.exe", "steamwebhelper"] {
+            id.names = vec![class.into()];
+            assert_eq!(id.steam_window_ids().next(), None);
+        }
+    }
 }

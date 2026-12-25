@@ -255,6 +255,7 @@ pub struct Home {
     control_row: usize,
     music: control::MusicCarousel,
     pub(crate) control_game: Option<String>,
+    pub(crate) control_game_surface: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
     control_windows: Vec<control::SwitcherEntry>,
     switcher_revision: u64,
     switcher_focus: control::SwitcherFocus,
@@ -407,6 +408,7 @@ impl Home {
             control_row: 0,
             music: Default::default(),
             control_game: None,
+            control_game_surface: None,
             control_windows: Vec::new(),
             switcher_revision: 0,
             switcher_focus: Default::default(),
@@ -544,6 +546,7 @@ impl Home {
         self.control_windows.clear();
         self.panel_opened = None;
         self.control_game = None;
+        self.control_game_surface = None;
         self.control_opened = None;
         self.control_panel = None;
         self.control_power = None;

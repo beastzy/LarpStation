@@ -319,7 +319,8 @@ to return, music for playback controls or the recording to stop and save.
 Back closes playback controls first. Down or Back from the row restores
 the previous dock item.
 
-The game card shows your pinned achievement and its description when focused.
+The game card shows the current gameplay above the title. When focused,
+it also shows your pinned achievement and its description.
 It changes to **Goal achieved** once Steam reports the unlock. Select **Return
 to game** or tap Guide to resume. Now Playing opens the same player as the Music button.
 
@@ -335,9 +336,10 @@ Opening another panel or closing the dock cancels an unfinished move.
   and returns to the covers. Switching away from a running game uses its
   When I Go Home setting. Running · Muted identifies a game left active.
   The header follows the selected game or app. Active games show their
-  current frames inside the cards, with the game icon in the lower corner.
-  Games that pause rendering when unfocused can hold their last frame.
-  Parked games keep their covers and stay suspended.
+  current frames inside the cards, with the game icon centered on the bottom edge.
+  Games that pause rendering can hold their last frame. Parked games stay
+  suspended and show their last attached frame when available. A cover
+  appears when the compositor cannot read a frame.
 - **Game Base** opens Steam Friends for friends and chat.
 - **Accessories** shows controller status and opens Bluetooth Accessories.
 - **Profile** opens your Steam profile or takes you to the Log Out action.

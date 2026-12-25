@@ -506,11 +506,18 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         }
         if !self.home.control_open() {
             let focus = self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus());
-            self.home.control_game = self.focused_console_game().map(|game| game.app_id.clone());
             self.control_return = self.space.elements().rev().find(|window| {
                 matches!(&focus, Some(KeyboardFocusTarget::Window(focused)) if focused == &window.0)
                     && self.console_window_ready(window)
             }).cloned();
+            // Resolve the mapped client before the overlay takes keyboard focus.
+            let preview = self.control_return.as_ref().and_then(|window| {
+                let surface = window.wl_surface()?;
+                let identity = Identity::read(window, &surface, &self.display_handle);
+                let (app_id, mode) = self.preview_game(window, &identity)?;
+                (mode == Mode::Playing).then(|| (app_id.to_owned(), surface.into_owned()))
+            });
+            (self.home.control_game, self.home.control_game_surface) = preview.unzip();
         }
         let action = self.home.toggle_control();
         if self.home.uses_keyboard() {
@@ -519,25 +526,41 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         self.apply_home_action(action);
     }
 
+    // Proton can map the actual player in a second toplevel after its launcher.
+    // Only associate secondary windows by Steam ID, never by a similar title.
+    // Keep process control and resume/close targeting tied to the original window.
+    fn preview_game<'a>(&'a self, window: &WindowElement, identity: &'a Identity) -> Option<(&'a str, Mode)> {
+        if let Some(game) = self.console_games.iter().find(|g| g.window == *window) {
+            return Some((&game.app_id, game.session.mode));
+        }
+        if let Some(id) = identity.steam_window_ids().next() {
+            let mode = self.console_games.iter().find(|g| g.app_id == id)
+                .map_or(Mode::Playing, |game| game.session.mode);
+            return Some((id, mode));
+        }
+        self.console_games.iter().find(|g| {
+            matches!(g.session.mode, Mode::Playing | Mode::Muted)
+                && identity.matches_game(&g.app_id, "")
+        }).map(|g| (g.app_id.as_str(), g.session.mode))
+    }
+
     fn refresh_console_switcher(&mut self) {
         let mut windows = Vec::new();
         let mut labels = Vec::new();
         for window in self.space.elements().rev().filter(|window| self.console_window_ready(window)) {
             let Some(surface) = window.wl_surface() else { continue };
             let identity = Identity::read(window, &surface, &self.display_handle);
-            let game = self.console_games.iter().find(|g| g.window == *window);
+            let game = self.preview_game(window, &identity);
             let status = if self.control_return.as_ref() == Some(window) {
                 "Current"
-            } else if window.hidden() && game.is_some_and(|g| g.session.mode == Mode::Muted) {
+            } else if window.hidden() && matches!(game, Some((_, Mode::Muted))) {
                 "Running · Muted"
             } else if window.hidden() && self.is_parked_game(window) {
                 "Parked"
             } else {
                 "Running"
             };
-            labels.push(self.home.switcher_entry(
-                &identity, game.map(|g| (g.app_id.as_str(), g.session.mode)), &surface, status,
-            ));
+            labels.push(self.home.switcher_entry(&identity, game, &surface, status));
             windows.push(window.clone());
         }
         self.switcher_windows = windows;
@@ -587,6 +610,13 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             keyboard.set_focus(self, None, SCOUNTER.next_serial());
         }
         for window in self.space.elements() {
+            // Control Center owns the seat, but the fullscreen game is still
+            // visible. Avoid asking the client to minimize or stop rendering.
+            if self.home.control_open() && self.home.control_game_surface.is_some()
+                && self.control_return.as_ref() == Some(window)
+            {
+                continue;
+            }
             window.0.set_activated(false);
         }
         self.flush_console_activation();
@@ -622,6 +652,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         let under_control = self.control_return.as_ref() == Some(window);
         if under_control {
             self.control_return = None;
+            self.home.control_game_surface = None;
+            self.home.control_game = None;
         }
         let focused = self.seat.get_keyboard().is_some_and(|keyboard| {
             matches!(keyboard.current_focus(), Some(KeyboardFocusTarget::Window(focus)) if focus == window.0)
