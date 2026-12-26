@@ -51,11 +51,10 @@ impl Cue {
         Self::Typing,
     ];
 
-    // A fresh PipeWire session can still be negotiating the output when
-    // the carousel enters. Keep the stinger through that initial wait only.
+    // Never start a stale entrance cue on top of the next event.
     fn max_delay(self) -> Duration {
         match self {
-            Self::Home => Duration::from_millis(2200),
+            Self::Home => Duration::from_millis(950),
             Self::Peripherals => Duration::from_millis(450),
             _ => Duration::from_millis(250),
         }
@@ -91,6 +90,7 @@ pub(super) struct Audio {
 
 enum Message {
     OutputReady,
+    CancelEntrance,
     Cue(Cue, Instant),
     Mix(f32, f32),
     Theme(super::themes::Command),
@@ -113,7 +113,15 @@ impl Audio {
     }
 
     pub(super) fn cue(&self, cue: Cue) {
-        let _ = self.sender.send(Message::Cue(cue, Instant::now()));
+        self.cue_at(cue, Instant::now());
+    }
+
+    pub(super) fn cue_at(&self, cue: Cue, at: Instant) {
+        let _ = self.sender.send(Message::Cue(cue, at));
+    }
+
+    pub(super) fn cancel_entrance(&self) {
+        let _ = self.sender.send(Message::CancelEntrance);
     }
 
     pub(super) fn mix(&self, music: f32, effects: f32) {
@@ -312,9 +320,36 @@ struct Effect {
 }
 
 impl Effect {
+    // Jump into an entrance already in motion when the audio server is late.
+    // Preserve normal attacks within a frame or two. Ramp only the join, on
+    // whole sample frames, so a nonzero first sample cannot introduce a click.
+    fn playback(&self, cue: Cue, late: Duration) -> std::borrow::Cow<'_, [f32]> {
+        if !matches!(cue, Cue::Home | Cue::Peripherals) || late <= Duration::from_millis(32) {
+            return std::borrow::Cow::Borrowed(&self.data);
+        }
+        let rate = self.spec.frequency as usize;
+        let channels = self.spec.channels as usize;
+        let skip = (late.as_secs_f64() * rate as f64) as usize * channels;
+        let mut samples = self.data.get(skip..).unwrap_or_default().to_vec();
+        let fade = (rate / 100).max(1);
+        for (i, frame) in samples.chunks_exact_mut(channels).take(fade).enumerate() {
+            let t = i as f32 / fade as f32;
+            for value in frame { *value *= t * t * (3. - 2. * t); }
+        }
+        std::borrow::Cow::Owned(samples)
+    }
+
     fn bind(&self, device: &Device) -> Option<Stream> {
         Stream::new(&self.spec, self.gain).filter(|stream| stream.bind(device))
     }
+}
+
+// Give the two entrance sounds room over the continuing greeter music.
+// Only the dashboard music stream changes. Never touch the user's mixer here.
+fn entrance_gain(elapsed: Duration) -> f32 {
+    let t = elapsed.as_secs_f32();
+    let depth = (t / 0.08).min((2.40 - t) / 0.64).clamp(0., 1.);
+    1. - 0.25 * depth * depth * (3. - 2. * depth)
 }
 
 fn ramp(current: f32, target: f32, elapsed: Duration) -> f32 {
@@ -425,6 +460,8 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let mut level = 0.0;
     let mut effects_level = 1.0;
     let mut last_step = Instant::now();
+    let mut entrance = None;
+    let mut balance = 1.0;
     let mut pending = Vec::new();
     // Music has its own stream, so a longer decode buffer absorbs scheduling
     // delays without delaying navigation effects or pausing music on launch.
@@ -437,14 +474,17 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     // for pactl on minimal distributions or delay nested and explicit drivers.
     let mut waiting = native && pulse_session();
     if waiting {
-        next_device_attempt += Duration::from_secs(2);
+        next_device_attempt += Duration::from_millis(450);
     }
     let mut full_since = None;
     let mut reconnect = false;
+    let mut switching_sink = false;
     let mut attempts = 0;
     loop {
-        if reconnect {
-            tracing::warn!("LarpStation audio output stopped responding, reconnecting");
+        if reconnect || switching_sink {
+            if reconnect {
+                tracing::warn!("LarpStation audio output stopped responding, reconnecting");
+            }
             streams.clear();
             music = None;
             device = None;
@@ -452,11 +492,22 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             full_since = None;
             reconnect = false;
             attempts = 0;
-            next_device_attempt = Instant::now() + Duration::from_millis(250);
+            next_device_attempt = Instant::now();
+            if switching_sink {
+                // A real output replaced a temporary sink. Resume the ongoing
+                // entrance at its original time, without the error retry delay.
+                switching_sink = false;
+                handoff = native && std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
+                if let Some(start) = entrance {
+                    pending.push((Cue::Home, start));
+                }
+            } else {
+                next_device_attempt += Duration::from_millis(250);
+            }
         }
         let timeout = if device.is_none() {
             Some(next_device_attempt.saturating_duration_since(Instant::now()))
-        } else if music.is_some() && level != requested {
+        } else if music.is_some() && (level != requested || entrance.is_some() || balance != 1.) {
             Some(Duration::from_millis(8))
         } else if requested > 0.0 && music.is_some() {
             Some(Duration::from_millis(60))
@@ -475,13 +526,17 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             }
         };
         match message {
+            Some(Message::CancelEntrance) => {
+                pending.retain(|(cue, _)| !matches!(cue, Cue::Home | Cue::Peripherals));
+                entrance = None;
+            }
             Some(Message::OutputReady) => {
                 if waiting {
                     waiting = false;
                     next_device_attempt = Instant::now();
                     // If the timeout opened a fallback before the server
                     // had a real sink, reconnect to the now usable output.
-                    reconnect = device.is_some();
+                    switching_sink = device.is_some();
                     continue;
                 }
             }
@@ -511,9 +566,11 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             next_device_attempt =
                 Instant::now() + Duration::from_millis(if attempts < 4 { 100 } else { 750 });
             if let Some(device) = &device {
-                music = theme
-                    .as_ref()
-                    .and_then(|track| Stream::new(&track.spec(), 0.25 * level));
+                // Sink negotiation time is not a fade. Start from zero even
+                // when resuming the greeter track in the middle of a waveform.
+                level = 0.;
+                last_step = Instant::now();
+                music = theme.as_ref().and_then(|track| Stream::new(&track.spec(), 0.));
                 if theme.is_some() && music.is_none() {
                     reconnect = true;
                     continue;
@@ -534,7 +591,8 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             continue;
         };
         for (cue, requested_at) in pending.drain(..) {
-            if effects_level == 0.0 || requested_at.elapsed() > cue.max_delay() {
+            let late = requested_at.elapsed();
+            if effects_level == 0.0 || late > cue.max_delay() {
                 continue;
             }
             let Some(effect) = effects.get(&cue) else {
@@ -557,20 +615,32 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                     unsafe { SDL_ClearAudioStream(stream.0.as_ptr()) };
                 }
                 stream.gain(effect.gain * effects_level);
-                if !stream.append(&effect.data) || !unsafe { SDL_FlushAudioStream(stream.0.as_ptr()) } {
+                let samples = effect.playback(cue, late);
+                if samples.is_empty() { continue; }
+                if !stream.append(&samples) || !unsafe { SDL_FlushAudioStream(stream.0.as_ptr()) } {
                     reconnect = true;
                     break;
                 }
-                tracing::debug!(?cue, "Queued Console DE sound");
+                if cue == Cue::Home {
+                    entrance = Some(requested_at);
+                }
+                tracing::debug!(?cue, delay_ms = late.as_millis(), "Queued Console DE sound");
             }
         }
         if let (Some(music), Some(track)) = (&music, &mut theme) {
-            if level != requested {
-                let now = Instant::now();
-                level = ramp(level, requested, now.duration_since(last_step));
-                last_step = now;
-                music.gain(0.25 * level);
+            let now = Instant::now();
+            if requested == 0. || effects_level == 0. || entrance.is_some_and(|start|
+                now.saturating_duration_since(start) >= Duration::from_millis(2400)) {
+                entrance = None;
             }
+            let target = entrance.map_or(1., |start| entrance_gain(now.saturating_duration_since(start)));
+            if level != requested || balance != target {
+                let elapsed = now.saturating_duration_since(last_step);
+                level = ramp(level, requested, elapsed);
+                balance = ramp(balance, target, elapsed);
+                music.gain(0.25 * level * balance);
+            }
+            last_step = now;
             if (level > 0.0) != playing {
                 if level > 0.0 {
                     playing = music.bind(device);
@@ -628,6 +698,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let mut home = crate::home::Home::new_before_catalog();
         home.do_not_disturb = true;
+        home.status.mic = Some(true);
         home.audio = Some(Audio { sender });
         home.audio_active = true;
         home.intro = Default::default();
@@ -639,9 +710,9 @@ mod tests {
         assert!(receiver.try_recv().is_err());
         home.advance_intro(frame(80));
         assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Home, _))));
-        home.advance_intro(frame(2700));
+        home.advance_intro(frame(1360));
         assert!(receiver.try_recv().is_err());
-        home.advance_intro(frame(2740));
+        home.advance_intro(frame(1380));
         assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Peripherals, _))));
         assert!(home.status.opacity(frame(2800), true).is_some());
         home.advance_intro(frame(3600));
@@ -649,9 +720,102 @@ mod tests {
     }
 
     #[test]
-    fn login_cues_survive_initial_output_negotiation_without_queuing_old_input() {
-        assert!(Cue::Home.max_delay() > Duration::from_secs(2));
-        assert!(Cue::Home.max_delay() < Duration::from_millis(2660));
+    fn slow_device_discovery_has_one_bounded_login_notification() {
+        let (sender, receiver) = mpsc::channel();
+        let mut home = crate::home::Home::new_before_catalog();
+        home.do_not_disturb = false;
+        home.audio = Some(Audio { sender });
+        home.audio_active = true;
+        home.intro = Default::default();
+        home.intro.greeter_entrance = true;
+        let start = Instant::now();
+        home.begin_greeter_entrance(start);
+        home.advance_intro(start + Duration::from_millis(1800));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Home, at)) if at == start + Duration::from_millis(70)));
+        assert!(!home.intro.notices);
+        home.advance_intro(start + Duration::from_millis(2740));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Peripherals, _))));
+        home.update_controller(1, Some(95));
+        home.update_microphone(true);
+        home.advance_intro(start + Duration::from_secs(4));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn interrupt_cancels_pending_login_audio_before_any_new_input() {
+        let (sender, receiver) = mpsc::channel();
+        let mut home = crate::home::Home::new_before_catalog();
+        home.audio = Some(Audio { sender });
+        home.audio_active = true;
+        home.intro = Default::default();
+        home.intro.greeter_entrance = true;
+        let start = Instant::now();
+        home.begin_greeter_entrance(start);
+        home.advance_intro(start + Duration::from_millis(90));
+        home.finish_intro();
+        home.advance_intro(start + Duration::from_secs(5));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Home, _))));
+        assert!(matches!(receiver.try_recv(), Ok(Message::CancelEntrance)));
+        assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn late_entrance_joins_the_correct_frame_without_a_click() {
+        let effect = Effect {
+            spec: AudioSpec { format: FLOAT, channels: 2, frequency: 48_000 },
+            data: [0.5, -0.5].repeat(48_000),
+            gain: 1.,
+        };
+        let late = Duration::from_millis(370);
+        let joined = effect.playback(Cue::Home, late);
+        assert_eq!(joined.len(), 630 * 48 * 2);
+        assert_eq!(&joined[..2], &[0., 0.]);
+        assert_eq!(&joined[960..962], &[0.5, -0.5]);
+        assert_eq!(effect.playback(Cue::Move, late).len(), effect.data.len());
+        assert_eq!(effect.playback(Cue::Home, Duration::ZERO).as_ref(), effect.data);
+        assert_eq!(entrance_gain(Duration::ZERO), 1.);
+        assert_eq!(entrance_gain(Duration::from_millis(160)), 0.75);
+        assert_eq!(entrance_gain(Duration::from_millis(1510)), 0.75);
+        assert_eq!(entrance_gain(Duration::from_millis(2400)), 1.);
+    }
+
+    #[test]
+    #[ignore = "requires an isolated SDL disk output"]
+    fn login_disk_mix() {
+        assert_eq!(std::env::var("SDL_AUDIO_DRIVER").as_deref(), Ok("disk"));
+        let output = PathBuf::from(std::env::var_os("SDL_AUDIO_DISK_OUTPUT_FILE").unwrap());
+        assert!(!output.exists());
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx");
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || run(path, receiver, false));
+        let mut home = crate::home::Home::new_before_catalog();
+        home.intro = Default::default();
+        home.intro.greeter_entrance = true;
+        home.status.mic = Some(true);
+        home.audio = Some(Audio { sender });
+        home.mix = [100, 100];
+        home.set_audio_active(true);
+        let start = Instant::now();
+        home.begin_greeter_entrance(start);
+        while start.elapsed() < Duration::from_millis(3600) {
+            home.advance_intro(Instant::now());
+            thread::sleep(Duration::from_millis(8));
+        }
+        drop(home);
+        worker.join().unwrap();
+        let raw = std::fs::read(&output).unwrap();
+        let samples: Vec<_> = raw.chunks_exact(2).map(|v| i16::from_ne_bytes([v[0], v[1]]).unsigned_abs()).collect();
+        // SDL's disk driver defaults to stereo signed 16-bit PCM at 44.1 kHz.
+        assert!(samples.len() > 3 * 44100 * 2);
+        assert!(samples.iter().all(|v| *v < 32767));
+        for chunk in samples.chunks_exact(2 * 4410).skip(2) {
+            assert!(chunk.iter().any(|v| *v > 32), "silent 100 ms in login mix");
+        }
+    }
+
+    #[test]
+    fn login_cues_expire_before_the_next_event() {
+        assert!(Cue::Home.max_delay() < Duration::from_millis(1300));
         assert!(Cue::Peripherals.max_delay() >= Duration::from_millis(450));
         assert_eq!(Cue::Move.max_delay(), Duration::from_millis(250));
     }

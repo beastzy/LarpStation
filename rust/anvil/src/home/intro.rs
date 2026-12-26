@@ -8,7 +8,10 @@ const GREETER_ENTRANCE_START: f64 = 0.07;
 // One presentation clock, relative to the first visible row. The far end
 // of the row is still travelling when the header starts to appear.
 const HEADER_START: f64 = 1.52;
-const NOTICES_START: f64 = 2.66;
+const HEADER_END: f64 = 2.66;
+// The reference shows the mic and pad at +1.37 s, about 1.30 s after
+// the first moving tile. Their timing is independent of the longer row animation.
+const NOTICES_START: f64 = 1.30;
 const INFO_START: f64 = 2.91;
 const END: f64 = 3.49;
 
@@ -44,8 +47,8 @@ impl Intro {
         if self.greeter_entrance { GREETER_ENTRANCE_START } else { ENTRANCE_START }
     }
 
-    pub(super) fn notices_start(&self) -> f64 {
-        self.entrance_start() + NOTICES_START
+    pub(super) fn notices_start(&self, ready: bool) -> f64 {
+        self.entrance_start() + if ready { NOTICES_START } else { HEADER_END }
     }
 
     pub(super) fn end(&self) -> f64 {
@@ -112,7 +115,7 @@ impl Intro {
         Some(Phase {
             welcome: (!self.greeter_entrance && elapsed < WELCOME_DURATION).then_some(elapsed),
             entrance: (row_time < ENTRANCE_DURATION).then_some(row_time),
-            header: fade(HEADER_START, NOTICES_START),
+            header: fade(HEADER_START, HEADER_END),
             info: fade(INFO_START, END),
         })
     }

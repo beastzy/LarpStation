@@ -379,6 +379,16 @@ fn watch(
     reset_volume: bool,
     audio: Option<super::audio::Audio>,
 ) {
+    // Don't make the first sound wait for D-Bus or media player discovery.
+    let mut reset_attempts = if !reset_volume {
+        0
+    } else if reset_output_level().is_some() {
+        if let Some(audio) = &audio { audio.output_ready(); }
+        0
+    } else {
+        10
+    };
+    let mut reset_at = Instant::now() + Duration::from_millis(150);
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok();
     let (art, jobs) = mpsc::channel();
     let sender = updates.clone();
@@ -389,8 +399,6 @@ fn watch(
     let mut sources = sources::Sources::default();
     let mut playlists_at = Instant::now();
     let mut pending_playlist: Option<(String, Option<Instant>)> = None;
-    let mut reset_attempts = if reset_volume { 11 } else { 0 };
-    let mut reset_at = Instant::now();
     loop {
         let timeout = if reset_attempts > 0 {
             Some(reset_at.saturating_duration_since(Instant::now()))

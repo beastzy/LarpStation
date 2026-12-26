@@ -2171,12 +2171,12 @@ mod tests {
         assert!(carousel.len() > 1);
         assert_eq!(carousel.last().unwrap().id(), wallpaper_only[0].id());
         assert!(home.intro.home_cue);
-        let header = at(&mut home, ready + Duration::from_millis(2250));
-        assert!(!home.intro.notices, "the peripheral cue must wait for the header fade");
-        at(&mut home, ready + Duration::from_millis(2740));
+        at(&mut home, ready + Duration::from_millis(1360));
+        assert!(!home.intro.notices);
+        at(&mut home, ready + Duration::from_millis(1380));
         assert!(home.intro.notices);
+        assert!(home.status.login_visible(ready + Duration::from_millis(1500)));
         let notices = at(&mut home, ready + Duration::from_millis(2900));
-        assert!(notices.len() > header.len());
         let with_cards = at(&mut home, ready + Duration::from_millis(3400));
         assert!(with_cards.len() > notices.len());
         assert_eq!(with_cards.last().unwrap().id(), wallpaper_only[0].id());

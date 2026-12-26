@@ -204,6 +204,10 @@ impl Status {
         });
     }
 
+    pub(super) fn login_visible(&self, now: Instant) -> bool {
+        self.popup.as_ref().is_some_and(|p| p.login && now.saturating_duration_since(p.started).as_secs_f64() < END)
+    }
+
     pub(super) fn opacity(&self, now: Instant, quiet: bool) -> Option<(f64, u64)> {
         let popup = self.popup.as_ref().filter(|popup| popup.login || !quiet)?;
         let elapsed = now.saturating_duration_since(popup.started).as_secs_f64();

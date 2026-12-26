@@ -39,13 +39,19 @@ The [recording](https://www.youtube.com/watch?v=k_6M31kHTzk&t=20s) shows a diffe
 | Elapsed time | Visible cue |
 | --- | --- |
 | 0 ms | Welcome wallpaper |
-| 70 ms | First tile slides in from the right, with a 75 ms stagger between tiles |
+| 70 ms | Home sound and first tile enter together, with a 75 ms stagger between tiles |
 | 1230 ms | Selected tile starts to expand |
+| 1370 ms | Controller and microphone chips fade in together with one sound when device status is available |
 | 1590 ms | Header fade begins |
 | 1770 ms | Horizontal travel ends |
-| 2730 ms | Focus expansion and header fade finish. Peripheral notices appear when enabled |
+| 2730 ms | Focus expansion and header fade finish. If discovery is still pending, show the status chips now |
 | 2980 ms | Welcome cards or game details start to fade in |
 | 3560 ms | Home reveal finishes |
+
+The audio cues follow these visual landmarks. Their timing is an estimate
+from the earlier frame study. The existing menu music dips by up to 2.5 dB
+under the cues and returns to its saved level 2.4 seconds after the row
+starts. Early input cancels any pending entrance sounds.
 
 The separate browse delay remains 250 ms. SDDM targets 295 px for the chosen portrait and 216 px for its neighbors at 1080p. Password entry retains the compact profile.
 

@@ -1207,6 +1207,9 @@ impl Home {
     }
 
     pub(crate) fn set_audio_active(&mut self, active: bool) {
+        if !active && self.audio_active {
+            if let Some(audio) = &self.audio { audio.cancel_entrance(); }
+        }
         self.audio_active = active;
         self.sync_music();
     }
@@ -1220,6 +1223,11 @@ impl Home {
     fn show_peripherals(&mut self, kind: Peripheral, now: Instant) {
         // The sign-in status and its cue are part of Home's entrance.
         if self.do_not_disturb && kind != Peripheral::Login {
+            return;
+        }
+        // Device discovery may complete in several passes. Update the existing
+        // login chips through status.revision without restarting their sound or fade.
+        if !self.intro.done && kind != Peripheral::Login && self.status.login_visible(now) {
             return;
         }
         self.status.show(kind, now);
@@ -1274,7 +1282,7 @@ impl Home {
     }
 
     fn advance_intro(&mut self, now: Instant) {
-        self.intro.started.get_or_insert(now);
+        let start = *self.intro.started.get_or_insert(now);
         if self.intro.done {
             if !self.intro.notices {
                 self.intro.notices = true;
@@ -1285,9 +1293,14 @@ impl Home {
         let elapsed = self.intro.elapsed(now).unwrap_or_default();
         if !self.intro.home_cue && elapsed >= self.intro.entrance_start() {
             self.intro.home_cue = true;
-            self.cue(Cue::Home);
+            if let Some(audio) = self.audio.as_ref().filter(|_| self.audio_active) {
+                // The first presented frame can be late. Keep the sound on the
+                // same timeline instead of replaying its attack over the popup.
+                audio.cue_at(Cue::Home, start + Duration::from_secs_f64(self.intro.entrance_start()));
+            }
         }
-        if !self.intro.notices && elapsed >= self.intro.notices_start() {
+        let ready = self.status.mic.is_some() || self.status.controller;
+        if !self.intro.notices && elapsed >= self.intro.notices_start(ready) {
             self.intro.notices = true;
             self.show_peripherals(Peripheral::Login, now);
         }
@@ -1299,6 +1312,9 @@ impl Home {
             return;
         }
         // An interrupted entrance must not replay pending chimes over input.
+        if let Some(audio) = &self.audio {
+            audio.cancel_entrance();
+        }
         self.intro.home_cue = true;
         self.intro.notices = true;
         self.intro.done = true;
