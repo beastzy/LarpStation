@@ -213,7 +213,8 @@ pub struct Home {
     swap_confirm: bool,
     do_not_disturb: bool,
     desktop_notifications: bool,
-    notifications: VecDeque<String>,
+    notifications: VecDeque<notifications::Notice>,
+    notification_return: usize,
     notifications_unread: bool,
     banner: Option<(String, Instant, u64)>,
     clock_text: Option<(u64, String)>,
@@ -261,6 +262,7 @@ pub struct Home {
     switcher_focus: control::SwitcherFocus,
     rail_motion: Option<control::RailMotion>,
     dock: [control::Control; CONTROL.len()],
+    hidden_cursor: Option<usize>,
     editing_dock: Option<([control::Control; CONTROL.len()], usize)>,
     panel_opened: Option<Instant>,
     live_card: Option<control::LiveCard>,
@@ -278,6 +280,9 @@ pub struct Home {
     hubs: hubs::Hubs,
     recording_manual: bool,
     recording_replay: bool,
+    share_console: bool,
+    share_pending: Option<Instant>,
+    share_draft: Option<bool>,
     welcome_tile: Entry,
     games: Vec<Entry>,
     apps: Vec<Entry>,
@@ -320,6 +325,7 @@ impl Home {
         let swap_confirm = read_toggle("swap_confirm");
         let desktop_notifications = read_toggle("desktop_notifications");
         let do_not_disturb = read_toggle("do_not_disturb");
+        let share_console = read_toggle("share_console");
         let mix = ["music_volume", "effects_volume"].map(|file| {
             fs::read_to_string(root.join(file)).ok()
                 .and_then(|raw| raw.trim().parse::<u8>().ok())
@@ -368,6 +374,7 @@ impl Home {
             do_not_disturb,
             desktop_notifications,
             notifications: VecDeque::new(),
+            notification_return: 0,
             notifications_unread: false,
             banner: None,
             clock_text: None,
@@ -415,6 +422,7 @@ impl Home {
             rail_motion: None,
             dock,
             editing_dock: None,
+            hidden_cursor: None,
             panel_opened: None,
             live_card: None,
             live_motion: None,
@@ -431,6 +439,9 @@ impl Home {
             hubs,
             recording_manual: false,
             recording_replay: false,
+            share_console,
+            share_pending: None,
+            share_draft: None,
             welcome_tile,
             games: Vec::new(),
             apps: Vec::new(),
@@ -543,6 +554,8 @@ impl Home {
         }
         self.cancel_dock_edit();
         self.rail_motion = None;
+        self.share_draft = None;
+        self.cancel_share();
         self.control_windows.clear();
         self.panel_opened = None;
         self.control_game = None;
@@ -849,10 +862,10 @@ impl Home {
     pub(crate) fn capture_complete(&mut self, result: Result<PathBuf, String>) {
         match result {
             Ok(path) => {
-                self.restore_screenshot(path);
+                self.restore_screenshot(path.clone());
                 self.cue(Cue::Screenshot);
                 self.status.show_capture(CaptureNotice::ScreenshotSaved);
-                self.record_notification("Screenshot saved");
+                self.record_capture("Screenshot saved", path);
             }
             Err(error) => {
                 self.cue(Cue::Error);
@@ -1227,6 +1240,7 @@ impl Home {
         self.status.battery = battery;
         self.scene.invalidate_welcome_cards();
         self.status.revision = self.status.revision.wrapping_add(1);
+        if disconnected { self.cancel_share(); }
         if disconnected && self.intro.notices {
             let message = if self.visible { "Controller disconnected" } else {
                 "Controller disconnected · Home opens Control Center"
@@ -1942,17 +1956,17 @@ impl Home {
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
         self.page = match view {
             "welcome" | "games" | "launch" | "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
-            | "displays" | "create" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
+            | "displays" | "create" | "share-shortcuts" | "dock-edit" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+        if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create" | "share-shortcuts" | "dock-edit") {
             self.overlay = Overlay::Control;
         }
         match view {
@@ -1986,10 +2000,22 @@ impl Home {
                 });
                 self.press_control(Keysym::Up);
             }
-            "create" => {
+            "dock-edit" => {
+                self.dock = CONTROL;
+                self.control = 3;
+                self.press_control(Keysym::Menu);
+                self.press_control(Keysym::Down);
+                self.press_control(Keysym::Down);
+                self.press_control(Keysym::Up);
+            }
+            "create" | "share-shortcuts" => {
                 self.game = usize::from(!self.games.is_empty());
                 self.load_welcome_preview();
                 self.open_create();
+                if view == "share-shortcuts" {
+                    self.control_row = 5;
+                    self.share_draft = Some(true);
+                }
             }
             "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => self.preview_devices(view),
             "themes" => self.open_theme_settings(),
@@ -2070,7 +2096,7 @@ impl Home {
             let mut badge = None;
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create") {
+                if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create" | "share-shortcuts" | "dock-edit") {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }

@@ -24,6 +24,7 @@ const FPS: u32 = 60;
 const INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / FPS as u64);
 // Four 1080p frames absorb short audio/encoder stalls and bound the queue to 32 MiB.
 const MAX_QUEUED_FRAMES: usize = 4;
+const SEGMENT_FRAMES: u64 = FPS as u64 * 2;
 const REPLAY_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,7 +78,10 @@ impl Recording {
         }
     }
     pub(super) fn take_pixels(&self) -> Vec<u8> {
-        self.returned_pixels.as_ref().and_then(|rx| rx.try_recv().ok()).unwrap_or_default()
+        self.returned_pixels
+            .as_ref()
+            .and_then(|rx| rx.try_recv().ok())
+            .unwrap_or_default()
     }
 
     pub(crate) fn cancel(&mut self, error: String) {
@@ -98,12 +102,17 @@ impl Recording {
     pub(crate) fn due(&self, presentation: Instant) -> bool {
         self.active()
             && self.queued_frames.load(Ordering::Relaxed) < MAX_QUEUED_FRAMES
-            && self.next.is_none_or(|next| self.damaged && presentation + INTERVAL / 2 >= next)
+            && self
+                .next
+                .is_none_or(|next| self.damaged && presentation + INTERVAL / 2 >= next)
     }
     pub(crate) fn frame(&mut self, frame: Frame, presentation: Instant) {
         // Select the refresh nearest each video slot. A slightly early refresh
         // on a 60 Hz display must not cost an entire frame.
-        self.next = Some(next_tick(self.next.unwrap_or(presentation), presentation + INTERVAL / 2));
+        self.next = Some(next_tick(
+            self.next.unwrap_or(presentation),
+            presentation + INTERVAL / 2,
+        ));
         self.damaged = false;
         // The compositor is the sole producer. Reserve one slot before sending so
         // a slow FFmpeg pipe never creates a backlog of expensive GPU readbacks.
@@ -230,12 +239,11 @@ pub(crate) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                         let result = encoder
                             .as_mut()
                             .ok_or_else(|| "Enable Replay Buffer before saving recent gameplay.".to_owned())
-                            .and_then(Encoder::save_recent);
+                            .and_then(Encoder::mark_replay);
                         match result {
-                            Ok(path) => emit(Update::Saved(path)),
+                            Ok(()) => emit(Update::Saving),
                             Err(error) => emit(Update::Error(error)),
                         }
-                        emit(Update::Media(crate::capture::media_library(&root)));
                     }
                     Request::Toggle(action, group, return_pixels) => {
                         recycle = Some(return_pixels);
@@ -291,6 +299,17 @@ pub(crate) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
                     tick += INTERVAL;
                 }
             }
+            if let Some(e) = encoder.as_mut().filter(|e| e.replay) {
+                if let Some(result) = e.poll_save(false) {
+                    match result {
+                        Ok(path) => {
+                            emit(Update::Saved(path));
+                            emit(Update::Media(crate::capture::media_library(&root)));
+                        }
+                        Err(error) => emit(Update::Error(error)),
+                    }
+                }
+            }
             if failed {
                 encoder = None;
                 last = None;
@@ -324,6 +343,9 @@ struct Encoder {
     started: bool,
     size: Option<(u32, u32)>,
     x264: bool,
+    frames: u64,
+    pending: Option<u64>,
+    saving: Option<std::thread::JoinHandle<Result<PathBuf, String>>>,
 }
 impl Encoder {
     fn new(root: &Path, group: String, replay: bool) -> Result<Self, String> {
@@ -357,6 +379,9 @@ impl Encoder {
             started: false,
             size: None,
             x264,
+            frames: 0,
+            pending: None,
+            saving: None,
         })
     }
     fn start(&mut self, frame: &Frame) -> Result<(), String> {
@@ -379,17 +404,50 @@ impl Encoder {
             "pipe:0",
         ]);
         // Record the monitor of the output selected when recording starts.
-        let monitor = Command::new("pactl")
-            .arg("get-default-sink")
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .map(|sink| format!("{}.monitor", sink.trim()));
-        if let Some(monitor) = monitor.as_deref() {
+        let monitor = (!cfg!(test))
+            .then(|| {
+                Command::new("pactl")
+                    .arg("get-default-sink")
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .and_then(|out| String::from_utf8(out.stdout).ok())
+                    .map(|sink| format!("{}.monitor", sink.trim()))
+            })
+            .flatten();
+        if cfg!(test) {
+            // Verify sound through the real encoder without sampling the user's audio.
+            command.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000",
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+            ]);
+        } else if let Some(monitor) = monitor.as_deref() {
             // Request 10 ms of stereo 48 kHz PCM per packet so audio arrives within a video frame.
             command.args([
-                "-f", "pulse", "-fragment_size", "1920", "-i", monitor, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "128k",
+                "-f",
+                "pulse",
+                "-fragment_size",
+                "1920",
+                "-i",
+                monitor,
+                "-map",
+                "0:v:0",
+                "-map",
+                "1:a:0",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
             ]);
             // Keep live audio from making FFmpeg queue seconds of video before reading the pipe.
             // Older releases predate the configurable shortest-stream buffer.
@@ -417,7 +475,7 @@ impl Encoder {
             .div_ceil(2)
             .clamp(1, 4)
             .to_string();
-        let gop = (FPS * 2).to_string();
+        let gop = SEGMENT_FRAMES.to_string();
         command.args(["-filter_threads", &threads, "-vf", &filter]);
         if self.x264 {
             command.args([
@@ -437,12 +495,24 @@ impl Encoder {
         } else {
             command.args(["-c:v", "mpeg4", "-q:v", "2"]);
         }
-        command.args(["-threads", &threads, "-pix_fmt", "yuv420p", "-shortest", "-g", &gop]);
+        command.args([
+            "-threads",
+            &threads,
+            "-pix_fmt",
+            "yuv420p",
+            "-shortest",
+            "-g",
+            &gop,
+        ]);
         if self.replay {
             command
                 .args([
+                    "-force_key_frames",
+                    "expr:gte(t,n_forced*2)",
                     "-f",
                     "segment",
+                    "-segment_format_options",
+                    "video_track_timescale=60000",
                     "-segment_time",
                     "2",
                     "-reset_timestamps",
@@ -454,7 +524,7 @@ impl Encoder {
                     "-segment_list",
                 ])
                 .arg(self.dir.join("segments.csv"))
-                .arg(self.dir.join("part-%08d.mkv"));
+                .arg(self.dir.join("part-%08d.mp4"));
         } else {
             command
                 .args(["-movflags", "+faststart"])
@@ -488,7 +558,9 @@ impl Encoder {
             .as_mut()
             .ok_or_else(|| "Recording encoder has stopped.".to_owned())?
             .write_all(&frame.bytes)
-            .map_err(|e| format!("Recording encoder stopped: {e}. See state/recording.log."))
+            .map_err(|e| format!("Recording encoder stopped: {e}. See state/recording.log."))?;
+        self.frames += 1;
+        Ok(())
     }
     fn segments(&self) -> Vec<PathBuf> {
         fs::read_to_string(self.dir.join("segments.csv"))
@@ -503,17 +575,21 @@ impl Encoder {
     }
     fn prune(&mut self) {
         let segments = self.segments();
+        // FFmpeg can be rewriting its index. Never prune from an empty snapshot.
+        if segments.is_empty() {
+            return;
+        }
         let latest = fs::read_dir(&self.dir)
             .into_iter()
             .flatten()
             .flatten()
             .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|ext| ext == "mkv"))
+            .filter(|path| path.extension().is_some_and(|ext| ext == "mp4"))
             .max();
         // The current segment is still being written and is absent from the CSV.
         for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "mkv")
+            if path.extension().is_some_and(|ext| ext == "mp4")
                 && Some(&path) != latest.as_ref()
                 && !segments.contains(&path)
             {
@@ -536,59 +612,85 @@ impl Encoder {
             }
         }
     }
-    fn save_recent(&mut self) -> Result<PathBuf, String> {
+    // The command follows all submitted frames in the same FIFO. Keep a
+    // frame number, since FFmpeg may not close that segment for two seconds.
+    fn mark_replay(&mut self) -> Result<(), String> {
         if !self.replay {
             return Err("Stop manual recording and enable Replay Buffer first.".into());
         }
-        let segments = self.segments();
-        if segments.is_empty() {
-            return Err("The replay buffer is still filling. Try again in a few seconds.".into());
+        if self.frames == 0 {
+            return Err("The replay buffer is still filling.".into());
         }
-        let list = self.dir.join("save.ffconcat");
-        let mut text = "ffconcat version 1.0\n".to_owned();
-        // Encoder-generated basenames have no quoting or path separators.
-        for path in segments {
-            text.push_str(&format!(
-                "file '{}'\n",
-                path.file_name().unwrap().to_string_lossy()
+        if self.pending.is_some() || self.saving.is_some() {
+            return Err("A replay is already being saved.".into());
+        }
+        self.pending = Some(self.frames);
+        Ok(())
+    }
+
+    fn poll_save(&mut self, finishing: bool) -> Option<Result<PathBuf, String>> {
+        if let Some(end) = self.pending {
+            let part = (end - 1) / SEGMENT_FRAMES;
+            if !finishing && (self.frames <= (part + 1) * SEGMENT_FRAMES || self.frames % 6 != 0) {
+                return None;
+            }
+            let name = format!("part-{part:08}.mp4");
+            let mut files = self.segments();
+            let Some(index) = files.iter().position(|p| p.ends_with(&name)) else {
+                if !finishing && self.frames < end + u64::from(FPS) * 6 {
+                    return None;
+                }
+                self.pending = None;
+                return Some(Err("Replay segment was not finalized.".into()));
+            };
+            self.pending = None;
+            files.truncate(index + 1);
+            let start = files.len().saturating_sub(15);
+            let frames = (files.len() - start - 1) as u64 * SEGMENT_FRAMES + (end - 1) % SEGMENT_FRAMES + 1;
+            let output = self.root.join("state/recordings").join(&self.group).join(format!(
+                "{}-replay.mp4",
+                chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%f")
             ));
+            // Pin the closed files while the ring continues writing and pruning.
+            let snapshot = self.dir.join("saving");
+            let prepare = || -> std::io::Result<()> {
+                fs::create_dir(&snapshot)?;
+                let mut list = String::from("ffconcat version 1.0\n");
+                for file in &files[start..] {
+                    let name = file.file_name().unwrap();
+                    fs::hard_link(file, snapshot.join(name))?;
+                    list.push_str(&format!("file '{}'\nduration 2.0\n", name.to_string_lossy()));
+                }
+                fs::write(snapshot.join("list.ffconcat"), list)
+            };
+            if let Err(error) = prepare() {
+                let _ = fs::remove_dir_all(&snapshot);
+                return Some(Err(format!("Could not prepare replay: {error}")));
+            }
+            self.saving = Some(std::thread::spawn(move || {
+                let result = export_replay(&snapshot, &output, frames);
+                let _ = fs::remove_dir_all(snapshot);
+                result
+            }));
         }
-        fs::write(&list, text).map_err(|e| e.to_string())?;
-        let path = self.root.join("state/recordings").join(&self.group).join(format!(
-            "{}-replay.mp4",
-            chrono::Local::now().format("%Y-%m-%d_%H-%M-%S-%f")
-        ));
-        let result = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "concat",
-                "-safe",
-                "1",
-                "-i",
-            ])
-            .arg(&list)
-            .args(["-c", "copy", "-movflags", "+faststart"])
-            .arg(path.with_extension("part.mp4"))
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !result.status.success() {
-            return Err(format!(
-                "Could not save replay: {}",
-                String::from_utf8_lossy(&result.stderr)
-            ));
+        if !finishing && !self.saving.as_ref()?.is_finished() {
+            return None;
         }
-        fs::rename(path.with_extension("part.mp4"), &path).map_err(|e| e.to_string())?;
-        thumbnail(&path);
-        Ok(path)
+        Some(
+            self.saving
+                .take()?
+                .join()
+                .unwrap_or_else(|_| Err("Replay export stopped.".into())),
+        )
     }
     fn finish(&mut self) -> Result<Option<PathBuf>, String> {
         self.input.take();
         let Some(mut child) = self.child.take() else {
-            return if self.replay { Ok(None) } else { Err("Recording ended before the first frame arrived.".into()) };
+            return if self.replay {
+                Ok(None)
+            } else {
+                Err("Recording ended before the first frame arrived.".into())
+            };
         };
         // Closing the video input lets FFmpeg flush and finalize the container.
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -606,8 +708,9 @@ impl Encoder {
             std::thread::sleep(Duration::from_millis(10));
         };
         if self.replay {
+            let saved = self.poll_save(true).transpose();
             let _ = fs::remove_dir_all(&self.dir);
-            return Ok(None);
+            return saved;
         }
         if !result.success() {
             return Err("Could not finalize recording. See state/recording.log.".into());
@@ -617,12 +720,62 @@ impl Encoder {
         Ok(Some(self.output.clone()))
     }
 }
+fn export_replay(snapshot: &Path, path: &Path, frames: u64) -> Result<PathBuf, String> {
+    let part = path.with_extension("part.mp4");
+    let result = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "1",
+            "-i",
+        ])
+        .arg(snapshot.join("list.ffconcat"))
+        // MP4 parts use a 60 kHz clock. Rebuild continuous CFR timestamps
+        // without re-encoding, independent of AAC padding at segment edges.
+        // Allow one AAC packet of priming at the cutoff. -frames:v fixes the exact video end.
+        .args([
+            "-c",
+            "copy",
+            "-frames:v",
+            &frames.to_string(),
+            "-bsf:v",
+            "setts=ts=N*1000:duration=1000",
+            "-video_track_timescale",
+            "60000",
+            "-t",
+            &format!("{:.6}", frames as f64 / FPS as f64 + 0.025),
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(&part)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        let _ = fs::remove_file(part);
+        return Err(format!(
+            "Could not save replay: {}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    fs::rename(part, path).map_err(|e| e.to_string())?;
+    thumbnail(path);
+    Ok(path.to_owned())
+}
+
 impl Drop for Encoder {
     fn drop(&mut self) {
         self.input.take();
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
+        }
+        if let Some(worker) = self.saving.take() {
+            let _ = worker.join();
         }
         if self.replay {
             let _ = fs::remove_dir_all(&self.dir);
@@ -719,30 +872,76 @@ mod tests {
         probe(&path);
         assert!(path.with_extension("jpg").is_file());
         let mut replay = Encoder::new(&root, "Steam-42".into(), true).unwrap();
-        assert!(replay.save_recent().is_err());
-        for _ in 0..200 {
-            replay.write(&frame).unwrap();
+        assert!(replay.mark_replay().is_err());
+        for (encoder, end) in [
+            (&mut replay, 121),
+            (&mut Encoder::new(&root, "Steam-42".into(), true).unwrap(), 119),
+        ] {
+            encoder.x264 &= end == 121;
+            for _ in 1..end {
+                encoder.write(&frame).unwrap();
+            }
+            let mut marker = Frame {
+                bytes: [255, 0, 0, 255].repeat(160 * 90),
+                size: frame.size,
+                flipped: false,
+                transform: Transform::Normal,
+                group: frame.group.clone(),
+            };
+            encoder.write(&marker).unwrap();
+            encoder.mark_replay().unwrap();
+            assert!(encoder.mark_replay().is_err());
+            marker.bytes.fill(0);
+            let mut saved = None;
+            if end == 121 {
+                for _ in 0..180 {
+                    encoder.write(&marker).unwrap();
+                    if let Some(result) = encoder.poll_save(false) {
+                        saved = Some(result.unwrap());
+                        break;
+                    }
+                }
+            }
+            let clip = saved.or(encoder.finish().unwrap()).unwrap();
+            assert!(!encoder.dir.exists());
+            probe(&clip);
+            let audio = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&clip)
+                .args(["-map", "0:a:0", "-ac", "1", "-ar", "48000", "-f", "s16le", "-"])
+                .output()
+                .unwrap();
+            assert!(
+                audio.status.success(),
+                "{}",
+                String::from_utf8_lossy(&audio.stderr)
+            );
+            let samples = audio.stdout.len() / 2;
+            assert!(
+                samples.abs_diff(end * 800) < 4096,
+                "audio length {samples} for {end} frames"
+            );
+            assert!(audio
+                .stdout
+                .chunks_exact(2)
+                .any(|v| i16::from_le_bytes([v[0], v[1]]) > 1000));
+            let decoded = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&clip)
+                .args(["-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"])
+                .output()
+                .unwrap();
+            assert_eq!(
+                decoded.stdout.len(),
+                end * 3,
+                "{}",
+                String::from_utf8_lossy(&decoded.stderr)
+            );
+            assert!(
+                decoded.stdout[(end - 1) * 3] > 200,
+                "the frame at Share must survive"
+            );
         }
-        let end = Instant::now() + Duration::from_secs(5);
-        while replay.segments().is_empty() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let clip = replay.save_recent().unwrap();
-        probe(&clip);
-        replay.finish().unwrap();
-        assert!(!replay.dir.exists());
-        let mut fallback = Encoder::new(&root, "Steam-42".into(), true).unwrap();
-        fallback.x264 = false;
-        for _ in 0..160 {
-            fallback.write(&frame).unwrap();
-        }
-        let end = Instant::now() + Duration::from_secs(5);
-        while fallback.segments().is_empty() && Instant::now() < end {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        let clip = fallback.save_recent().unwrap();
-        probe(&clip);
-        fallback.finish().unwrap();
         let library = crate::capture::media_library(&root);
         assert_eq!(library.len(), 3);
         assert!(library.iter().all(|item| item.group == "Steam-42"));
@@ -755,7 +954,7 @@ mod tests {
         let mut replay = Encoder::new(&root, "Desktop".into(), true).unwrap();
         let mut index = String::new();
         for number in 0..21 {
-            let name = format!("part-{number:08}.mkv");
+            let name = format!("part-{number:08}.mp4");
             fs::File::create(replay.dir.join(&name))
                 .unwrap()
                 .set_len(8 * 1024 * 1024)
@@ -775,7 +974,7 @@ mod tests {
                 .sum::<u64>()
                 <= REPLAY_BYTES
         );
-        assert!(replay.dir.join("part-00000020.mkv").exists());
+        assert!(replay.dir.join("part-00000020.mp4").exists());
         drop(replay);
         fs::remove_dir_all(root).unwrap();
     }

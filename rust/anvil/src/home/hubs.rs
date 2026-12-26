@@ -1579,10 +1579,10 @@ impl Home {
     pub(crate) fn media_saved(&mut self, path: PathBuf) {
         self.cue(Cue::RecordSaved);
         self.status.show_capture(super::CaptureNotice::RecordingSaved);
-        self.record_notification(&format!(
+        self.record_capture(&format!(
             "Recording saved · {}",
             path.file_name().unwrap_or_default().to_string_lossy()
-        ));
+        ), path);
     }
     pub(crate) fn recording_error(&mut self, error: String) {
         self.cue(Cue::Error);

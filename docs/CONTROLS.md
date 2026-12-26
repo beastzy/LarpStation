@@ -23,7 +23,7 @@ across it. Down returns to the active page.
 | Super+Enter | Open Foot |
 | Ctrl+Alt+Delete or Super+Q | End the session |
 
-On the dashboard or in a game, tap Create, Share, or Capture to save a
+With the default **Quick Capture** preset, tap Create, Share, or Capture to save a
 screenshot. With Control Center open, tap it to open the Create menu.
 Hold it for 700 ms to start recording, then hold it again to stop. These
 gestures work on the dashboard and during gameplay. A short banner confirms
@@ -201,8 +201,20 @@ when the game receives focus and are restored when returning Home.
 
 Open Create with Print Screen or tap Share while Control Center is open. It provides
 Take Screenshot, Start/Stop Recording, Enable/Disable Replay Buffer, Save
-Recent Gameplay, and Media Gallery. Manual recording and replay buffering
-share one encoder. Enabling one finishes the other.
+Recent Gameplay, Media Gallery and Share Shortcuts. Manual recording and
+replay buffering share one encoder. Enabling one finishes the other.
+
+Select **Share Shortcuts** and use Left or Right to choose a preset. Try
+Share while the editor is open to see what it would do without capturing.
+Select saves your choice and Back discards it.
+
+| Preset | Tap | Hold for 700 ms | Double tap |
+| --- | --- | --- | --- |
+| Quick Capture | Screenshot, or Create in Control Center | Start or stop recording | Two single taps |
+| Console | Open Create | Screenshot | Save Recent Gameplay |
+
+Console waits 300 ms to distinguish a single tap from a double tap. If
+replay is off, double tapping shows where to enable it for future clips.
 
 Recordings and saved replays use 1920×1080 at 60 fps. They preserve the
 display aspect ratio with letterboxing. The recorder samples changing frames
@@ -210,10 +222,11 @@ on the display timeline and reuses the last image when the screen is still.
 Encoding runs on a worker. Low-refresh displays and games that render below
 60 fps supply fewer unique frames. Screenshots keep the display's full resolution.
 
-Replay buffering is opt-in and retains approximately 30 seconds of completed
-segments, capped at 128 MiB plus the segment being written. Save Recent
-Gameplay exports the completed segments, so the newest two seconds can still
-be in progress. The encoder uses the audio output selected when recording
+Replay buffering is opt-in and retains about 30 seconds, capped at
+128 MiB plus the segment being written. Save Recent Gameplay includes the
+frame at the press. The save may take another two seconds while the current
+segment finishes. You can keep playing during the export.
+The encoder uses the audio output selected when recording
 starts. Restart recording after changing that output. FFmpeg uses H.264 when
 libx264 is available and MPEG-4 video otherwise.
 
@@ -325,9 +338,11 @@ It changes to **Goal achieved** once Steam reports the unlock. Select **Return
 to game** or tap Guide to resume. Now Playing opens the same player as the Music button.
 
 Tap Guide to reopen Control Center at the previous selection. Press Options
-or the keyboard Menu key on the icon row, move a control with Left or Right,
-then Select to save or Back to cancel. Home and Power stay at the ends.
-Opening another panel or closing the dock cancels an unfinished move.
+or the keyboard Menu key on the icon row to edit the dock. Home and Power
+stay at the ends. Use Left or Right to move a control and Down to hide it.
+Press Up to browse hidden controls and Select to restore one. Down returns
+to the dock. Press Options to save from either row, or Select on the dock.
+Back or closing the dock cancels unsaved changes.
 
 - **Switcher** shows up to four open games and apps at a time. Browse with
   Left and Right, then press Select or click a cover to resume that window.
@@ -343,7 +358,9 @@ Opening another panel or closing the dock cancels an unfinished move.
 - **Game Base** opens Steam Friends for friends and chat.
 - **Accessories** shows controller status and opens Bluetooth Accessories.
 - **Profile** opens your Steam profile or takes you to the Log Out action.
-- **Notifications** keeps up to 20 recent entries in memory. Use Options on
+- **Notifications** keeps up to 20 recent entries in memory. Select a
+  saved capture to view it in Media Gallery. Back returns to the same
+  notification. Use Options on
   a notification to remove it. Do Not Disturb silences background alerts
   and hides their banners. You’ll still hear the sign-in sounds and see
   microphone and controller status, capture confirmations and volume changes.
@@ -489,5 +506,7 @@ Settings → Notifications → App Alerts is off by default. Enable it and log
 back in to let native LarpStation handle basic Linux desktop notifications when
 no other notification service owns the session bus name. Nested mode never
 claims it. The banner shows the app and summary for about 3.6 seconds.
+While Red or the built-in capture player has focus, desktop alerts go
+directly to Notifications without a banner or sound.
 Summaries can contain sensitive information. Message bodies, app-specific
 actions and custom expiration times are not supported.

@@ -108,7 +108,7 @@ impl Home {
         let layout = Layout {
             height: self.view_height,
         };
-        let x = layout.control_center(self.control).0;
+        let x = layout.control_center(self.control, self.dock_count()).0;
         let next = self
             .live_rects(layout, None)
             .min_by_key(|(_, r)| (x - (r.0 + r.2 * 0.5)).abs() as u32)

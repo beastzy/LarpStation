@@ -144,6 +144,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             HomeAction::SetVrr(name, enabled) => self.set_console_vrr(&name, enabled),
             HomeAction::Recording(action) => {
                 if self.home.launch.is_none() {
+                    if action == crate::recording::RecordingAction::SaveRecent && self.home.replay_disabled() {
+                        if !self.home.control_open() { self.toggle_console_control(); }
+                        self.home.explain_replay();
+                        return;
+                    }
                     if self.home.control_open() {
                         self.toggle_console_control();
                     }
@@ -459,6 +464,14 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         } else {
             self.capture.queue(group);
         }
+    }
+
+    pub(crate) fn media_player_focused(&self) -> bool {
+        matches!(
+            self.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus()),
+            Some(KeyboardFocusTarget::Window(window)) if window.user_data().get::<RedWindow>().is_some()
+                || window.user_data().get::<crate::apps::MediaWindow>().is_some()
+        )
     }
 
     fn focused_console_game(&self) -> Option<&ActiveGame> {

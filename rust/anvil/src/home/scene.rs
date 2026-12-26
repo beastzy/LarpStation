@@ -733,7 +733,8 @@ impl Scene {
                             (318.*ratio*factor,tile_height*ratio*factor),opacity,false,None);
                     }
                 }
-                let panel = output.region(480.0, home.panel_top(layout), 2340.0, layout.y(1577.0));
+                let (left, right) = home.panel_edges(layout);
+                let panel = output.region(left, home.panel_top(layout), right, layout.y(1577.0));
                 output.add(
                     &mut elements,
                     renderer,
@@ -1969,6 +1970,25 @@ mod tests {
         let next = frame(&mut home, 520);
         let cards = end.iter().find(|(_, _, r)| r.size.w > 1000 && (225..240).contains(&r.size.h)).unwrap();
         assert!(next.contains(cards), "changing focus must reuse card pixels");
+    }
+
+    #[test]
+    fn create_layer_includes_both_end_tiles_and_their_focus_rings() {
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.visible = false;
+        home.toggle_control();
+        home.open_create();
+        let mut renderer = PixmanRenderer::new().unwrap();
+        let mut scene = Scene::default();
+        for key in [Keysym::Left, Keysym::Right] {
+            for _ in 0..5 { home.press_gamepad(key); }
+            let now = Instant::now() + Duration::from_secs(1);
+            scene.render(&mut home, &mut renderer, (1920, 1080), 1., now, "12:34", 0);
+            let panel = scene.control_panel.as_ref().unwrap();
+            assert!(panel.raster.0 >= 1500);
+            assert!(panel.focus.is_some());
+        }
     }
 
     #[test]

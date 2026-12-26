@@ -20,6 +20,14 @@ const INTERFACE: &str = r#"<node><interface name="org.freedesktop.Notifications"
 <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
 </interface></node>"#;
 
+#[derive(Debug)]
+pub(super) struct Notice {
+    pub(super) text: String,
+    // Only captures produced by this compositor get an action. A desktop
+    // notification with identical text still cannot open anything.
+    pub(super) capture: Option<std::path::PathBuf>,
+}
+
 enum Message {
     Show(u32, String, bool),
     Close(u32),
@@ -132,11 +140,12 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
     if state
         .handle
         .insert_source(rx, move |event, _, state| {
+            let playback = state.media_player_focused();
             let home = &mut state.home;
             match event {
                 Event::Msg(Message::Show(id, text, silent)) if home.audio_active && !text.is_empty() => {
                     let replacing = current.is_some_and(|(last, _)| last == id);
-                    if !home.do_not_disturb {
+                    if !home.do_not_disturb && !playback {
                         if !silent && !replacing && home.banner_alpha(std::time::Instant::now()).is_none() {
                             home.cue(Cue::Notification);
                         }

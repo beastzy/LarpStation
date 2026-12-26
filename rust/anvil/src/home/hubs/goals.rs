@@ -359,7 +359,7 @@ mod tests {
         assert!(home.notifications.is_empty());
         home.apply_welcome_snapshot(snapshot(8, true));
         assert_eq!(
-            home.notifications.front().unwrap(),
+            home.notifications.front().unwrap().text,
             "Achievement unlocked · First Win"
         );
         home.notifications.clear();

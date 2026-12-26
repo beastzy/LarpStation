@@ -65,7 +65,7 @@ impl Home {
         self.control = self
             .dock
             .iter()
-            .position(|&i| i == super::Control::Music)
+            .take(self.dock_count()).position(|&i| i == super::Control::Music)
             .unwrap_or(self.control);
         self.open_panel(Panel::Music);
     }

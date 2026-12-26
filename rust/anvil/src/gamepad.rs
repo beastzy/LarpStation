@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{apps::RedWindow, focus::KeyboardFocusTarget, home::HomeAction, state::Backend, AnvilState};
+use crate::{focus::KeyboardFocusTarget, home::HomeAction, state::Backend, AnvilState};
 use smithay::{
     backend::input::KeyState,
     input::keyboard::{FilterResult, Keysym},
@@ -113,9 +113,8 @@ fn dispatch<B: Backend>(state: &mut AnvilState<B>, action: PadAction) {
     let action = match action {
         PadAction::Control => HomeAction::ToggleControl,
         PadAction::Home => HomeAction::ShowHome,
-        PadAction::Screenshot if state.home.control_open() => HomeAction::OpenCreate,
-        PadAction::Screenshot => return state.capture_output(None),
-        PadAction::Record => return state.capture_output(Some(crate::recording::RecordingAction::Manual)),
+        PadAction::Screenshot => state.home.share_button(false, Instant::now()),
+        PadAction::Record => state.home.share_button(true, Instant::now()),
         PadAction::Key(key) if owns_gamepad(state) => state.home.press_gamepad(key),
         PadAction::RedKey(code) if owns_red_gamepad(state) => {
             let Some(keyboard) = state.seat.get_keyboard() else {
@@ -455,6 +454,7 @@ pub(crate) fn install<B: Backend + 'static>(state: &AnvilState<B>, native: bool)
                 if native_changed { state.controller_capture_keys.clone_from(&native_devices.capture_keys); }
                 if !state.controller_active {
                     // Windowed previews must release controllers when the host takes focus.
+                    state.home.cancel_share();
                     gamepads = None;
                     had_focus = false;
                     return TimeoutAction::ToDuration(period);
@@ -485,6 +485,9 @@ pub(crate) fn install<B: Backend + 'static>(state: &AnvilState<B>, native: bool)
                     state.home.update_controller(count, battery);
                     next_battery = now + Duration::from_secs(5);
                 }
+                if let Some(action) = state.home.share_tick(now) {
+                    state.apply_home_action(action);
+                }
                 TimeoutAction::ToDuration(period)
             })
     {
@@ -498,10 +501,7 @@ fn owns_gamepad<B: Backend>(state: &AnvilState<B>) -> bool {
 
 fn owns_red_gamepad<B: Backend>(state: &AnvilState<B>) -> bool {
     state.controller_active && !state.home.uses_keyboard() && state.home.launch.is_none()
-        && matches!(
-            state.seat.get_keyboard().and_then(|keyboard| keyboard.current_focus()),
-            Some(KeyboardFocusTarget::Window(window)) if window.user_data().get::<RedWindow>().is_some() || window.user_data().get::<crate::apps::MediaWindow>().is_some()
-        )
+        && state.media_player_focused()
 }
 
 #[cfg(test)]
