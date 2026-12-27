@@ -312,6 +312,18 @@ impl Home {
         true
     }
 
+    pub(super) fn wifi_password_open(&self) -> bool {
+        self.device_input() && matches!(self.devices.screen, Screen::Password(_))
+    }
+
+    fn wifi_password_action(&mut self, action: Action) {
+        if matches!(action, Action::Typed) {
+            self.cue(super::Cue::Typing);
+        } else {
+            self.devices.password(action);
+        }
+    }
+
     pub(super) fn press_devices(&mut self, sym: Keysym, controller: bool) -> bool {
         if !self.device_input() {
             return false;
@@ -335,7 +347,7 @@ impl Home {
                         height: self.view_height,
                     },
                 );
-                d.password(action);
+                self.wifi_password_action(action);
             }
             Screen::Confirm => match sym {
                 Keysym::Escape => d.screen = Screen::Networks,
@@ -379,7 +391,7 @@ impl Home {
             Screen::Panel(panel) => panel.click(layout, x, y),
             Screen::Password(keys) => {
                 let action = keys.click(layout, x, y);
-                d.password(action);
+                self.wifi_password_action(action);
             }
             Screen::Confirm if connect(layout).contains(x, y) => {
                 return self.press_devices(Keysym::Return, false)

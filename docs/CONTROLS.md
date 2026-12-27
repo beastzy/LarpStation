@@ -505,6 +505,11 @@ options, dialog, Control Center, screenshot and sign-in sounds. Set it to
 zero to keep music without interface sounds. Play and resume use the same
 confirmation as other selections.
 
+Search, collection names and the Spotify setup keypad use a short typing
+sound. On-screen Wi-Fi and update password keys use that same sound.
+Physical password entry stays silent, including spaces. See the
+[interface sound checks](SOUND-CHECKS.md) for recording comparisons.
+
 Recording start and save, notifications, achievements and errors give
 visual feedback by default. To add your own recordings, place short WAV
 files in `state/sfx/` inside the installation. The filenames are

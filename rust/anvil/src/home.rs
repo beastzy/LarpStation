@@ -1419,7 +1419,13 @@ impl Home {
             }
             self.finish_intro();
         }
-        previous.play(self, &action, Feedback::key(sym));
+        // Space is normally a confirmation, but it can also be a password character.
+        let private_space = !controller && sym == Keysym::space && (self.wifi_password_open()
+            || self.update_screen_visible()
+                && matches!(self.update_screen, Some(updates::Screen::Running { password: Some(_), .. })));
+        if !private_space {
+            previous.play(self, &action, Feedback::key(sym));
+        }
         action
     }
 

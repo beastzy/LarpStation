@@ -13,7 +13,7 @@ pub(super) struct Feedback {
     dialog: bool,
     panel: Option<Panel>,
     editing: bool,
-    query: Option<String>,
+    text_len: Option<usize>,
     selection: usize,
     cue_serial: u64,
 }
@@ -33,7 +33,15 @@ impl Feedback {
                     && home.switcher_focus == SwitcherFocus::Confirm,
             panel: home.control_panel,
             editing: home.editing_dock.is_some(),
-            query: (home.overlay == Overlay::Search).then(|| home.search.clone()),
+            // Only observe public fields while editing. Opening a form or restoring
+            // a saved query must not play an extra character sound.
+            text_len: match home.overlay {
+                Overlay::Search | Overlay::Hubs => Some(home.search.len()),
+                Overlay::Control if home.control_panel == Some(Panel::Music)
+                    && home.spotify_library.view == super::spotify_library::View::Setup =>
+                    Some(home.spotify_library.draft.len()),
+                _ => None,
+            },
             selection: home.selected(),
             cue_serial: home.cue_serial.get(),
         }
@@ -110,7 +118,7 @@ impl Feedback {
         if self.page != next.page || self.tab != next.tab {
             return Some(Cue::Move);
         }
-        if self.query != next.query {
+        if matches!((self.text_len, next.text_len), (Some(a), Some(b)) if a != b) {
             return Some(Cue::Typing);
         }
         if self.selection != next.selection && default == Some(Cue::Select) && matches!(action, A::None) {

@@ -447,7 +447,9 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                 let rate = track.info.sample_rate as usize;
                 // Keep the audible part of the tick and let the tapered tail
                 // finish before another tick, even during held navigation.
-                let length_ms = if cue == Cue::Typing { 92 } else { 140 };
+                // Text Input has 99% of its energy in the first 31 ms.
+                // Leave room for the tail while accepting rapid key repeats.
+                let length_ms = if cue == Cue::Typing { 56 } else { 140 };
                 data.truncate(rate * length_ms / 1000 * channels);
                 let frame_count = data.len() / channels;
                 let attack = (rate * 2 / 1000).max(1);
@@ -771,6 +773,51 @@ mod tests {
         home.show();
         home.press(Keysym::F3);
         assert!(cues().is_empty());
+    }
+
+    #[test]
+    fn text_entry_plays_once_and_keeps_physical_password_keys_quiet() {
+        use crate::home::{control::Panel, spotify_library::View, Home, Overlay, Page};
+        use smithay::input::keyboard::Keysym;
+        let (sender, receiver) = mpsc::channel();
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.swap_confirm = false;
+        home.audio = Some(Audio { sender });
+        home.audio_active = true;
+        let cues = || receiver.try_iter().filter_map(|m| match m {
+            Message::Cue(cue, _) => Some(cue),
+            _ => None,
+        }).collect::<Vec<_>>();
+
+        home.open_search();
+        home.open_search_keyboard();
+        home.press_gamepad(Keysym::Return);
+        assert_eq!(cues(), [Cue::Typing]);
+        home.press_gamepad(Keysym::Right);
+        assert_eq!(cues(), [Cue::Move]);
+        home.press(Keysym::Escape);
+        home.toggle_control();
+        home.control_panel = Some(Panel::Music);
+        home.spotify_library.view = View::Setup;
+        cues();
+        home.press(Keysym::a);
+        home.press_gamepad(Keysym::Return);
+        assert_eq!(cues(), [Cue::Typing, Cue::Typing]);
+
+        home.toggle_control();
+        home.overlay = Overlay::None;
+        home.open_page(Page::Settings);
+        home.preview_devices("wifi");
+        home.press_gamepad(Keysym::Down);
+        home.press_gamepad(Keysym::Return);
+        assert!(home.wifi_password_open());
+        cues();
+        home.press(Keysym::space);
+        home.press(Keysym::a);
+        assert!(cues().is_empty());
+        home.press_gamepad(Keysym::Return);
+        assert_eq!(cues(), [Cue::Typing]);
     }
 
     #[test]

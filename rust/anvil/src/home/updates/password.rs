@@ -65,6 +65,9 @@ impl Drop for Secret {
 
 pub(in crate::home) enum Action {
     Edit,
+    // Only on-screen keys give audible feedback. Physical password entry
+    // stays private, and no characters are sent to the audio worker.
+    Typed,
     Unlock,
     Cancel,
     Ignore,
@@ -158,6 +161,7 @@ impl Keyboard {
     }
 
     fn activate(&mut self) -> Action {
+        let before = self.secret.0.len();
         if let Some(keys) = self.keys().get(self.row) {
             self.secret.push(keys.as_bytes()[self.column] as char);
             self.shifted = false;
@@ -175,7 +179,7 @@ impl Keyboard {
                 _ => return Action::Ignore,
             }
         }
-        Action::Edit
+        if self.secret.0.len() != before { Action::Typed } else { Action::Edit }
     }
 
     pub(in crate::home) fn press(&mut self, sym: Keysym, controller: bool, layout: Layout) -> Action {

@@ -277,6 +277,7 @@ impl Home {
                         prompt.finish(matches!(action, password::Action::Cancel));
                     }
                 }
+                password::Action::Typed => self.cue(super::Cue::Typing),
                 password::Action::Edit => {}
                 password::Action::Ignore => return,
             }
