@@ -14,7 +14,7 @@ FocusScope {
     signal confirm()
     signal back()
     signal navigated()
-    signal activated()
+    signal activated(string kind)
 
     readonly property var rows: {
         const keys = (symbols
@@ -80,7 +80,7 @@ FocusScope {
 
     function activate() {
         const key = rows[row][column]
-        activated()
+        activated(key.kind)
         switch (key.kind) {
         case "symbols":
             symbols = !symbols

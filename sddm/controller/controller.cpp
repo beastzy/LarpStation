@@ -233,7 +233,7 @@ public:
         for (const auto &effect : effects) {
             if (name != QLatin1String(effect.name) || !effect.stream)
                 continue;
-            if (name == QLatin1String("move") && SDL_GetAudioStreamQueued(effect.stream) > 0)
+            if (effect.tickMs && SDL_GetAudioStreamQueued(effect.stream) > 0)
                 return;
             SDL_ClearAudioStream(effect.stream);
             SDL_PutAudioStreamData(effect.stream, effect.samples.data(),
@@ -295,6 +295,7 @@ private:
     struct Effect {
         const char *name;
         float gain;
+        int tickMs = 0;
         SDL_AudioStream *stream = nullptr;
         std::vector<float> samples;
     };
@@ -381,13 +382,12 @@ private:
             if (!file)
                 continue;
             if (cueInfo.channels > 0 && cueInfo.channels <= 2 && cueInfo.frames > 0) {
-                const bool move = QLatin1String(effect.name) == QLatin1String("move");
-                const auto limit = move ? cueInfo.samplerate * 140 / 1000 : cueInfo.samplerate;
+                const auto limit = effect.tickMs ? cueInfo.samplerate * effect.tickMs / 1000 : cueInfo.samplerate;
                 const auto frames = std::min(cueInfo.frames, sf_count_t(limit));
                 effect.samples.resize(size_t(frames * cueInfo.channels));
                 const auto read = sf_readf_float(file, effect.samples.data(), frames);
                 effect.samples.resize(size_t(read * cueInfo.channels));
-                if (move) {
+                if (effect.tickMs) {
                     const auto attack = float(std::max(1, cueInfo.samplerate * 2 / 1000));
                     const auto release = float(std::max(1, cueInfo.samplerate * 12 / 1000));
                     for (sf_count_t frame = 0; frame < read; ++frame) {
@@ -614,7 +614,9 @@ private:
     std::array<float, 4096> buffer{};
     std::array<float, 4096> bootBuffer{};
     // Each cue leaves enough peak headroom to play over the music bed.
-    std::array<Effect, 4> effects{{{"move", 4.0f}, {"select", 2.1f}, {"back", 2.1f}, {"dialog", 2.1f}}};
+    std::array<Effect, 5> effects{{
+        {"move", 4.0f, 140}, {"select", 2.1f}, {"back", 2.1f}, {"dialog", 2.1f}, {"typing", 2.1f, 56}
+    }};
     int channels = 0;
     int sampleRate = 0;
     int attempts = 0;

@@ -24,6 +24,7 @@ def main():
         "audio/select.mp3": "PS5_Select.mp3",
         "audio/back.mp3": "Cancel.mp3",
         "audio/dialog.mp3": "Open Dialog.mp3",
+        "audio/typing.mp3": "Text Input.mp3",
     }
     owner = f"# Installed by {root}"
     dropin = Path("/etc/sddm.conf.d/zz-ps5-wc-beta.conf")

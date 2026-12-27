@@ -506,7 +506,8 @@ zero to keep music without interface sounds. Play and resume use the same
 confirmation as other selections.
 
 Search, collection names and the Spotify setup keypad use a short typing
-sound. On-screen Wi-Fi and update password keys use that same sound.
+sound. The on-screen keyboards for Wi-Fi, updates and SDDM sign-in
+use that same sound.
 Physical password entry stays silent, including spaces. See the
 [interface sound checks](SOUND-CHECKS.md) for recording comparisons.
 

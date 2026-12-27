@@ -101,6 +101,7 @@ Rectangle {
             field.remove(from - count, from)
         }
         if (!deleting) field.insert(from, value)
+        if (!deleting || from !== to || from > 0) cue("typing")
     }
 
     function confirmKeyboard() {
@@ -539,6 +540,7 @@ Rectangle {
                         root.hidePlatformKeyboard()
                     }
                 }
+                onTextEdited: if (activeFocus) root.cue("typing")
                 onAccepted: password.forceActiveFocus()
                 Keys.onDownPressed: keyboard.forceActiveFocus()
                 Keys.onEscapePressed: root.back()
@@ -590,7 +592,10 @@ Rectangle {
                 onConfirm: root.confirmKeyboard()
                 onBack: root.back()
                 onNavigated: root.cue("move")
-                onActivated: root.cue("select")
+                onActivated: kind => {
+                    if (kind === "shift" || kind === "symbols" || kind === "confirm")
+                        root.cue("select")
+                }
             }
             Text {
                 visible: text.length > 0
