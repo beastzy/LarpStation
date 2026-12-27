@@ -356,7 +356,13 @@ Back or closing the dock cancels unsaved changes.
   suspended and show their last attached frame when available. A cover
   appears when the compositor cannot read a frame.
 - **Game Base** opens Steam Friends for friends and chat.
-- **Accessories** shows controller status and opens Bluetooth Accessories.
+- **Sound** and **Mic** show the default device with a green dot. Use Left
+  and Right to change the level, Select to set the default and Options to
+  toggle mute. With a pointer, click the level bar or the minus and plus buttons.
+- **Accessories** shows controller status. Open Bluetooth Accessories to
+  search, pair or reconnect without leaving Control Center.
+- **Power** presents Log Out, Shut Down, Suspend and Cancel in a row.
+  Use Left or Right to choose, then Select to activate. Back also cancels.
 - **Profile** opens your Steam profile or takes you to the Log Out action.
 - **Notifications** keeps up to 20 recent entries in memory. Select a
   saved capture to view it in Media Gallery. Back returns to the same

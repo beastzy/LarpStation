@@ -48,20 +48,16 @@ impl Home {
         self.changed();
     }
 
-    fn hidden_center(&self, layout: Layout, index: usize) -> (f64, f64) {
-        (
-            layout
-                .control_center(index - self.dock_count(), CONTROL.len() - self.dock_count())
-                .0,
-            layout.y(1396.),
-        )
+    fn hidden_center(&self, index: usize) -> f64 {
+        let offset = (index - self.dock_count()) as f64 - (CONTROL.len() - self.dock_count() - 1) as f64 / 2.;
+        rail::WIDTH / 2. + offset * 121.
     }
 
     pub(super) fn click_dock_editor(&mut self, layout: Layout, x: f64, y: f64) {
         let n = self.dock_count();
+        let (u, v) = sheet::local(layout, sheet::EDIT, x, y);
         for index in n..CONTROL.len() {
-            let (cx, cy) = self.hidden_center(layout, index);
-            if (x - cx).hypot(y - cy) <= layout.y(72.) {
+            if (u - self.hidden_center(index)).hypot(v - 168.) <= 59. {
                 self.hidden_cursor = Some(index);
                 self.edit_dock(Keysym::Return);
                 return;
@@ -71,75 +67,52 @@ impl Home {
             self.hidden_cursor = None;
             self.control = i;
             self.edit_dock(Keysym::Down);
-        } else if Self::edit_hint(layout).contains(x, y) {
+        } else if Rect(0., 0., rail::WIDTH, sheet::EDIT).contains(u, v) {
             self.edit_dock(Keysym::Menu);
         } else {
             self.edit_dock(Keysym::Escape);
         }
     }
 
-    pub(super) fn paint_dock_editor(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
-        let r @ Rect(_, y, _, _) = Self::edit_hint(layout);
-        paint_hub_panel(cr, r, 32.)?;
+    pub(super) fn paint_dock_editor(&mut self, cr: &Context) -> Result<(), cairo::Error> {
         let n = self.dock_count();
         let title = self
             .hidden_cursor
             .map_or("Hidden Controls", |i| self.dock[i].caption());
-        label(
+        self.heading(
             cr,
+            self.hidden_cursor.map_or(Control::Home, |i| self.dock[i]).icon(),
             title,
-            (1440., y + layout.y(65.)),
-            layout.y(40.),
-            600,
-            ON_PANEL,
-            Align::Center,
-        );
+            &format!("{} hidden", CONTROL.len() - n),
+        )?;
         if n == CONTROL.len() {
-            label(
+            crate::home::native::tab_label(
                 cr,
                 "All controls are visible",
-                (1440., layout.y(1413.)),
-                layout.y(35.),
-                400,
-                ON_PANEL,
-                Align::Center,
+                (498., 170.),
+                29.,
+                480,
+                sheet::DIM,
             );
         }
         for index in n..CONTROL.len() {
-            let (x, y) = self.hidden_center(layout, index);
+            let x = self.hidden_center(index);
             let selected = self.hidden_cursor == Some(index);
-            let radius = layout.y(61.);
-            if selected {
-                cr.arc(x, y, radius, 0., std::f64::consts::TAU);
-                cr.set_source_rgb(0.94, 0.95, 0.98);
-                cr.fill()?;
-                let d = radius + layout.y(7.);
-                self.focus_ring(cr, Rect(x - d, y - d, d * 2., d * 2.), d)?;
-            }
+            sheet::tile(cr, self, Rect(x - 48., 120., 96., 96.), selected, 48.)?;
             cr.save()?;
-            cr.translate(x, y);
-            let scale = layout.y(0.74);
-            cr.scale(scale, scale);
-            self.paint_control_icon(cr, self.dock[index], selected)?;
+            cr.translate(x, 168.);
+            cr.scale(0.58, 0.58);
+            self.paint_control_icon(cr, self.dock[index], false)?;
             cr.restore()?;
         }
         let hint = if self.hidden_cursor.is_some() {
-            "← → Choose     Select to restore     ↓ Dock     Options to save     Back to cancel"
+            "← →  Choose     Select  Restore     ↓  Dock     Options  Save     Back  Cancel"
         } else if n == 2 {
-            "↑ Hidden controls     Select to save     Back to cancel"
+            "↑  Hidden controls     Select  Save     Back  Cancel"
         } else {
-            "← → Move     ↓ Hide     ↑ Hidden controls     Select to save     Back to cancel"
+            "← →  Move     ↓  Hide     ↑  Hidden controls     Select  Save     Back  Cancel"
         };
-        label(
-            cr,
-            hint,
-            (1440., layout.y(1520.)),
-            layout.y(33.),
-            450,
-            ON_PANEL,
-            Align::Center,
-        );
-        Ok(())
+        sheet::footer(cr, sheet::EDIT, "Customize Control Center", hint)
     }
 }
 

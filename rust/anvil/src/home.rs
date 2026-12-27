@@ -1961,19 +1961,27 @@ impl Home {
     }
 
     pub fn save_preview(&mut self, file: &Path, view: &str) -> Result<(), Box<dyn std::error::Error>> {
+        let sheet = matches!(view, "control-sound" | "control-mic" | "control-profile" | "control-power"
+            | "control-notifications" | "control-gallery" | "control-bluetooth" | "control-empty");
+        let guide = sheet || matches!(view, "control" | "control-controller" | "control-live" | "control-goal"
+            | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app"
+            | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect"
+            | "create" | "share-shortcuts" | "dock-edit");
         self.page = match view {
-            "welcome" | "games" | "launch" | "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "play" | "activities" | "achievements" | "hub" | "gallery" | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections"
-            | "displays" | "create" | "share-shortcuts" | "dock-edit" | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
+            _ if guide => Page::Games,
+            "welcome" | "games" | "launch" | "play" | "activities" | "achievements" | "hub" | "gallery"
+            | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections" | "displays"
+            | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-sound, control-mic, control-profile, control-power, control-notifications, control-gallery, control-bluetooth, control-empty, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
         };
-        if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create" | "share-shortcuts" | "dock-edit") {
+        if guide {
             self.overlay = Overlay::Control;
         }
         match view {
@@ -1992,6 +2000,7 @@ impl Home {
                 self.preview_spotify_library(view);
             }
             "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" => self.preview_switcher(view),
+            _ if sheet => self.preview_sheet(view),
             "control-controller" => self.preview_controller_panel(),
             "control-live" | "control-goal" => {
                 // Standalone preview only. Never start a recording or contact a player.
@@ -2103,12 +2112,12 @@ impl Home {
             let mut badge = None;
             let selection = focus_sheen::paint_with_focus(&cr, |cr| {
                 self.paint_full(cr, layout, &time, now)?;
-                if matches!(view, "control" | "switcher" | "switcher-app" | "switcher-empty" | "switcher-close" | "music" | "music-app" | "music-stream" | "music-idle" | "music-library" | "music-tracks" | "music-setup" | "music-connect" | "control-controller" | "control-live" | "control-goal" | "create" | "share-shortcuts" | "dock-edit") {
+                if self.control_open() {
                     for edge in VignetteEdge::ALL {
                         edge.paint(cr, layout)?;
                     }
                     self.paint_control_scrim(cr, layout)?;
-                    if self.rail_visible() { self.paint_rail_veil(cr, layout)?; }
+                    if self.panel_hides_details() { self.paint_rail_veil(cr, layout)?; }
                     self.paint_control(cr, layout)?;
                     if self.has_control_panel() { self.paint_control_panel(cr, layout)?; }
                     if self.rail_visible() {

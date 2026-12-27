@@ -3,6 +3,7 @@ mod dock;
 mod live;
 mod music;
 mod rail;
+pub(super) mod sheet;
 mod switcher;
 pub(super) use rail::{RailMotion, RailKey};
 pub(super) use switcher::{SwitcherEntry, SwitcherFocus};
@@ -125,47 +126,8 @@ pub(super) enum Panel {
 // Screen order, independent of the existing action IDs.
 const CREATE_ORDER: [usize; 6] = [4, 3, 0, 1, 2, 5];
 
-fn create_rect(layout: Layout, slot: usize) -> Rect {
-    let (x, w) = [(312., 386.), (746., 346.), (1122., 300.), (1452., 320.), (1820., 364.), (2214., 320.)][slot];
-    Rect(x, layout.y(1340.), w, layout.y(216.))
-}
-
-const VISIBLE_ROWS: usize = 5;
 const ON_WHITE: (f64, f64, f64) = (0.08, 0.11, 0.16);
 const ON_PANEL: (f64, f64, f64) = (0.95, 0.96, 1.0);
-
-#[derive(Clone, Copy)]
-struct Card {
-    x: f64,
-    y: f64,
-    height: f64,
-    width: f64,
-    row: f64,
-}
-
-impl Card {
-    fn new(layout: Layout, rows: usize) -> Self {
-        let width = 1060.0;
-        let row = layout.y(84.0);
-        let height = layout.y(177.0) + rows.clamp(1, VISIBLE_ROWS) as f64 * row;
-        Self {
-            x: (DESIGN_WIDTH - width) / 2.0,
-            y: layout.y(1574.0) - height,
-            height,
-            width,
-            row,
-        }
-    }
-
-    fn item(self, index: usize, layout: Layout) -> Rect {
-        Rect(
-            self.x + 34.0,
-            self.y + layout.y(105.0) + index as f64 * self.row,
-            self.width - 68.0,
-            self.row,
-        )
-    }
-}
 
 const POWER_ACTIONS: [&str; 4] = ["Log Out", "Shut Down", "Suspend", "Cancel"];
 const CONTROL_CENTER_Y: f64 = 1685.;
@@ -243,28 +205,12 @@ impl Layout {
 
     fn control_cell(self, index: usize, count: usize) -> Rect {
         let (x, _) = self.control_center(index, count);
-        let top = self.control_top(false);
+        let top = self.control_top();
         Rect(x - CONTROL_PITCH / 2., top, CONTROL_PITCH, self.height - top)
     }
 
-    fn power_item(self, index: usize, count: usize) -> Rect {
-        let s = self.y(86.4);
-        let (x, _) = self.control_center(count - 1, count);
-        let bottom = self.control_top(false) - self.y(8.0);
-        Rect(
-            x - 187.2,
-            bottom - (POWER_ACTIONS.len() - index) as f64 * s,
-            374.4,
-            s,
-        )
-    }
-
-    pub(super) fn control_top(self, power_open: bool) -> f64 {
-        if power_open {
-            self.power_item(0, CONTROL.len()).1 - 2.0
-        } else {
-            self.y(CONTROL_CENTER_Y - 51.) - self.control_unit() * CONTROL_FOCUS_RADIUS
-        }
+    pub(super) fn control_top(self) -> f64 {
+        self.y(CONTROL_CENTER_Y - 51.) - self.control_unit() * CONTROL_FOCUS_RADIUS
     }
 
     pub(super) fn control_scrim_top(self) -> f64 {
@@ -290,8 +236,9 @@ impl Home {
             return self.click_panel(layout, x, y);
         }
         if self.control_power.is_some() {
+            let (x, y) = sheet::local(layout, self.sheet_height(), x, y);
             if let Some(index) =
-                (0..POWER_ACTIONS.len()).find(|&i| layout.power_item(i, self.dock_count()).contains(x, y))
+                (0..POWER_ACTIONS.len()).find(|&i| sheet::power_rect(i).contains(x, y))
             {
                 return self.activate_power(index);
             }
@@ -354,6 +301,7 @@ impl Home {
                     self.control = self.control.clamp(1, self.dock_count().saturating_sub(2).max(1));
                     if self.dock_count() == 2 { self.hidden_cursor = Some(2); }
                     self.editing_dock = Some(previous);
+                    self.panel_opened = Some(Instant::now());
                 }
                 Keysym::Up => self.focus_nearest(),
                 Keysym::Down => self.select_live(None),
@@ -391,7 +339,7 @@ impl Home {
             Control::Sound => self.open_panel(Panel::Audio(Audio::Output)),
             Control::Microphone => self.open_panel(Panel::Audio(Audio::Input)),
             Control::Accessories => self.open_panel(Panel::Accessories),
-            Control::Power => self.control_power = Some(0),
+            Control::Power => { self.panel_opened = Some(Instant::now()); self.control_power = Some(0); },
             Control::GameBase => return HomeAction::SteamPage("steam://open/friends".into()),
             Control::Profile => self.open_panel(Panel::Profile),
         }
@@ -503,7 +451,7 @@ impl Home {
                 cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
                 cr.set_source_rgba(0.91, 0.93, 0.97, 0.98);
                 cr.fill()?;
-                if self.control_power.is_none() {
+                if !self.panel_hides_details() || self.editing_dock.is_some() {
                     let r = radius + 10. * unit;
                     orbit(cr, Rect(x - r, y - r, 2. * r, 2. * r), r)?;
                 }
@@ -512,32 +460,6 @@ impl Home {
             cr.translate(x, y);
             cr.scale(unit, unit);
             self.paint_control_icon(cr, item, selected)?;
-            cr.restore()?;
-        }
-        if let Some(selected) = self.control_power {
-            let Rect(x, y, w, _) = layout.power_item(0, self.dock_count());
-            let Rect(_, last_y, _, last_h) = layout.power_item(POWER_ACTIONS.len() - 1, self.dock_count());
-            let h = last_y + last_h - y;
-            let radius = layout.y(20.);
-            paint_hub_panel(cr, Rect(x, y, w, h), radius)?;
-            cr.save()?;
-            super::rounded(cr, x, y, w, h, radius);
-            cr.clip();
-            for (index, title) in POWER_ACTIONS.into_iter().enumerate() {
-                let Rect(x, y, w, h) = layout.power_item(index, self.dock_count());
-                if index == selected {
-                    super::visual::settings_highlight(cr, Rect(x + 3., y + 2., w - 6., h - 4.), self.high_contrast)?;
-                }
-                label(
-                    cr,
-                    title,
-                    (x + w / 2.0, y + h * 0.65),
-                    layout.y(37.0),
-                    400,
-                    (1.0, 1.0, 1.0),
-                    Align::Center,
-                );
-            }
             cr.restore()?;
         }
         Ok(())
@@ -561,7 +483,7 @@ impl Home {
     }
 
     pub(super) fn panel_progress(&self, now: Instant) -> f64 {
-        if self.reduced_motion || self.control_panel.is_none() {
+        if self.reduced_motion || !self.panel_hides_details() {
             return 1.;
         }
         self.panel_opened.map_or(1., |start| {
@@ -598,7 +520,7 @@ impl Home {
     }
 
     pub(super) fn panel_hides_details(&self) -> bool {
-        self.capture_panel_open() || matches!(self.control_panel, Some(Panel::Music | Panel::Switcher))
+        self.control_panel.is_some() || self.control_power.is_some() || self.editing_dock.is_some()
     }
 
     fn capture_panel_open(&self) -> bool {
@@ -693,17 +615,19 @@ impl Home {
     fn panel_start(&self, count: usize) -> usize {
         self.control_row
             .min(count.saturating_sub(1))
-            .saturating_sub(VISIBLE_ROWS - 1)
+            .saturating_sub(sheet::ROWS - 1)
     }
 
     fn click_panel(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
         let panel = self.control_panel.expect("open panel");
         if panel == Panel::Switcher { return self.click_switcher(layout, x, y); }
         if panel == Panel::Music { return self.click_music(layout, x, y); }
+        let height = self.sheet_height();
+        let (x, y) = sheet::local(layout, height, x, y);
         if panel == Panel::Create {
-            if self.share_draft.is_some() { return self.click_shortcuts(layout, x, y); }
+            if self.share_draft.is_some() { return self.click_shortcuts(x, y); }
             for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
-                if create_rect(layout, slot).contains(x, y) {
+                if sheet::create_rect(slot).contains(x, y) {
                     self.control_row = action;
                     self.changed();
                     return self.press_panel(Keysym::Return);
@@ -712,8 +636,8 @@ impl Home {
             return self.press_panel(Keysym::Escape);
         }
         if panel == Panel::Gallery {
-            let Rect(left, _, width, _) = Self::gallery_rect(layout);
-            if !Self::gallery_rect(layout).contains(x, y) {
+            let (left, width) = (0., rail::WIDTH);
+            if !Rect(left, 0., width, height).contains(x, y) {
                 return self.press_panel(Keysym::Escape);
             }
             return self.press_panel(if x < left + width * 0.20 {
@@ -725,23 +649,28 @@ impl Home {
             });
         }
         let count = self.panel_rows(panel);
-        let card = Card::new(layout, count);
         let start = self.panel_start(count);
-        if let Some(index) = (0..count.saturating_sub(start).min(VISIBLE_ROWS))
-            .find(|&i| card.item(i, layout).contains(x, y))
+        if let Some(slot) = (0..count.saturating_sub(start).min(sheet::ROWS))
+            .find(|&slot| sheet::row(slot).contains(x, y))
         {
-            self.control_row = start + index;
+            self.control_row = start + slot;
             self.changed();
-            if matches!(panel, Panel::Audio(_)) && x > card.x + card.width - 180.0 {
-                return self.press_panel(if x < card.x + card.width - 100.0 {
-                    Keysym::Left
-                } else {
-                    Keysym::Right
-                });
+            let rect = sheet::row(slot);
+            if let Panel::Audio(kind) = panel {
+                if let Some(target) = sheet::volume_at(x, rect) {
+                    let device = &self.services.devices(kind)[self.control_row];
+                    let delta = i32::from(target) - i32::from(device.volume);
+                    if delta != 0 {
+                        self.cue(super::Cue::Accent(super::Accent::Adjust));
+                        self.send_service(Request::Volume(kind, device.id.clone(), delta.max(-127) as i8));
+                    }
+                    return HomeAction::None;
+                }
+                return self.press_panel(sheet::levels(x, y, rect));
             }
             return self.press_panel(Keysym::Return);
         }
-        if !Rect(card.x, card.y, card.width, card.height).contains(x, y) {
+        if !Rect(0., 0., rail::WIDTH, height).contains(x, y) {
             return self.press_panel(Keysym::Escape);
         }
         HomeAction::None
@@ -874,354 +803,26 @@ impl Home {
         }
     }
 
-    fn edit_hint(layout: Layout) -> Rect {
-        Rect(650., layout.y(1240.), 1580., layout.y(320.))
-    }
-
-    fn gallery_rect(layout: Layout) -> Rect {
-        Rect(570.0, layout.y(475.0), 1740.0, layout.y(1090.0))
-    }
-
     pub(super) fn has_control_panel(&self) -> bool {
-        self.control_power.is_none()
-            && (self.editing_dock.is_some() || self.control_panel.is_some() || self.services.media.is_some() || self.control_game.is_some() || self.recording_manual)
-    }
-
-    pub(super) fn panel_edges(&self, layout: Layout) -> (f64, f64) {
-        if self.control_panel == Some(Panel::Create) && self.share_draft.is_none() {
-            let first = create_rect(layout, 0);
-            let last = create_rect(layout, CREATE_ORDER.len() - 1);
-            // Include the orbit outside both end tiles.
-            (first.0 - 24., last.0 + last.2 + 24.)
-        } else {
-            (480., 2340.)
-        }
+        self.panel_hides_details() || self.showing_live_cards()
     }
 
     pub(super) fn panel_top(&self, layout: Layout) -> f64 {
-        if self.control_panel == Some(Panel::Create) {
-            layout.y(1100.)
-        } else if self.control_panel == Some(Panel::Gallery) {
-            Self::gallery_rect(layout).1 - 2.0
-        } else if self.control_panel == Some(Panel::Switcher) {
-            rail::frame(layout, rail::HEIGHT).1 - 3.
-        } else if self.control_panel == Some(Panel::Music) {
-            self.music_top(layout)
-        } else if let Some(panel) = self.control_panel {
-            Card::new(layout, self.panel_rows(panel)).y - 2.0
-        } else {
-            if self.editing_dock.is_some() { Self::edit_hint(layout).1 - 2.0 } else { self.live_top(layout) }
+        match self.control_panel {
+            Some(Panel::Music) => self.music_top(layout),
+            Some(Panel::Switcher) => rail::frame(layout, rail::HEIGHT).1 - 3.,
+            _ if self.panel_hides_details() => rail::frame(layout, self.sheet_height()).1 - 4.,
+            _ => self.live_top(layout),
         }
     }
 
-    fn paint_create(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
-        if let Some(draft) = self.share_draft { return self.paint_shortcuts(cr, layout, draft); }
-        let labels = [
-            "Take Screenshot",
-            if self.recording_manual { "Stop Recording" } else { "Start Recording" },
-            if self.recording_replay { "Disable Replay Buffer" } else { "Enable Replay Buffer" },
-            "Save Recent Gameplay",
-            "Media Gallery",
-            "Share Shortcuts",
-        ];
-        if let Some(message) = self.control_message.as_deref() {
-            let rect = Rect(780., layout.y(1166.), 1320., layout.y(78.));
-            super::visual::paint_hub_panel(cr, rect, 36.)?;
-            cr.save()?;
-            cr.rectangle(rect.0 + 26., rect.1, rect.2 - 52., rect.3);
-            cr.clip();
-            label(cr, message, (1440., layout.y(1219.)), layout.y(37.), 450, ON_PANEL, Align::Center);
-            cr.restore()?;
+    pub(super) fn paint_control_panel(&mut self, cr: &Context, layout: Layout) -> Result<(), cairo::Error> {
+        match self.control_panel {
+            Some(Panel::Switcher) => self.paint_switcher(cr, layout),
+            Some(Panel::Music) => self.paint_music(cr, layout),
+            _ if self.panel_hides_details() => self.paint_sheet(cr, layout),
+            _ => self.paint_live(cr, layout),
         }
-        for (slot, action) in CREATE_ORDER.into_iter().enumerate() {
-            let Rect(x, y, w, h) = create_rect(layout, slot);
-            let focused = action == self.control_row;
-            self.paint_card(cr, x, y, w, h)?;
-            cr.save()?;
-            super::rounded(cr, x, y, w, h, 30.);
-            cr.clip();
-            if action == 4 {
-                if let Some(art) = self.hubs.media.first().and_then(|m| m.preview()).and_then(|path| self.art(&path)) {
-                    super::image(cr, &art, (x, y, w, h), true)?;
-                    cr.set_source_rgba(0., 0., 0., 0.65);
-                    cr.rectangle(x, y + h * 0.71, w, h * 0.29);
-                    cr.fill()?;
-                } else {
-                    cr.set_source_rgb(ON_PANEL.0, ON_PANEL.1, ON_PANEL.2);
-                    super::hubs::paint_gallery_icon(cr, x + w / 2., y + h * 0.40, h * 0.46)?;
-                }
-            } else {
-                if focused {
-                    cr.set_source_rgb(0.94, 0.95, 0.98);
-                    cr.paint()?;
-                }
-                let (r, g, b) = if focused { ON_WHITE } else { ON_PANEL };
-                cr.set_source_rgb(r, g, b);
-                cr.save()?;
-                cr.translate(x + w / 2., y + h * 0.40);
-                cr.scale(h / 216., h / 216.);
-                cr.set_line_width(6.);
-                cr.set_line_cap(cairo::LineCap::Round);
-                use std::f64::consts::{PI, TAU};
-                match action {
-                    0 => {
-                        super::rounded(cr, -49., -32., 98., 68., 11.);
-                        cr.stroke()?;
-                        cr.arc(0., 2., 19., 0., TAU);
-                        cr.stroke()?;
-                        cr.move_to(-17., -41.);
-                        cr.line_to(17., -41.);
-                        cr.stroke()?;
-                    }
-                    1 => {
-                        cr.arc(0., 0., 39., 0., TAU);
-                        cr.stroke()?;
-                        cr.set_source_rgb(0.96, 0.18, 0.2);
-                        if self.recording_manual {
-                            super::rounded(cr, -18., -18., 36., 36., 5.);
-                        } else {
-                            cr.arc(0., 0., 25., 0., TAU);
-                        }
-                        cr.fill()?;
-                    }
-                    2 => {
-                        cr.arc(0., 0., 38., -PI * 0.8, PI * 1.04);
-                        cr.stroke()?;
-                        cr.move_to(-39., -39.);
-                        cr.line_to(-39., -20.);
-                        cr.line_to(-20., -20.);
-                        cr.stroke()?;
-                        if self.recording_replay {
-                            super::rounded(cr, -14., -14., 28., 28., 4.);
-                        } else {
-                            cr.arc(0., 0., 15., 0., TAU);
-                        }
-                        cr.fill()?;
-                    }
-                    5 => {
-                        for (dy, knob) in [(-24., -15.), (0., 17.), (24., -5.)] {
-                            cr.move_to(-38., dy);
-                            cr.line_to(38., dy);
-                            cr.stroke()?;
-                            cr.arc(knob, dy, 9., 0., TAU);
-                            cr.fill()?;
-                        }
-                    }
-                    _ => {
-                        cr.arc(0., 0., 38., -PI * 0.8, PI * 1.04);
-                        cr.stroke()?;
-                        cr.move_to(-39., -39.);
-                        cr.line_to(-39., -20.);
-                        cr.line_to(-20., -20.);
-                        cr.stroke()?;
-                        cr.move_to(-9., -15.);
-                        cr.line_to(15., 0.);
-                        cr.line_to(-9., 15.);
-                        cr.fill()?;
-                    }
-                }
-                cr.restore()?;
-            }
-            label(cr, labels[action], (x + w / 2., y + h * 0.894), 24., 500,
-                if focused && action != 4 { ON_WHITE } else { ON_PANEL }, Align::Center);
-            cr.restore()?;
-            if focused {
-                self.focus_ring(cr, Rect(x - 8., y - 8., w + 16., h + 16.), 38.)?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn paint_control_panel(
-        &mut self,
-        cr: &Context,
-        layout: Layout,
-    ) -> Result<(), cairo::Error> {
-        if self.control_power.is_some() {
-            return Ok(());
-        }
-        if self.editing_dock.is_some() {
-            return self.paint_dock_editor(cr, layout);
-        }
-        let Some(panel) = self.control_panel else {
-            return self.paint_live(cr, layout);
-        };
-        if panel == Panel::Switcher { return self.paint_switcher(cr, layout); }
-        if panel == Panel::Music { return self.paint_music(cr, layout); }
-        if panel == Panel::Create {
-            return self.paint_create(cr, layout);
-        }
-        if panel == Panel::Gallery {
-            let Rect(x, y, w, h) = Self::gallery_rect(layout);
-            self.paint_card(cr, x, y, w, h)?;
-            label(
-                cr,
-                if self.hubs.media.is_empty() { "Media Gallery" } else { "Media Gallery   ·   ← / → Browse    Select Play" },
-                (x + 40.0, y + layout.y(70.0)),
-                layout.y(48.0),
-                700,
-                ON_PANEL,
-                Align::Left,
-            );
-            let index = self
-                .control_row
-                .min(self.hubs.media.len().saturating_sub(1));
-            if let Some(item) = self.hubs.media.get(index).cloned() {
-                label(
-                    cr,
-                    &format!(
-                        "{} / {}   ·   {}",
-                        index + 1,
-                        self.hubs.media.len(),
-                        self.media_label(&item)
-                    ),
-                    (x + 40.0, y + h - layout.y(30.0)),
-                    layout.y(28.0),
-                    400,
-                    ON_PANEL,
-                    Align::Left,
-                );
-                if let Some(path) = item.preview() {
-                    if let Some(art) = self.art(&path) {
-                        super::image(
-                            cr,
-                            &art,
-                            (x + 32.0, y + layout.y(102.0), w - 64.0, h - layout.y(200.0)),
-                            false,
-                        )?;
-                    }
-                }
-            } else {
-                label(cr, "No captures yet", (x + w / 2., y + h / 2.), layout.y(44.), 400, ON_PANEL, Align::Center);
-            }
-            return Ok(());
-        }
-        let count = self.panel_rows(panel);
-        let card = Card::new(layout, count);
-        self.paint_card(cr, card.x, card.y, card.width, card.height)?;
-        let title = match panel {
-            Panel::Audio(Audio::Output) => "Sound",
-            Panel::Audio(Audio::Input) => "Mic",
-            Panel::Profile => "Profile",
-            Panel::Accessories => "Accessories",
-            Panel::Notifications => "Notifications",
-            Panel::Music | Panel::Switcher | Panel::Create | Panel::Gallery => unreachable!(),
-        };
-        label(
-            cr,
-            title,
-            (card.x + 33.0, card.y + layout.y(65.0)),
-            layout.y(50.0),
-            700,
-            ON_PANEL,
-            Align::Left,
-        );
-        let summary = (panel == Panel::Accessories).then(|| self.controller_summary());
-        let footer = if let Some(message) = &self.control_message {
-            message.as_str()
-        } else {
-            match panel {
-                Panel::Accessories => summary.as_deref().unwrap_or_default(),
-                Panel::Audio(_) if count > 0 => "← / → Level     Enter Default     Options Mute",
-                Panel::Notifications if count > 1 => "Options removes a selected notification",
-                _ => "",
-            }
-        };
-        if !footer.is_empty() {
-            label(
-                cr,
-                footer,
-                (card.x + 35.0, card.y + card.height - layout.y(24.0)),
-                layout.y(27.0),
-                400,
-                ON_PANEL,
-                Align::Left,
-            );
-        }
-        if count == 0 {
-            let value = match panel {
-                Panel::Audio(Audio::Output) => "No audio outputs detected",
-                Panel::Audio(Audio::Input) => "No microphones detected",
-                Panel::Notifications => "No notifications",
-                Panel::Accessories | Panel::Profile | Panel::Music | Panel::Switcher | Panel::Create | Panel::Gallery => unreachable!(),
-            };
-            let Rect(x, y, _, h) = card.item(0, layout);
-            label(
-                cr,
-                value,
-                (x + 18.0, y + h * 0.67),
-                layout.y(37.0),
-                400,
-                ON_PANEL,
-                Align::Left,
-            );
-            return Ok(());
-        }
-        let start = self.panel_start(count);
-        for (row, index) in (start..count).take(VISIBLE_ROWS).enumerate() {
-            let Rect(x, y, w, h) = card.item(row, layout);
-            let focused = index == self.control_row.min(count - 1);
-            let (title, value) = match panel {
-                Panel::Audio(kind) => {
-                    let device = &self.services.devices(kind)[index];
-                    let mark = if device.default { "✓  " } else { "" };
-                    let level = if device.muted {
-                        "Muted".into()
-                    } else {
-                        format!("{}%", device.volume)
-                    };
-                    (format!("{mark}{}", device.name), format!("{level}   −  +"))
-                }
-                Panel::Profile => (["Profile", "Log Out"][index].into(), String::new()),
-                Panel::Music | Panel::Switcher | Panel::Create | Panel::Gallery => unreachable!(),
-                Panel::Notifications => {
-                    if index == 0 {
-                        (
-                            "Do Not Disturb".into(),
-                            if self.do_not_disturb { "On" } else { "Off" }.into(),
-                        )
-                    } else {
-                        let notice = &self.notifications[index - 1];
-                        let action = if notice.capture.is_some() { "View capture" } else { "" };
-                        (notice.text.clone(), action.into())
-                    }
-                }
-                Panel::Accessories => ("Bluetooth Accessories".into(), String::new()),
-            };
-            if focused {
-                super::focus_sheen::mark(cr, Rect(x, y + 3., w, h - 6.), ((h - 6.) / 2.).min(24.));
-                super::pill(cr, x, y + 3.0, w, h - 6.0, (0.91, 0.93, 0.98, 1.0))?;
-            }
-            let color = if focused {
-                ON_WHITE
-            } else {
-                ON_PANEL
-            };
-            let label_width = w - match panel {
-                Panel::Audio(_) | Panel::Notifications if !value.is_empty() => 260.0,
-                _ => 36.0,
-            };
-            card_line(
-                cr,
-                &title,
-                Rect(x + 20.0, y + h * 0.66, label_width, h),
-                layout.y(36.0),
-                color,
-                Align::Left,
-            )?;
-            if !value.is_empty() {
-                label(
-                    cr,
-                    &value,
-                    (x + w - 20.0, y + h * 0.66),
-                    layout.y(33.0),
-                    500,
-                    color,
-                    Align::Right,
-                );
-            }
-        }
-        Ok(())
     }
 
     fn paint_card(&self, cr: &Context, x: f64, y: f64, w: f64, h: f64) -> Result<(), cairo::Error> {

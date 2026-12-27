@@ -608,16 +608,6 @@ impl Scene {
                 |cr| home.paint_peripherals(cr, layout),
             );
         }
-        if home.guide_device_open() {
-            output.add(
-                &mut elements, renderer, &mut self.panels, whole, 1, true,
-                Revision::fixed(version, home.art_revision), 1., 0., |cr| {
-                    home.paint_warm_gradient(cr, layout)?;
-                    home.paint_devices(cr, layout)
-                },
-            );
-            return elements;
-        }
         let control_open = home.overlay == Overlay::Control;
         if control_open {
             let progress = home.control_progress(now);
@@ -733,7 +723,7 @@ impl Scene {
                             (318.*ratio*factor,tile_height*ratio*factor),opacity,false,None);
                     }
                 }
-                let (left, right) = home.panel_edges(layout);
+                let (left, right) = (480., 2340.);
                 let panel = output.region(left, home.panel_top(layout), right, layout.y(1577.0));
                 output.add(
                     &mut elements,
@@ -748,7 +738,7 @@ impl Scene {
                     |cr| home.paint_control_panel(cr, layout),
                 );
             }
-            let dock = output.band(layout.control_top(home.control_power.is_some()), layout.height);
+            let dock = output.band(layout.control_top(), layout.height);
             output.add(
                 &mut elements,
                 renderer,
@@ -789,7 +779,7 @@ impl Scene {
                     |cr| edge.paint(cr, layout),
                 );
             }
-            if home.rail_visible() {
+            if home.panel_hides_details() {
                 output.add(&mut elements,renderer,&mut self.rail_veil,whole,6,false,
                     Revision::fixed(0,0),progress.min(home.panel_progress(now)),0.,
                     |cr| home.paint_rail_veil(cr,layout));
@@ -1986,8 +1976,17 @@ mod tests {
             let now = Instant::now() + Duration::from_secs(1);
             scene.render(&mut home, &mut renderer, (1920, 1080), 1., now, "12:34", 0);
             let panel = scene.control_panel.as_ref().unwrap();
-            assert!(panel.raster.0 >= 1500);
-            assert!(panel.focus.is_some());
+            // Test the actual cached outline rather than assuming a fixed
+            // panel width. The Create strip now fits the Music frame.
+            let Rect(x, y, w, h) = panel.focus.unwrap().border_bounds().unwrap();
+            let (width, height) = (f64::from(panel.raster.0), f64::from(panel.raster.1));
+            assert!(w > 100. && h > 100.);
+            assert!(x >= 3. && y >= 3. && x + w <= width - 3. && y + h <= height - 3.);
+            if key == Keysym::Left {
+                assert!(x + w < width / 3.);
+            } else {
+                assert!(x > width * 2. / 3.);
+            }
         }
     }
 

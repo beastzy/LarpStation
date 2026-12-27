@@ -97,18 +97,13 @@ impl Home {
         HomeAction::None
     }
 
-    fn shortcut_rect(layout: Layout, console: bool) -> Rect {
-        Rect(
-            if console { 1464. } else { 630. },
-            layout.y(1140.),
-            786.,
-            layout.y(320.),
-        )
+    fn shortcut_rect(console: bool) -> Rect {
+        Rect(if console { 514. } else { 7. }, 115., 475., 212.)
     }
 
-    pub(super) fn click_shortcuts(&mut self, layout: Layout, x: f64, y: f64) -> HomeAction {
+    pub(super) fn click_shortcuts(&mut self, x: f64, y: f64) -> HomeAction {
         for console in [false, true] {
-            if Self::shortcut_rect(layout, console).contains(x, y) {
+            if Self::shortcut_rect(console).contains(x, y) {
                 if self.share_draft == Some(console) {
                     return self.edit_shortcuts(Keysym::Return);
                 }
@@ -118,12 +113,13 @@ impl Home {
         self.edit_shortcuts(Keysym::Escape)
     }
 
-    pub(super) fn paint_shortcuts(
-        &mut self,
-        cr: &Context,
-        layout: Layout,
-        draft: bool,
-    ) -> Result<(), cairo::Error> {
+    pub(super) fn paint_shortcuts(&mut self, cr: &Context, draft: bool) -> Result<(), cairo::Error> {
+        self.heading(
+            cr,
+            CAPTURE_ICON,
+            "Share Shortcuts",
+            if draft { "2  /  2" } else { "1  /  2" },
+        )?;
         for (console, title, values) in [
             (
                 false,
@@ -136,68 +132,108 @@ impl Home {
                 ["Open Create", "Screenshot", "Save recent gameplay"],
             ),
         ] {
-            let rect @ Rect(x, y, w, _) = Self::shortcut_rect(layout, console);
-            paint_hub_panel(cr, rect, 28.)?;
-            if console == draft {
-                self.focus_ring(cr, rect, 28.)?;
-            }
-            label(
-                cr,
-                title,
-                (x + 40., y + layout.y(72.)),
-                layout.y(44.),
-                650,
-                ON_PANEL,
-                Align::Left,
-            );
+            let r @ Rect(x, y, w, _) = Self::shortcut_rect(console);
+            sheet::tile(cr, self, r, console == draft, 22.)?;
+            label(cr, title, (x + 24., y + 47.), 29., 650, sheet::WHITE, Align::Left);
             if console == self.share_console {
                 label(
                     cr,
                     "Active",
-                    (x + w - 40., y + layout.y(72.)),
-                    layout.y(30.),
-                    500,
-                    ON_PANEL,
+                    (x + w - 24., y + 45.),
+                    21.,
+                    530,
+                    (0.38, 0.95, 0.72),
                     Align::Right,
                 );
             }
             for (i, (gesture, description)) in
                 ["Tap", "Hold", "Double tap"].into_iter().zip(values).enumerate()
             {
-                let baseline = y + layout.y(147. + 62. * i as f64);
-                label(
-                    cr,
-                    gesture,
-                    (x + 40., baseline),
-                    layout.y(32.),
-                    400,
-                    (0.76, 0.8, 0.86),
-                    Align::Left,
-                );
+                let base = y + 94. + 42. * i as f64;
+                label(cr, gesture, (x + 24., base), 22., 430, sheet::DIM, Align::Left);
                 label(
                     cr,
                     description,
-                    (x + w - 40., baseline),
-                    layout.y(34.),
-                    500,
-                    ON_PANEL,
+                    (x + w - 24., base),
+                    22.,
+                    530,
+                    sheet::WHITE,
                     Align::Right,
                 );
             }
         }
-        let hint = self
-            .control_message
-            .as_deref()
-            .unwrap_or("Try Share here without capturing");
-        label(
+        sheet::footer(
             cr,
-            &format!("{hint}     ·     Select to save     ·     Back to cancel"),
-            (1440., layout.y(1538.)),
-            layout.y(34.),
-            500,
-            ON_PANEL,
-            Align::Center,
-        );
+            sheet::SHORTCUTS,
+            self.control_message
+                .as_deref()
+                .unwrap_or("Try Share here without capturing"),
+            "← →  Choose preset      Select  Save      Back  Cancel",
+        )
+    }
+}
+impl Home {
+    pub(super) fn capture_glyph(&self, cr: &Context, action: usize) -> Result<(), cairo::Error> {
+        cr.set_line_width(6.);
+        cr.set_line_cap(cairo::LineCap::Round);
+        use std::f64::consts::{PI, TAU};
+        match action {
+            0 => {
+                crate::home::rounded(cr, -49., -32., 98., 68., 11.);
+                cr.stroke()?;
+                cr.arc(0., 2., 19., 0., TAU);
+                cr.stroke()?;
+                cr.move_to(-17., -41.);
+                cr.line_to(17., -41.);
+                cr.stroke()?;
+            }
+            1 => {
+                cr.arc(0., 0., 39., 0., TAU);
+                cr.stroke()?;
+                cr.set_source_rgb(0.96, 0.18, 0.2);
+                if self.recording_manual {
+                    crate::home::rounded(cr, -18., -18., 36., 36., 5.);
+                } else {
+                    cr.arc(0., 0., 25., 0., TAU);
+                }
+                cr.fill()?;
+            }
+            2 => {
+                cr.arc(0., 0., 38., -PI * 0.8, PI * 1.04);
+                cr.stroke()?;
+                cr.move_to(-39., -39.);
+                cr.line_to(-39., -20.);
+                cr.line_to(-20., -20.);
+                cr.stroke()?;
+                if self.recording_replay {
+                    crate::home::rounded(cr, -14., -14., 28., 28., 4.);
+                } else {
+                    cr.arc(0., 0., 15., 0., TAU);
+                }
+                cr.fill()?;
+            }
+            5 => {
+                for (dy, knob) in [(-24., -15.), (0., 17.), (24., -5.)] {
+                    cr.move_to(-38., dy);
+                    cr.line_to(38., dy);
+                    cr.stroke()?;
+                    cr.arc(knob, dy, 9., 0., TAU);
+                    cr.fill()?;
+                }
+            }
+            _ => {
+                cr.arc(0., 0., 38., -PI * 0.8, PI * 1.04);
+                cr.stroke()?;
+                cr.move_to(-39., -39.);
+                cr.line_to(-39., -20.);
+                cr.line_to(-20., -20.);
+                cr.stroke()?;
+                cr.move_to(-9., -15.);
+                cr.line_to(15., 0.);
+                cr.line_to(-9., 15.);
+                cr.fill()?;
+            }
+        }
         Ok(())
     }
 }

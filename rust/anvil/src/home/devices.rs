@@ -365,6 +365,12 @@ impl Home {
             height: self.view_height,
         };
         let (x, y) = (x * super::DESIGN_WIDTH, y * layout.height);
+        if let Some(Screen::Panel(panel)) = &mut self.devices.guide {
+            let (u, v) = super::control::sheet::local(layout, super::control::sheet::BLUETOOTH, x, y);
+            if panel.click_guide(u, v) { self.close_guide_device(); }
+            self.changed();
+            return true;
+        }
         if back(layout).contains(x, y) {
             return self.press_devices(Keysym::Escape, false);
         }
@@ -390,6 +396,15 @@ impl Home {
         }
         self.changed();
         true
+    }
+
+    pub(super) fn paint_guide_devices(&self, cr: &Context) -> Result<(), cairo::Error> {
+        if let Some(Screen::Panel(panel)) = &self.devices.guide { panel.paint_guide(cr, self)?; }
+        Ok(())
+    }
+
+    pub(super) fn preview_bluetooth_guide(&mut self) {
+        self.devices.guide = panel::preview("bluetooth").map(Screen::Panel);
     }
 
     pub(super) fn preview_devices(&mut self, view: &str) {

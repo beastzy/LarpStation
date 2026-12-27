@@ -1,5 +1,6 @@
 //! Device and storage lists share bounded navigation, confirmation and worker lifetime.
 mod bluetooth;
+mod guide;
 mod storage;
 
 use super::{
