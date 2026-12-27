@@ -60,7 +60,9 @@ for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.
     "assets/sfx/Text Input.mp3" "assets/sfx/Open Dialog.mp3" \
     "assets/sfx/Open Option Menu.mp3" "assets/sfx/Close Option Menu.mp3" \
     "assets/sfx/Open Control Center.mp3" "assets/sfx/Close Control Center.mp3" \
-    "assets/sfx/Take Screenshot.mp3"; do
+    assets/sfx/Prompt_Enter.mp3 assets/sfx/Prompt_Back.mp3 \
+    assets/sfx/Trophy_Notification.mp3 assets/sfx/Trophy_Platinum.mp3 \
+    assets/sfx/PS5_Control_Center.mp3 "assets/sfx/Take Screenshot.mp3"; do
     [ -r "$root/$asset" ] || die "Missing $asset. Use a complete LarpStation checkout."
 done
 

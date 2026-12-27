@@ -140,12 +140,13 @@ Rectangle {
         if (!managerAvailable || changingManager) return
         requestedManager = manager
         managerMessage = ""
-        cue("select")
+        cue("dialog")
         confirmManager.forceActiveFocus()
     }
 
     function changeManager() {
         if (!requestedManager || !managerAvailable || changingManager) return
+        cue("yes")
         changingManager = true
         managerMessage = qsTr("Changing login manager…")
         controller.item.changeManager(requestedManager)
@@ -702,11 +703,15 @@ Rectangle {
             padding: 25 * root.u
             closePolicy: root.changingManager ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
             onOpened: {
+                root.cue("dialog")
                 root.requestedManager = ""
                 root.managerMessage = ""
                 if (gdmChoice.enabled) gdmChoice.forceActiveFocus()
             }
-            onClosed: loginManager.forceActiveFocus()
+            onClosed: {
+                root.cue(root.requestedManager ? "no" : "back")
+                loginManager.forceActiveFocus()
+            }
             background: PopupSurface { radius: 14 * root.u }
             contentItem: Column {
                 spacing: 12 * root.u
@@ -808,8 +813,17 @@ Rectangle {
                 dim: false
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
                 background: PopupSurface { radius: 14 * root.u }
-                onOpened: (restart.enabled ? restart : shutDown).forceActiveFocus()
-                onClosed: if (power.visible && power.enabled) power.forceActiveFocus()
+                property bool accepted: false
+                onOpened: {
+                    accepted = false
+                    root.cue("dialog")
+                    const first = restart.enabled ? restart : shutDown
+                    first.forceActiveFocus()
+                }
+                onClosed: {
+                    root.cue(accepted ? "yes" : "no")
+                    if (power.visible && power.enabled) power.forceActiveFocus()
+                }
                 contentItem: Column {
                     spacing: 9 * root.u
 
@@ -829,6 +843,7 @@ Rectangle {
                         opacity: enabled ? 1 : 0.55
                         KeyNavigation.down: shutDown
                         onClicked: {
+                            powerMenu.accepted = true
                             powerMenu.close()
                             sddm.reboot()
                         }
@@ -842,6 +857,7 @@ Rectangle {
                         opacity: enabled ? 1 : 0.55
                         KeyNavigation.up: restart
                         onClicked: {
+                            powerMenu.accepted = true
                             powerMenu.close()
                             sddm.powerOff()
                         }

@@ -348,6 +348,7 @@ impl Home {
     }
 
     fn activate_power(&mut self, index: usize) -> HomeAction {
+        if index == 0 { self.cue(super::Cue::Logout); }
         self.control_power = None;
         self.changed();
         match index {
@@ -661,7 +662,7 @@ impl Home {
                     let device = &self.services.devices(kind)[self.control_row];
                     let delta = i32::from(target) - i32::from(device.volume);
                     if delta != 0 {
-                        self.cue(super::Cue::Move);
+                        self.cue(super::Cue::Slider);
                         self.send_service(Request::Volume(kind, device.id.clone(), delta.max(-127) as i8));
                     }
                     return HomeAction::None;
@@ -727,7 +728,9 @@ impl Home {
                         };
                         if let Some(request) = request {
                             if matches!(request, Request::Volume(..)) {
-                                self.cue(super::Cue::Move);
+                                self.cue(super::Cue::Slider);
+                            } else if matches!(request, Request::Mute(..)) {
+                                self.cue(super::Cue::switch(!device.muted));
                             }
                             self.send_service(request);
                         }

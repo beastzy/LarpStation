@@ -316,10 +316,27 @@ fn microphone_enabled() -> bool {
     read("pactl", &["get-source-mute", "@DEFAULT_SOURCE@"]).is_some_and(|answer| answer.contains("mute: no"))
 }
 
+// CLOCK_BOOTTIME advances during suspend. CLOCK_MONOTONIC does not.
+// Reuse the existing monitor so an event-loop stall or VT switch stays quiet.
+fn suspended_ms() -> i64 {
+    use smithay::reexports::rustix::time::{clock_gettime, ClockId};
+    let millis = |clock| {
+        let ts = clock_gettime(clock);
+        ts.tv_sec * 1000 + i64::from(ts.tv_nsec) / 1_000_000
+    };
+    millis(ClockId::Boottime) - millis(ClockId::Monotonic)
+}
+
 pub(super) fn monitor<B: Backend + 'static>(state: &AnvilState<B>) {
+    let mut slept = suspended_ms();
     let (send, receive) = channel();
-    if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
+    if let Err(error) = state.handle.insert_source(receive, move |event, _, state| {
         if let Event::Msg(enabled) = event {
+            let offset = suspended_ms();
+            if offset - slept > 500 && state.home.visible && !state.home.do_not_disturb {
+                state.home.cue(super::Cue::Wake);
+            }
+            slept = offset;
             state.home.update_microphone(enabled);
         }
     }) {

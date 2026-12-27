@@ -336,11 +336,20 @@ struct WelcomeSnapshot {
 
 impl WelcomeSnapshot {
     // A fresh account, a new game or missing cache data only establishes a baseline.
-    fn has_unlock(&self, previous: &Hubs) -> bool {
-        self.account.is_some() && self.account == previous.account && self.achievements.iter().any(|(id, game)| {
-            previous.achievements.get(id).and_then(|old| old.unlocked)
-                .zip(game.unlocked).is_some_and(|(old, new)| new > old)
-        })
+    fn unlock(&self, previous: &Hubs) -> Option<(u32, Cue)> {
+        if self.account.is_none() || self.account != previous.account { return None; }
+        let mut result = None;
+        for (&id, game) in &self.achievements {
+            let Some(old) = previous.achievements.get(&id) else { continue };
+            let (Some(before), Some(now)) = (old.unlocked, game.unlocked) else { continue };
+            if now <= before { continue; }
+            // A changed total can reflect DLC or a partial cache refresh.
+            if game.total == Some(now) && old.total == game.total {
+                return Some((id, Cue::Platinum));
+            }
+            result.get_or_insert((id, Cue::Achievement));
+        }
+        result
     }
 }
 
@@ -621,8 +630,17 @@ impl Home {
         {
             return false;
         }
-        if self.intro.done && snapshot.has_unlock(&self.hubs) {
-            self.notify(&snapshot.unlock_message(&self.hubs), Cue::Achievement);
+        if self.intro.done {
+            if let Some((app, cue)) = snapshot.unlock(&self.hubs) {
+                if cue == Cue::Platinum {
+                    let id = app.to_string();
+                    let game = self.games.iter().find(|e| e.id == id);
+                    let title = game.map_or("Steam", |e| e.label.as_str());
+                    self.notify(&format!("{title} · 100% of achievements earned"), cue);
+                } else {
+                    self.notify(&snapshot.unlock_message(&self.hubs, app), cue);
+                }
+            }
         }
         self.invalidate_activities();
         self.hubs.restore_goal_focus(&snapshot);
@@ -1216,6 +1234,9 @@ impl Home {
                 if !self.save_hubs() {
                     (self.hubs.widgets, self.hubs.theme) = old;
                 } else if (self.hubs.widgets, self.hubs.theme) != old {
+                    if row < WIDGETS.len() {
+                        self.cue(if self.hubs.widgets & (1 << row) != 0 { Cue::CheckOn } else { Cue::CheckOff });
+                    }
                     self.restore_card();
                     self.scene.invalidate_welcome_cards();
                 }
@@ -1720,15 +1741,20 @@ mod tests {
         let mut snapshot = welcome_snapshot(None, &mut WelcomeCache::default());
         snapshot.account = Some(7);
         snapshot.achievements.insert(42, progress(2));
-        assert!(!snapshot.has_unlock(&hubs));
+        assert!(snapshot.unlock(&hubs).is_none());
         hubs.account = Some(7);
         hubs.achievements.insert(42, progress(1));
-        assert!(snapshot.has_unlock(&hubs));
+        assert_eq!(snapshot.unlock(&hubs), Some((42, Cue::Achievement)));
+        snapshot.achievements.insert(42, progress(10));
+        assert_eq!(snapshot.unlock(&hubs), Some((42, Cue::Platinum)));
+        snapshot.achievements.insert(42, GameProgress { unlocked: Some(2), total: Some(2) });
+        assert_eq!(snapshot.unlock(&hubs), Some((42, Cue::Achievement)));
+        snapshot.achievements.insert(42, progress(2));
         hubs.achievements.insert(42, progress(2));
-        assert!(!snapshot.has_unlock(&hubs));
+        assert!(snapshot.unlock(&hubs).is_none());
         hubs.account = Some(8);
         hubs.achievements.insert(42, progress(0));
-        assert!(!snapshot.has_unlock(&hubs));
+        assert!(snapshot.unlock(&hubs).is_none());
     }
 
     #[test]

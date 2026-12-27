@@ -246,6 +246,7 @@ pub struct Home {
     audio_active: bool,
     cue_serial: std::cell::Cell<u64>,
     mix: [u8; 2],
+    sound_profile: usize,
     status: Status,
     particles: Vec<Particle>,
     view_height: f64,
@@ -329,6 +330,9 @@ impl Home {
         let desktop_notifications = read_toggle("desktop_notifications");
         let do_not_disturb = read_toggle("do_not_disturb");
         let share_console = read_toggle("share_console");
+        let sound_profile = fs::read_to_string(root.join("sound_profile")).ok()
+            .and_then(|name| audio::PROFILES.iter().position(|v| *v == name.trim()))
+            .unwrap_or(0);
         let mix = ["music_volume", "effects_volume"].map(|file| {
             fs::read_to_string(root.join(file)).ok()
                 .and_then(|raw| raw.trim().parse::<u8>().ok())
@@ -405,6 +409,7 @@ impl Home {
             audio: None,
             audio_active: false,
             cue_serial: Default::default(),
+            sound_profile,
             mix,
             status: Status::default(),
             particles: visual::particles(),
@@ -480,7 +485,9 @@ impl Home {
     }
 
     pub(crate) fn preload_catalog(&mut self) -> impl FnOnce(&mut Home) + 'static {
-        self.audio = Some(Audio::start(&self.root, true));
+        let audio = Audio::start(&self.root, true);
+        audio.profile(self.sound_profile);
+        self.audio = Some(audio);
         let root = self.root.clone();
         let catalog = std::thread::Builder::new().name("home-catalog".into())
             .spawn(move || (steam_games(&root), apps()));
@@ -872,7 +879,7 @@ impl Home {
                 self.record_capture("Screenshot saved", path);
             }
             Err(error) => {
-                self.cue(Cue::Error);
+                self.cue(Cue::ErrorToast);
                 self.status.show_capture(CaptureNotice::ScreenshotFailed);
                 self.record_notification(&format!("Could not save screenshot: {error}"));
             }
@@ -887,7 +894,9 @@ impl Home {
     }
 
     fn persist_toggle(&mut self, file: &str, enable: bool) {
+        let serial = self.cue_serial.get();
         self.persist_setting(file, if enable { "on" } else { "off" });
+        if self.cue_serial.get() == serial { self.cue(Cue::switch(enable)); }
     }
 
     fn activate_setting(&mut self, direction: isize) -> HomeAction {
@@ -937,6 +946,12 @@ impl Home {
                 self.desktop_notifications = !self.desktop_notifications;
                 self.persist_toggle("desktop_notifications", self.desktop_notifications);
             }
+            (6, 5) => {
+                self.sound_profile = wrap(self.sound_profile, direction, audio::PROFILES.len());
+                self.persist_setting("sound_profile", audio::PROFILES[self.sound_profile]);
+                if let Some(audio) = &self.audio { audio.profile(self.sound_profile); }
+                self.cue(Cue::Move);
+            }
             (6, 2) => self.open_theme_settings(),
             (6, index @ 0..=1) => {
                 let level = (self.mix[index] as isize + direction * 5).clamp(0, 100) as u8;
@@ -944,6 +959,7 @@ impl Home {
                     self.mix[index] = level;
                     self.sync_music();
                     self.persist_setting(["music_volume", "effects_volume"][index], &level.to_string());
+                    self.cue(Cue::Slider);
                 }
             }
             (5, 0) => {
@@ -1018,6 +1034,7 @@ impl Home {
             (8, 1) => "Browse Networks".into(),
             (8, 2) => "Manage".into(),
             (6, 3 | 4) => "Choose Device".into(),
+            (6, 5) => audio::PROFILES[self.sound_profile].into(),
             (1, 5) => "View Usage".into(),
             (7, 0) => if self.do_not_disturb { "On" } else { "Off" }.into(),
             (7, 1) => if self.desktop_notifications { "On" } else { "Off" }.into(),
@@ -1122,6 +1139,7 @@ impl Home {
             (5, Some(1)) => "Choose which cards appear on your Welcome Hub.",
             (5, Some(3)) => "Browse saved screenshots and recordings by game.",
             (5, _) => "Customize your Welcome Hub and browse collections and captures.",
+            (6, Some(5)) => "Use Left and Right to preview a navigation sound profile.",
             (6, Some(2)) => "Choose music for games on the Home carousel.",
             (6, Some(3)) => "Choose the default speakers or headset for this session.",
             (6, Some(4)) => "Choose the default microphone. This leaves its mute state unchanged.",
@@ -1161,7 +1179,7 @@ impl Home {
             }
             Keysym::Left
                 if self.settings_options
-                    && (matches!(self.category, 4 | 7) || (self.category == 6 && self.setting < 2)
+                    && (matches!(self.category, 4 | 7) || (self.category == 6 && matches!(self.setting, 0 | 1 | 5))
                         || (self.category == 0 && (1..=3).contains(&self.setting))) =>
             {
                 return self.activate_setting(-1)
@@ -1512,6 +1530,8 @@ impl Home {
                 _ => sym.key_char().filter(|ch| !ch.is_control()).is_some_and(|ch| {
                     if self.search.chars().count() < 48 {
                         self.search.push(ch);
+                    } else {
+                        self.cue(Cue::InvalidText);
                     }
                     true
                 }),
@@ -2502,7 +2522,9 @@ pub(crate) fn start_login_audio<B: Backend + 'static>(state: &mut AnvilState<B>,
 // Load artwork and sound before the dashboard entrance without blocking scanout.
 pub(crate) fn install_runtime<B: Backend + 'static>(state: &mut AnvilState<B>, active: bool, reset_volume: bool) {
     if state.home.audio.is_none() {
-        state.home.audio = Some(Audio::start(&state.home.root, reset_volume));
+        let audio = Audio::start(&state.home.root, reset_volume);
+        audio.profile(state.home.sound_profile);
+        state.home.audio = Some(audio);
     }
     state.home.set_audio_active(active);
     themes::install(state);
@@ -2663,7 +2685,7 @@ const SETTINGS: [(&str, &[&str]); 9] = [
             "Media Gallery",
         ],
     ),
-    ("Sound", &["Home Music", "Sound Effects", "Game Theme Music", "Output Device", "Microphone"]),
+    ("Sound", &["Home Music", "Sound Effects", "Game Theme Music", "Output Device", "Microphone", "Interface Sounds"]),
     ("Notifications", &["Do Not Disturb", "App Alerts (next login)"]),
     ("Controllers and Network", &["Test Controller Buttons", "Wi-Fi", "Bluetooth Accessories"]),
 ];

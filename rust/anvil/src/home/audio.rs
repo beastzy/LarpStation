@@ -9,90 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub(super) enum Cue {
-    Home,
-    Peripherals,
-    Move,
-    Select,
-    Cancel,
-    ControlOpen,
-    ControlClose,
-    Screenshot,
-    RecordStart,
-    RecordSaved,
-    Notification,
-    Achievement,
-    Error,
-    OptionsOpen,
-    OptionsClose,
-    Dialog,
-    Typing,
-}
-
-impl Cue {
-    const FILES: [Self; 17] = [
-        Self::Home,
-        Self::Peripherals,
-        Self::Move,
-        Self::Select,
-        Self::Cancel,
-        Self::ControlOpen,
-        Self::ControlClose,
-        Self::Screenshot,
-        Self::RecordStart,
-        Self::RecordSaved,
-        Self::Notification,
-        Self::Achievement,
-        Self::Error,
-        Self::OptionsOpen,
-        Self::OptionsClose,
-        Self::Dialog,
-        Self::Typing,
-    ];
-
-    // Never start a stale entrance cue on top of the next event.
-    fn max_delay(self) -> Duration {
-        match self {
-            Self::Home => Duration::from_millis(950),
-            Self::Peripherals => Duration::from_millis(450),
-            _ => Duration::from_millis(250),
-        }
-    }
-
-    // These events have no matching recording in the console reference set.
-    // Never substitute the old synthesized chimes or an unrelated UI sound.
-    fn local_only(self) -> bool {
-        matches!(self, Self::RecordStart | Self::RecordSaved | Self::Notification | Self::Achievement | Self::Error)
-    }
-
-    fn path(self, root: &Path) -> PathBuf {
-        let dir = if self.local_only() { "state/sfx" } else { "assets/sfx" };
-        root.join(dir).join(self.asset().0)
-    }
-
-    fn asset(self) -> (&'static str, f32) {
-        match self {
-            Self::Home => ("PS5_Home.mp3", 4.0),
-            Self::Peripherals => ("PS5_Peripherals.mp3", 2.1),
-            Self::Move => ("PS5_Change.mp3", 4.0),
-            Self::Select => ("PS5_Select.mp3", 2.1),
-            Self::Cancel => ("Cancel.mp3", 2.1),
-            Self::ControlOpen => ("Open Control Center.mp3", 2.9),
-            Self::ControlClose => ("Close Control Center.mp3", 2.9),
-            Self::Screenshot => ("Take Screenshot.mp3", 2.8),
-            Self::RecordStart => ("record-start.wav", 1.0),
-            Self::RecordSaved => ("record-saved.wav", 1.0),
-            Self::Notification => ("notification.wav", 1.0),
-            Self::Achievement => ("achievement.wav", 1.0),
-            Self::Error => ("error.wav", 1.0),
-            Self::OptionsOpen => ("Open Option Menu.mp3", 2.1),
-            Self::OptionsClose => ("Close Option Menu.mp3", 2.1),
-            Self::Dialog => ("Open Dialog.mp3", 2.1),
-            Self::Typing => ("Text Input.mp3", 2.1),
-        }
-    }
-}
+mod cues;
+pub(super) use cues::{Cue, PROFILES};
 
 #[derive(Clone, Debug)]
 pub(super) struct Audio {
@@ -100,6 +18,7 @@ pub(super) struct Audio {
 }
 
 enum Message {
+    Profile(usize),
     OutputReady,
     CancelEntrance,
     Cue(Cue, Instant),
@@ -113,6 +32,10 @@ impl Audio {
         let root = root.to_path_buf();
         thread::spawn(move || run(root, receive, native));
         Self { sender: send }
+    }
+
+    pub(super) fn profile(&self, index: usize) {
+        let _ = self.sender.send(Message::Profile(index));
     }
 
     pub(super) fn theme(&self, command: super::themes::Command) {
@@ -331,6 +254,41 @@ struct Effect {
 }
 
 impl Effect {
+    fn load(cue: Cue, path: &Path, gain: f32) -> Option<Self> {
+        if !path.is_file() { return None; }
+        let mut track = Track::open(path)?;
+        if !(1..=2).contains(&track.info.channels)
+            || !(8000..=192000).contains(&track.info.sample_rate)
+            || !(1..=i64::from(track.info.sample_rate) * 10).contains(&track.info.frames)
+        {
+            return None;
+        }
+        let mut data = vec![0.0; (track.info.frames * i64::from(track.info.channels)) as usize];
+        let got = track.read(&mut data);
+        if got == 0 { return None; }
+        data.truncate(got);
+        if cue.tick() {
+            let channels = track.info.channels as usize;
+            let rate = track.info.sample_rate as usize;
+            // Keep the audible part of the tick and let the tapered tail
+            // finish before another tick, even during held navigation.
+            // Text Input has 99% of its energy in the first 31 ms.
+            // Leave room for the tail while accepting rapid key repeats.
+            let length_ms = if cue == Cue::Typing { 56 } else { 140 };
+            data.truncate(rate * length_ms / 1000 * channels);
+            let frame_count = data.len() / channels;
+            let attack = (rate * 2 / 1000).max(1);
+            let release = (rate * 12 / 1000).max(1);
+            for (index, frame) in data.chunks_exact_mut(channels).enumerate() {
+                let fade_in = index as f32 / attack as f32;
+                let fade_out = (frame_count - 1 - index) as f32 / release as f32;
+                let gain = fade_in.min(fade_out).min(1.0);
+                frame.iter_mut().for_each(|sample| *sample *= gain);
+            }
+        }
+        Some(Self { spec: track.spec(), data, gain })
+    }
+
     // Jump into an entrance already in motion when the audio server is late.
     // Preserve normal attacks within a frame or two. Ramp only the join, on
     // whole sample frames, so a nonzero first sample cannot introduce a click.
@@ -393,7 +351,7 @@ fn resume_frame(marker: &str, now: i64, info: &SfInfo) -> Option<i64> {
     Some((elapsed % i128::from(info.frames)) as i64)
 }
 
-fn greeter_frame(info: &SfInfo) -> Option<i64> {
+fn greeter_position() -> Option<(String, i64)> {
     use smithay::reexports::rustix::{
         fs::{open, Mode, OFlags},
         time::{clock_gettime, ClockId},
@@ -418,7 +376,50 @@ fn greeter_frame(info: &SfInfo) -> Option<i64> {
     let mut marker = String::new();
     file.take(65).read_to_string(&mut marker).ok()?;
     let now = clock_gettime(ClockId::Monotonic);
-    resume_frame(&marker, now.tv_sec * 1000 + i64::from(now.tv_nsec) / 1_000_000, info)
+    Some((marker, now.tv_sec * 1000 + i64::from(now.tv_nsec) / 1_000_000))
+}
+
+// A separate greeter recording is optional. Blend it on the mixer thread
+// using the same sample clock as Home, even if the greeter song loops.
+struct LoginFade {
+    track: Track,
+    scratch: Vec<f32>,
+    frames: usize,
+}
+
+impl LoginFade {
+    const RATE: usize = 44_100;
+
+    fn open(path: &Path, marker: &str, now: i64) -> Option<Self> {
+        if !path.is_file() { return None; }
+        let track = Track::open(path)?;
+        if track.info.channels != 2 || track.info.sample_rate != Self::RATE as i32
+            || track.info.frames < Self::RATE as i64 {
+            return None;
+        }
+        let frame = resume_frame(marker, now, &track.info)?;
+        if unsafe { sf_seek(track.file.as_ptr(), frame, 0) } != frame { return None; }
+        Some(Self { track, scratch: Vec::new(), frames: 0 })
+    }
+
+    fn mix(&mut self, home: &mut [f32]) -> bool {
+        let count = (home.len() / 2).min(Self::RATE - self.frames);
+        self.scratch.resize(count * 2, 0.);
+        let read = self.track.read(&mut self.scratch);
+        if read < count * 2 && (!self.track.rewind()
+            || self.track.read(&mut self.scratch[read..]) != count * 2 - read) {
+            return false;
+        }
+        for (dst, src) in home.chunks_exact_mut(2).zip(self.scratch.chunks_exact(2)) {
+            let t = self.frames as f32 / (Self::RATE - 1) as f32;
+            let weight = t * t * (3. - 2. * t);
+            for ch in 0..2 {
+                dst[ch] = src[ch] * (1. - weight) + dst[ch] * weight;
+            }
+            self.frames += 1;
+        }
+        self.frames < Self::RATE
+    }
 }
 
 fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
@@ -427,48 +428,13 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let effects: HashMap<_, _> = Cue::FILES
         .into_iter()
         .filter_map(|cue| {
-            let path = cue.path(&root);
-            if cue.local_only() && !path.is_file() {
-                return None;
-            }
-            let (_, gain) = cue.asset();
-            let mut track = Track::open(&path)?;
-            if !(1..=2).contains(&track.info.channels)
-                || !(8000..=192000).contains(&track.info.sample_rate)
-                || !(1..=i64::from(track.info.sample_rate) * 10).contains(&track.info.frames)
-            {
-                return None;
-            }
-            let mut data = vec![0.0; (track.info.frames * i64::from(track.info.channels)) as usize];
-            let got = track.read(&mut data);
-            data.truncate(got);
-            if matches!(cue, Cue::Move | Cue::Typing) {
-                let channels = track.info.channels as usize;
-                let rate = track.info.sample_rate as usize;
-                // Keep the audible part of the tick and let the tapered tail
-                // finish before another tick, even during held navigation.
-                // Text Input has 99% of its energy in the first 31 ms.
-                // Leave room for the tail while accepting rapid key repeats.
-                let length_ms = if cue == Cue::Typing { 56 } else { 140 };
-                data.truncate(rate * length_ms / 1000 * channels);
-                let frame_count = data.len() / channels;
-                let attack = (rate * 2 / 1000).max(1);
-                let release = (rate * 12 / 1000).max(1);
-                for (index, frame) in data.chunks_exact_mut(channels).enumerate() {
-                    let fade_in = index as f32 / attack as f32;
-                    let fade_out = (frame_count - 1 - index) as f32 / release as f32;
-                    let gain = fade_in.min(fade_out).min(1.0);
-                    frame.iter_mut().for_each(|sample| *sample *= gain);
-                }
-            }
-            Some((
-                cue,
-                Effect {
-                    spec: track.spec(),
-                    data,
-                    gain,
-                },
-            ))
+            let (path, gain) = cue.source(&root);
+            let effect = Effect::load(cue, &path, gain).or_else(|| {
+                let default = cue.path(&root);
+                if path == default { return None; }
+                Effect::load(cue, &default, cue.asset().1)
+            })?;
+            Some((cue, effect))
         })
         .collect();
 
@@ -479,8 +445,10 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
     let mut previews = super::themes::Mixer::default();
     let stereo = theme.as_ref().is_some_and(|t| t.info.channels == 2 && t.info.sample_rate == 44_100);
     let mut streams = HashMap::<Cue, Stream>::new();
+    let mut profile = 0;
     let mut playing = false;
     let mut handoff = native && std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
+    let mut login_fade = None;
     let mut requested = 0.0;
     let mut level = 0.0;
     let mut effects_level = 1.0;
@@ -551,6 +519,8 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             }
         };
         match message {
+            Some(Message::Profile(index)) if index < PROFILES.len() => profile = index,
+            Some(Message::Profile(_)) => (),
             Some(Message::CancelEntrance) => {
                 pending.retain(|(cue, _)| !matches!(cue, Cue::Home | Cue::Peripherals));
                 entrance = None;
@@ -631,6 +601,13 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             if effects_level == 0.0 || late > cue.max_delay() {
                 continue;
             }
+            let mut cue = cue;
+            while !effects.contains_key(&cue) {
+                let Some(other) = cue.fallback() else { break };
+                cue = other;
+            }
+            let variant = cue.profile(profile);
+            let cue = if effects.contains_key(&variant) { variant } else { cue };
             let Some(effect) = effects.get(&cue) else {
                 continue;
             };
@@ -643,7 +620,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                 }
             }
             if let Some(stream) = streams.get(&cue) {
-                if matches!(cue, Cue::Move | Cue::Typing) {
+                if cue.tick() {
                     if unsafe { SDL_GetAudioStreamQueued(stream.0.as_ptr()) } > 0 {
                         continue;
                     }
@@ -681,9 +658,13 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                 if level > 0.0 {
                     playing = music.bind(device);
                     if playing && std::mem::take(&mut handoff) {
-                        if let Some(frame) = greeter_frame(&track.info) {
-                            if unsafe { sf_seek(track.file.as_ptr(), frame, 0) } != frame {
-                                track.rewind();
+                        if let Some((marker, now)) = greeter_position() {
+                            if let Some(marker) = marker.strip_prefix("login ").filter(|_| stereo) {
+                                login_fade = LoginFade::open(&root.join("state/sfx/login.flac"), marker, now);
+                            } else if let Some(frame) = resume_frame(&marker, now, &track.info) {
+                                if unsafe { sf_seek(track.file.as_ptr(), frame, 0) } != frame {
+                                    track.rewind();
+                                }
                             }
                         }
                     }
@@ -696,6 +677,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                         SDL_UnbindAudioStream(music.0.as_ptr());
                         SDL_ClearAudioStream(music.0.as_ptr());
                     }
+                    login_fade = None;
                     previews = super::themes::Mixer::default();
                     playing = false;
                 }
@@ -718,6 +700,9 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                 // Account for audio already queued before the next block reaches the speakers.
                 let ahead = Duration::from_secs_f64(queued as f64 / (44_100. * 8.));
                 schedule.apply(&mut previews, Instant::now() + ahead);
+                if login_fade.as_mut().is_some_and(|fade| !fade.mix(&mut samples[..read])) {
+                    login_fade = None;
+                }
                 previews.mix(&mut samples[..read]);
                 reconnect |= !music.append(&samples[..read]);
             }
@@ -743,12 +728,12 @@ mod tests {
             _ => None,
         }).collect::<Vec<_>>();
         home.press_gamepad(Keysym::Tab);
-        assert_eq!(cues(), [Cue::Move]);
+        assert_eq!(cues(), [Cue::Space]);
         home.press(Keysym::F3);
         assert_eq!(cues(), [Cue::Select]);
         home.press(Keysym::a);
         home.press(Keysym::BackSpace);
-        assert_eq!(cues(), [Cue::Typing, Cue::Typing]);
+        assert_eq!(cues(), [Cue::Typing, Cue::Backspace]);
         home.toggle_control();
         assert_eq!(cues(), [Cue::ControlOpen]);
         let before = crate::home::Feedback::read(&home);
@@ -776,6 +761,20 @@ mod tests {
     }
 
     #[test]
+    fn profiles_only_replace_navigation_and_keep_a_default() {
+        for (i, &movement) in [Cue::Move, Cue::Move1, Cue::Move2, Cue::Move3, Cue::Move4].iter().enumerate() {
+            assert_eq!(Cue::Move.profile(i), movement);
+            assert!(movement.tick());
+            assert_eq!(Cue::Platinum.profile(i), Cue::Platinum);
+            assert_eq!(Cue::Yes.profile(i), Cue::Yes);
+            for cue in [Cue::Move, Cue::Select, Cue::Cancel] {
+                let variant = cue.profile(i);
+                if i > 0 { assert_eq!(variant.fallback(), Some(cue)); }
+            }
+        }
+    }
+
+    #[test]
     fn text_entry_plays_once_and_keeps_physical_password_keys_quiet() {
         use crate::home::{control::Panel, spotify_library::View, Home, Overlay, Page};
         use smithay::input::keyboard::Keysym;
@@ -795,7 +794,11 @@ mod tests {
         home.press_gamepad(Keysym::Return);
         assert_eq!(cues(), [Cue::Typing]);
         home.press_gamepad(Keysym::Right);
-        assert_eq!(cues(), [Cue::Move]);
+        assert_eq!(cues(), [Cue::KeyMove]);
+        home.search = "x".repeat(48);
+        home.press_gamepad(Keysym::Return);
+        assert_eq!(cues(), [Cue::InvalidText]);
+        assert_eq!(home.search.len(), 48);
         home.press(Keysym::Escape);
         home.toggle_control();
         home.control_panel = Some(Panel::Music);
@@ -986,6 +989,26 @@ mod tests {
         assert!(Cue::Home.max_delay() < Duration::from_millis(1300));
         assert!(Cue::Peripherals.max_delay() >= Duration::from_millis(450));
         assert_eq!(Cue::Move.max_delay(), Duration::from_millis(250));
+    }
+
+    #[test]
+    fn local_login_crossfade_wraps_and_ends_on_clean_stereo_frame() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx/PS5_Home_Menu.mp3");
+        let mut login = LoginFade::open(&path, "1000 0", 1000).unwrap();
+        let last = login.track.info.frames - 20;
+        assert_eq!(unsafe { sf_seek(login.track.file.as_ptr(), last, 0) }, last);
+        let mut block = vec![0.5; 2 * 5512];
+        assert!(login.mix(&mut block));
+        assert!(block[0].abs() < 0.2);
+        for _ in 0..7 {
+            block.fill(0.5);
+            assert!(login.mix(&mut block));
+        }
+        block.fill(0.5);
+        assert!(!login.mix(&mut block));
+        assert_eq!(login.frames, 44100);
+        assert!(block[6..].iter().all(|v| *v == 0.5));
+        assert!(LoginFade::open(&path, "1000 0", 65000).is_none());
     }
 
     #[test]

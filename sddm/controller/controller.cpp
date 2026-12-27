@@ -215,7 +215,8 @@ public:
         if (seat.size() > 64 || seat.contains('/'))
             return;
         const QByteArray path = "/dev/shm/ps5-wc-music-" + seat;
-        const auto data = QByteArray::number(nowMs()) + ' ' + QByteArray::number(origin);
+        const auto data = (player->loginMusic ? QByteArray("login ") : QByteArray())
+                        + QByteArray::number(nowMs()) + ' ' + QByteArray::number(origin);
         QTemporaryFile file(QString::fromLatin1(path) + ".XXXXXX");
         if (file.open() && file.write(data) == data.size() && file.flush()
             && file.setPermissions(QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther)
@@ -382,7 +383,7 @@ private:
             if (!file)
                 continue;
             if (cueInfo.channels > 0 && cueInfo.channels <= 2 && cueInfo.frames > 0) {
-                const auto limit = effect.tickMs ? cueInfo.samplerate * effect.tickMs / 1000 : cueInfo.samplerate;
+                const auto limit = effect.tickMs ? cueInfo.samplerate * effect.tickMs / 1000 : 2 * cueInfo.samplerate;
                 const auto frames = std::min(cueInfo.frames, sf_count_t(limit));
                 effect.samples.resize(size_t(frames * cueInfo.channels));
                 const auto read = sf_readf_float(file, effect.samples.data(), frames);
@@ -405,7 +406,17 @@ private:
 
     bool openTrack() {
         SF_INFO info{};
-        track = open("music.mp3", info);
+        track = open("login.flac", info);
+        if (track && (info.channels != 2 || info.samplerate != 44100
+                      || info.frames < 44100 || !info.seekable)) {
+            sf_close(track);
+            track = nullptr;
+        }
+        loginMusic = track != nullptr;
+        if (!loginMusic) {
+            info = {};
+            track = open("music.mp3", info);
+        }
         if (!track || info.channels < 1 || info.channels > 2)
             return false;
         music = stream(info, 1.0f);
@@ -614,13 +625,15 @@ private:
     std::array<float, 4096> buffer{};
     std::array<float, 4096> bootBuffer{};
     // Each cue leaves enough peak headroom to play over the music bed.
-    std::array<Effect, 5> effects{{
-        {"move", 4.0f, 140}, {"select", 2.1f}, {"back", 2.1f}, {"dialog", 2.1f}, {"typing", 2.1f, 56}
+    std::array<Effect, 7> effects{{
+        {"move", 4.0f, 140}, {"select", 2.1f}, {"back", 2.1f}, {"dialog", 2.1f}, {"typing", 2.1f, 56},
+        {"yes", 0.39f}, {"no", 0.39f}
     }};
     int channels = 0;
     int sampleRate = 0;
     int attempts = 0;
     bool startupPlaying = false;
+    bool loginMusic = false;
     bool active = false;
     bool playbackActive = false;
     inline static GreeterAudio *player = nullptr;

@@ -511,12 +511,18 @@ use that same sound.
 Physical password entry stays silent, including spaces. See the
 [interface sound checks](SOUND-CHECKS.md) for recording comparisons.
 
-Recording start and save, notifications, achievements and errors give
-visual feedback by default. To add your own recordings, place short WAV
-files in `state/sfx/` inside the installation. The filenames are
-`record-start.wav`, `record-saved.wav`, `notification.wav`, `achievement.wav`
-and `error.wav`. Use mono or stereo audio up to ten seconds per file.
-Sign back in to load them. Missing recordings stay silent.
+Settings → Sound → Interface Sounds starts on PS5. Use Left or Right to
+preview and save the PS1, PS2, PS3 or PS4 navigation set. The choice changes
+movement, selection and Back on the desktop. The shared SDDM screen keeps
+the default set.
+
+Steam notifications use the regular trophy sound for a new unlock and
+the Platinum sound for reaching 100% with an unchanged achievement total.
+The first scan after an account change sets a baseline silently. Do Not
+Disturb suppresses trophy sounds and banners.
+
+For your own recordings, see [sound files and fallbacks](SOUND-CHECKS.md#local-recordings).
+Sign back in to load new effect files.
 
 Settings → Sound → Game Theme Music controls carousel previews, crossfades
 and cache size. Choose Online Sources → New games only for one automatic

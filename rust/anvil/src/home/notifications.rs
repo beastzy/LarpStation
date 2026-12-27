@@ -29,7 +29,7 @@ pub(super) struct Notice {
 }
 
 enum Message {
-    Show(u32, String, bool),
+    Show(u32, String, Option<Cue>),
     Close(u32),
 }
 
@@ -88,7 +88,16 @@ fn serve(tx: SyncSender<Message>) {
                                     .ok()
                                     .flatten()
                                     .unwrap_or(false);
-                                if send.try_send(Message::Show(id, text, silent)).is_err() {
+                                let cue = if silent {
+                                    None
+                                } else if hints.lookup::<u8>("urgency").ok().flatten() == Some(2) {
+                                    Some(Cue::ErrorToast)
+                                } else if args.child_value(5).n_children() >= 2 {
+                                    Some(Cue::Interactive)
+                                } else {
+                                    Some(Cue::Notification)
+                                };
+                                if send.try_send(Message::Show(id, text, cue)).is_err() {
                                     return call.return_dbus_error(
                                         "org.freedesktop.DBus.Error.LimitsExceeded",
                                         "Notification queue full",
@@ -143,11 +152,11 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
             let playback = state.media_player_focused();
             let home = &mut state.home;
             match event {
-                Event::Msg(Message::Show(id, text, silent)) if home.audio_active && !text.is_empty() => {
+                Event::Msg(Message::Show(id, text, cue)) if home.audio_active && !text.is_empty() => {
                     let replacing = current.is_some_and(|(last, _)| last == id);
                     if !home.do_not_disturb && !playback {
-                        if !silent && !replacing && home.banner_alpha(std::time::Instant::now()).is_none() {
-                            home.cue(Cue::Notification);
+                        if !replacing && home.banner_alpha(std::time::Instant::now()).is_none() {
+                            if let Some(cue) = cue { home.cue(cue); }
                         }
                         home.changed();
                         home.banner = Some((text.clone(), std::time::Instant::now(), home.version));
@@ -209,9 +218,18 @@ mod tests {
             &["Fixture", "0", "", "Ready", "Private", "[]", "{}", "3000"],
         );
         assert!(reply.status.success(), "{reply:?}");
-        assert!(matches!(rx.try_recv(), Ok(Message::Show(1, text, false)) if text == "Fixture · Ready"));
+        assert!(matches!(rx.try_recv(), Ok(Message::Show(1, text, Some(Cue::Notification))) if text == "Fixture · Ready"));
         assert!(invoke("CloseNotification", &["1"]).status.success());
         assert!(matches!(rx.try_recv(), Ok(Message::Close(1))));
+        for (actions, hints, expected) in [
+            ("[]", "{'urgency': <byte 2>}", Some(Cue::ErrorToast)),
+            ("['default','Open']", "{}", Some(Cue::Interactive)),
+            ("['default','Open']", "{'suppress-sound': <true>}", None),
+        ] {
+            let reply = invoke("Notify", &["Fixture", "0", "", "Ready", "", actions, hints, "3000"]);
+            assert!(reply.status.success(), "{reply:?}");
+            assert!(matches!(rx.try_recv(), Ok(Message::Show(_, _, cue)) if cue == expected));
+        }
     }
 
     #[test]

@@ -48,13 +48,10 @@ impl Hubs {
 }
 
 impl WelcomeSnapshot {
-    pub(super) fn unlock_message(&self, previous: &Hubs) -> String {
-        for (app, items) in &self.details {
-            let Some(old) = previous.details.get(app) else {
-                continue;
-            };
+    pub(super) fn unlock_message(&self, previous: &Hubs, game: u32) -> String {
+        if let Some((items, old)) = self.details.get(&game).zip(previous.details.get(&game)) {
             if std::sync::Arc::ptr_eq(items, old) {
-                continue;
+                return "New Steam achievements earned".into();
             }
             let locked: std::collections::HashSet<_> = old
                 .iter()
@@ -63,7 +60,7 @@ impl WelcomeSnapshot {
                 .collect();
             let pinned = previous
                 .account
-                .and_then(|account| previous.pins.get(&(account, *app)));
+                .and_then(|account| previous.pins.get(&(account, game)));
             if let Some(item) = items
                 .iter()
                 .filter(|item| item.earned == Some(true) && locked.contains(item.key.as_str()))

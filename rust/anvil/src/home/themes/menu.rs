@@ -195,6 +195,13 @@ impl Home {
                             _ => return,
                         }
                         t.send(Job::Configure(t.options.clone()));
+                        let cue = match cursor {
+                            0 => crate::home::Cue::switch(t.options.enabled),
+                            1 => crate::home::Cue::switch(t.options.discover),
+                            3 | 4 => crate::home::Cue::Slider,
+                            _ => crate::home::Cue::Move,
+                        };
+                        self.cue(cue);
                         if cursor <= 2 {
                             self.scan_themes();
                         }

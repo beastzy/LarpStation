@@ -11,6 +11,8 @@ pub(super) struct Feedback {
     page: Page,
     tab: SearchTab,
     dialog: bool,
+    keyboard: bool,
+    confirming: bool,
     panel: Option<Panel>,
     editing: bool,
     text_len: Option<usize>,
@@ -25,6 +27,9 @@ impl Feedback {
             overlay: home.overlay,
             page: home.page,
             tab: home.search_page,
+            keyboard: home.text_keyboard_open(),
+            confirming: home.control_panel == Some(Panel::Switcher)
+                && home.switcher_focus == SwitcherFocus::Confirm,
             dialog: home.scale_menu.is_some()
                 || home.search_keyboard.is_some()
                 || home.control_power.is_some()
@@ -105,22 +110,35 @@ impl Feedback {
                 _ => Cue::Select,
             });
         }
+        if next.keyboard && !self.keyboard { return Some(Cue::Keyboard); }
+        if self.confirming && !next.confirming {
+            return Some(if matches!(action, A::CloseWindow(_)) { Cue::Yes } else { Cue::No });
+        }
+        if let A::FinishDisplay(yes) = action {
+            return Some(if *yes { Cue::Yes } else { Cue::No });
+        }
         if self.dialog != next.dialog {
             return if next.dialog { Some(Cue::Dialog) } else { default };
         }
         if self.panel != next.panel {
             return Some(if next.panel.is_none() || default == Some(Cue::Cancel) {
-                Cue::Cancel
+                Cue::PanelBack
             } else {
-                Cue::Select
+                Cue::Panel
             });
         }
-        if self.page != next.page || self.tab != next.tab {
-            return Some(Cue::Move);
+        if self.page != next.page {
+            return Some(if matches!((self.page, next.page), (Page::Games, Page::Apps) | (Page::Apps, Page::Games)) {
+                Cue::Space
+            } else {
+                Cue::Panel
+            });
         }
-        if matches!((self.text_len, next.text_len), (Some(a), Some(b)) if a != b) {
-            return Some(Cue::Typing);
+        if self.tab != next.tab { return Some(Cue::Panel); }
+        if let (Some(a), Some(b)) = (self.text_len, next.text_len) {
+            if a != b { return Some(if b < a { Cue::Backspace } else { Cue::Typing }); }
         }
+        if next.keyboard && default == Some(Cue::Move) { return Some(Cue::KeyMove); }
         if self.selection != next.selection && default == Some(Cue::Select) && matches!(action, A::None) {
             return Some(Cue::Move);
         }

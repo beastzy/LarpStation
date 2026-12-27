@@ -137,6 +137,8 @@ impl Home {
         if let Some(text) = insert {
             if self.search.chars().count() + text.chars().count() <= limit {
                 self.search.insert_str(index, text);
+            } else {
+                self.cue(super::Cue::InvalidText);
             }
         } else if let Some((prior, _)) = self.search[..index].char_indices().next_back() {
             self.search.remove(prior);

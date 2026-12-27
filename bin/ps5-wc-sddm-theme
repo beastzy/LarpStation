@@ -25,6 +25,8 @@ def main():
         "audio/back.mp3": "Cancel.mp3",
         "audio/dialog.mp3": "Open Dialog.mp3",
         "audio/typing.mp3": "Text Input.mp3",
+        "audio/yes.mp3": "Prompt_Enter.mp3",
+        "audio/no.mp3": "Prompt_Back.mp3",
     }
     owner = f"# Installed by {root}"
     dropin = Path("/etc/sddm.conf.d/zz-ps5-wc-beta.conf")
@@ -137,6 +139,10 @@ def main():
             parser.exit(1, f"Incomplete theme in {source}.\n")
         files = {str(f.relative_to(source)): f for f in source.rglob("*") if f.is_file()}
         files.update({name: root / "assets/sfx" / filename for name, filename in sounds.items()})
+        # Opt-in local music for the system greeter. Never install a symlink.
+        login = root / "state/sfx/login.flac"
+        if not login.is_symlink() and login.is_file():
+            files["audio/login.flac"] = login
         files["intro-background.png"] = root / "assets/ui/settings_startup_gradient.png"
         files["profile-controller.png"] = root / "assets/ui/status_notice_controller_icon.png"
         files["volume.svg"] = root / "assets/icons/control_center/cc-volume.svg"

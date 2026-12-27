@@ -26,7 +26,7 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
         .handle
         .insert_source(receive, |event, _, state| {
             if let Event::Msg(message) = event {
-                state.home.notify(&message, super::Cue::Notification);
+                state.home.notify(&message, super::Cue::Interactive);
             }
         })
         .is_err()
@@ -87,7 +87,7 @@ impl Home {
         if self.update_screen_visible() {
             match &screen {
                 Screen::Available { .. } | Screen::Installed { .. } => self.cue(Cue::Dialog),
-                Screen::Failed(_) => self.cue(Cue::Error),
+                Screen::Failed(_) => self.cue(Cue::ErrorDialog),
                 _ => {}
             }
         }
@@ -342,6 +342,9 @@ impl Home {
 
     fn dismiss_update(&mut self, confirm: bool) -> HomeAction {
         let dialog = self.update_screen.take();
+        if matches!(dialog, Some(Screen::Available { .. } | Screen::Installed { .. })) {
+            self.cue(if confirm { Cue::Yes } else { Cue::No });
+        }
         self.changed();
         match dialog.filter(|_| confirm) {
             Some(Screen::Available { revision, .. }) => {
