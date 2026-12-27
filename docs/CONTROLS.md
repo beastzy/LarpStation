@@ -494,6 +494,11 @@ Use Left and Right to change them in five-percent steps. Opening Control
 Center lowers Home music temporarily. These controls leave game audio and
 the system mixer unchanged.
 
+Sound Effects covers navigation, switches, typing, pins, Control Center edits,
+game launch and resume, returning Home, and update results. Set it to zero
+to silence these cues while keeping music. Volume keys give a short tick
+on the dashboard when the output is audible.
+
 Settings → Sound → Game Theme Music controls carousel previews, crossfades
 and cache size. Choose Online Sources → New games only for one automatic
 lookup per Steam AppID, or Search on focus to wait until a game is highlighted.

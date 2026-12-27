@@ -2,6 +2,8 @@
 
 Highlight a game on Home for 800 ms to hear its theme. The default crossfade lasts 1.5 seconds. The current music continues during quick navigation. Games without a matching track use Home music. The Control Center lowers both sources and launching a game fades the music out.
 
+Game Library, game details and achievements also play local or cached themes after the same pause. Browsing these views does not start new online searches. Opening Control Center keeps the selected game in focus. Music yields to Spotify playback.
+
 ## Choose a track
 
 1. Put a track in your Music folder. LarpStation uses the desktop's XDG Music directory and falls back to `~/Music`.

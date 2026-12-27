@@ -562,6 +562,9 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
                 }
                 Update::Error(error) => state.home.control_error(error),
                 Update::Volume(volume) => {
+                    if state.home.visible && state.home.launch.is_none() && !volume.muted && volume.percent > 0 {
+                        state.home.cue(super::Cue::Accent(super::Accent::Adjust));
+                    }
                     state.home.status.show_volume(volume);
                     state.home.changed();
                 }

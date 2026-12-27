@@ -606,6 +606,10 @@ impl Home {
     }
 
     pub(crate) fn open_create(&mut self) {
+        if self.control_panel != Some(Panel::Create) && self.control_opened.is_some_and(|t|
+            t.elapsed() > std::time::Duration::from_millis(250)) {
+            self.cue(super::Cue::Accent(super::Accent::Enter));
+        }
         self.close_guide_device();
         self.control_power = None;
         self.select_live(None);
@@ -665,6 +669,7 @@ impl Home {
     }
 
     pub(super) fn control_error(&mut self, error: &str) {
+        self.cue(super::Cue::Error);
         self.record_notification(error);
         if self.control_open() {
             self.control_message = Some(error.to_owned());
@@ -792,6 +797,9 @@ impl Home {
                             _ => None,
                         };
                         if let Some(request) = request {
+                            if matches!(request, Request::Volume(..)) {
+                                self.cue(super::Cue::Accent(super::Accent::Adjust));
+                            }
                             self.send_service(request);
                         }
                     }

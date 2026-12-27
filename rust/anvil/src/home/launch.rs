@@ -40,6 +40,7 @@ impl Home {
     pub(crate) fn begin_launch(&mut self, id: String, title: String, art: Option<PathBuf>) -> u64 {
         self.changed();
         let serial = self.version;
+        self.cue(Cue::Launch);
         self.launch = Some(Launch {
             id,
             title,

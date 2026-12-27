@@ -81,7 +81,7 @@ enum Job {
     Scan { games: Vec<Game>, retry: bool },
     Prepared(String, Result<PathBuf, &'static str>),
     Configure(Options),
-    Focus(u64, Option<Game>, bool),
+    Focus { serial: u64, game: Option<Game>, active: bool, local_only: bool },
     Browse(Game),
     Clear,
 }
@@ -98,6 +98,7 @@ pub(super) struct Themes {
     options: Options,
     jobs: Option<Arc<mpsc::Sender<Job>>>,
     selected: Option<String>,
+    local_only: bool,
     active: bool,
     serial: Arc<AtomicU64>,
     usage: u64,
@@ -115,6 +116,7 @@ impl Themes {
             options: Options::read(&root.join("state/game-themes.json")),
             jobs: None,
             selected: None,
+            local_only: false,
             active: false,
             serial: Arc::default(),
             usage: 0,
@@ -158,6 +160,26 @@ impl Home {
         }
     }
 
+    // Follow the game behind the guide, even when the guide covers a library
+    // page. Extra browsing surfaces may only use local files or existing cache.
+    fn theme_focus(&self) -> (Option<&super::Entry>, bool) {
+        let overlay = if self.control_open() { self.overlay_before_control } else { self.overlay };
+        match overlay {
+            Overlay::Hubs => (self.hubs.theme_game(), true),
+            Overlay::None | Overlay::More if self.page == Page::Games => {
+                if self.library.open {
+                    let selected = self.library.selected;
+                    let game = (overlay == Overlay::More || self.library_focused(selected))
+                        .then(|| self.library_entry(selected)).flatten();
+                    (game, true)
+                } else {
+                    (self.carousel_entry(self.game).filter(|g| !g.id.is_empty()), false)
+                }
+            }
+            _ => (None, true),
+        }
+    }
+
     pub(super) fn sync_theme(&mut self, force: bool) {
         let Some(audio) = &self.audio else { return };
         if self.themes.jobs.is_none() {
@@ -165,23 +187,20 @@ impl Home {
         }
         let options = &self.themes.options;
         let active = self.audio_active
+            && !self.external_music()
             && self.visible
             && self.launch.is_none()
             && self.mix[0] > 0
             && options.enabled
             && options.volume > 0;
-        let entry = (active
-            && self.page == Page::Games
-            && !self.library.open
-            && matches!(self.overlay, Overlay::None | Overlay::More | Overlay::Control))
-        .then(|| self.carousel_entry(self.game))
-        .flatten()
-        .filter(|g| !g.id.is_empty());
-        if !force && self.themes.active == active && entry.map(|e| &e.id) == self.themes.selected.as_ref() {
+        let (entry, local_only) = if active { self.theme_focus() } else { (None, true) };
+        if !force && self.themes.active == active && entry.map(|e| &e.id) == self.themes.selected.as_ref()
+            && (entry.is_none() || self.themes.local_only == local_only) {
             return;
         }
         let game = entry.map(|e| (e.id.clone(), e.label.clone()));
         self.themes.active = active;
+        self.themes.local_only = local_only;
         self.themes.selected = game.as_ref().map(|g| g.0.clone());
         let serial = self.themes.serial.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let delay = if !active {
@@ -197,7 +216,7 @@ impl Home {
             volume: f32::from(options.volume) / 100.,
             fade: Duration::from_millis(options.fade_ms),
         });
-        self.themes.send(Job::Focus(serial, game, active));
+        self.themes.send(Job::Focus { serial, game, active, local_only });
     }
 }
 
@@ -271,6 +290,7 @@ fn worker(
     let mut misses = HashSet::new();
     let mut last_clip: Option<(PathBuf, std::sync::Weak<mixer::Clip>)> = None;
     let mut focus = None;
+    let mut local_focus = None;
     // Only one download runs at once. A slow network must never hold up a cache hit.
     let mut pending: Option<Arc<AtomicBool>> = None;
     let mut waiting = None;
@@ -361,7 +381,8 @@ fn worker(
                     }
                 }
             }
-            Some(Job::Focus(n, game, playing)) => {
+            Some(Job::Focus { serial: n, game, active: playing, local_only }) => {
+                local_focus = local_only.then_some(n);
                 active = playing;
                 waiting = None;
                 search_after = Instant::now() + Duration::from_millis(800);
@@ -461,6 +482,11 @@ fn worker(
                     }
                 }
                 let cached = cached_path.is_some();
+                // A library visit must never start an online lookup or claim
+                // a history entry for an uncached game.
+                if generation.is_some() && generation == local_focus && remote && !cached {
+                    continue;
+                }
                 // Existing focus-only users must explicitly opt into library-wide searches.
                 if generation.is_none()
                     && !opts.search_new_games()
@@ -577,6 +603,31 @@ fn worker(
 mod tests {
     use super::*;
     use smithay::input::keyboard::Keysym;
+
+    #[test]
+    fn library_and_game_details_only_use_local_music_even_under_the_guide() {
+        let mut home = Home::new_before_catalog();
+        home.install_catalog(vec![crate::home::Entry {
+            id: "42".into(), label: "Demo".into(), hero: None, image: None, logo: None, description: None,
+        }], vec![]);
+        home.set_selected(1);
+        let focus = |home: &Home| {
+            let (entry, local) = home.theme_focus();
+            (entry.map(|e| e.id.clone()), local)
+        };
+        assert_eq!(focus(&home), (Some("42".into()), false));
+        home.game_catalog_requests = Some(mpsc::channel().0);
+        home.open_library();
+        assert_eq!(focus(&home), (Some("42".into()), true));
+        home.toggle_control();
+        assert_eq!(focus(&home), (Some("42".into()), true));
+        home.toggle_control();
+        home.open_game_hub();
+        assert_eq!(home.overlay, Overlay::Hubs);
+        assert_eq!(focus(&home), (Some("42".into()), true));
+        home.open_page(Page::Apps);
+        assert!(focus(&home).0.is_none());
+    }
 
     #[test]
     fn menu_works_from_carousel_and_sound_and_clear_requires_confirmation() {

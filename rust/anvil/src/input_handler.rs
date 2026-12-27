@@ -274,6 +274,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     .find(|game| game.app_id == id && self.console_window_ready(&game.window))
                     .map(|game| game.window.clone())
                 {
+                    self.home.resume_game_sound();
                     self.home.hide();
                     self.focus_game_or_app(window);
                     return;
@@ -1263,7 +1264,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         let steps = vertical_amount_discrete.map_or(vertical_amount / 15.0, |value| value / 120.0);
-        if self.home.scroll_activities(steps) || self.home.scroll_library(steps) {
+        if self.home.scroll_dashboard(steps) {
             return;
         }
 

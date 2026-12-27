@@ -143,6 +143,15 @@ impl Hubs {
         }
         hubs
     }
+    pub(super) fn sound_depth(&self) -> usize { self.stack.len() }
+
+    pub(super) fn theme_game(&self) -> Option<&Entry> {
+        match self.view()? {
+            View::Game(game) | View::Achievements(game) => Some(game),
+            _ => None,
+        }
+    }
+
     fn view(&self) -> Option<&View> {
         self.stack.last().map(|(view, _)| view)
     }
@@ -1585,7 +1594,6 @@ impl Home {
         ), path);
     }
     pub(crate) fn recording_error(&mut self, error: String) {
-        self.cue(Cue::Error);
         self.status.show_capture(super::CaptureNotice::RecordingFailed);
         self.control_error(&error);
     }

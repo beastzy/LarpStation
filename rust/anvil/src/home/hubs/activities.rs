@@ -247,6 +247,10 @@ impl Home {
             .filter(|&app| app != 0)
     }
 
+    pub(in crate::home) fn in_activities(&self) -> bool {
+        self.action_focus >= FIRST
+    }
+
     pub(in crate::home) fn activity_row(&self, now: Instant) -> bool {
         self.activity_app().is_some() && (self.action_focus > 0 || self.activity_moving(now))
     }

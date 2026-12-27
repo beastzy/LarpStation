@@ -4,6 +4,7 @@ mod themes;
 mod control;
 mod devices;
 mod favorites;
+mod feedback;
 mod focus_sheen;
 mod hubs;
 mod steam_achievements;
@@ -46,7 +47,8 @@ pub use crate::recording::RecordingAction;
 pub(crate) use services::VolumeKey;
 use crate::{state::Backend, AnvilState};
 
-use audio::{Audio, Cue};
+use audio::{Accent, Audio, Cue};
+use feedback::Feedback;
 use control::{VignetteEdge, CONTROL};
 use intro::{Intro, Phase};
 use native::{load_art, IconTheme};
@@ -242,6 +244,7 @@ pub struct Home {
     audio: Option<Audio>,
     themes: themes::Themes,
     audio_active: bool,
+    cue_serial: std::cell::Cell<u64>,
     mix: [u8; 2],
     status: Status,
     particles: Vec<Particle>,
@@ -401,6 +404,7 @@ impl Home {
             launch: None,
             audio: None,
             audio_active: false,
+            cue_serial: Default::default(),
             mix,
             status: Status::default(),
             particles: visual::particles(),
@@ -519,6 +523,9 @@ impl Home {
     }
 
     pub fn show(&mut self) {
+        if !self.visible && self.launch.is_none() {
+            self.cue(Cue::Accent(Accent::ReturnHome));
+        }
         self.reset_activities();
         self.close_devices();
         self.remember_search();
@@ -533,6 +540,21 @@ impl Home {
         self.scale_menu = None;
         self.notice = None;
         self.changed();
+    }
+
+    pub(crate) fn resume_game_sound(&self) {
+        self.cue(Cue::Accent(Accent::Resume));
+    }
+
+    pub(crate) fn scroll_dashboard(&mut self, steps: f64) -> bool {
+        let before = self.in_activities();
+        if self.scroll_activities(steps) {
+            if before != self.in_activities() {
+                self.cue(Cue::Accent(if before { Accent::Leave } else { Accent::Enter }));
+            }
+            return true;
+        }
+        self.scroll_library(steps)
     }
 
     pub fn hide(&mut self) {
@@ -1185,24 +1207,29 @@ impl Home {
     fn cue(&self, cue: Cue) {
         if self.audio_active {
             if let Some(audio) = &self.audio {
+                self.cue_serial.set(self.cue_serial.get().wrapping_add(1));
                 audio.cue(cue);
             }
         }
     }
 
+    fn external_music(&self) -> bool {
+        self.spotify_player.is_some_and(|player| player.playing)
+            || self.control_open() && self.services.media.as_ref().is_some_and(|m| m.playing)
+    }
+
     fn sync_music(&mut self) {
         self.sync_theme(false);
         if let Some(audio) = &self.audio {
-            let playing = self.spotify_player.is_some_and(|player| player.playing)
-                || self.control_open() && self.services.media.as_ref().is_some_and(|m| m.playing);
-            let factor = if playing || !self.audio_active || !self.visible || self.launch.is_some() {
+            let factor = if self.external_music() || !self.audio_active || !self.visible || self.launch.is_some() {
                 0.0
             } else if self.control_open() {
                 0.45
             } else {
                 1.0
             };
-            audio.mix(factor * f32::from(self.mix[0]) / 100., f32::from(self.mix[1]) / 100.);
+            let effects = if self.audio_active { f32::from(self.mix[1]) / 100. } else { 0.0 };
+            audio.mix(factor * f32::from(self.mix[0]) / 100., effects);
         }
     }
 
@@ -1366,26 +1393,6 @@ impl Home {
         true
     }
 
-    fn feedback(&self, previous: (u64, Overlay, Option<usize>), action: &HomeAction, default: Option<Cue>) {
-        let (version, overlay, scale) = previous;
-        if matches!(action, HomeAction::ToggleControl | HomeAction::Capture | HomeAction::Recording(_)) {
-            return;
-        }
-        let cue = match (overlay, self.overlay) {
-            (Overlay::Control, Overlay::Control) => default,
-            (Overlay::Control, _) | (_, Overlay::Control) => None,
-            (Overlay::More, other) if other != Overlay::More => Some(Cue::OptionsClose),
-            (other, Overlay::More) if other != Overlay::More => Some(Cue::OptionsOpen),
-            _ if scale.is_none() && self.scale_menu.is_some() => Some(Cue::Dialog),
-            _ => default,
-        };
-        if self.version != version || !matches!(action, HomeAction::None) {
-            if let Some(cue) = cue {
-                self.cue(cue);
-            }
-        }
-    }
-
     pub(crate) fn press_gamepad(&mut self, sym: Keysym) -> HomeAction {
         if self.test_button(sym) { return HomeAction::None; }
         let sym = if self.swap_confirm {
@@ -1397,14 +1404,14 @@ impl Home {
         } else {
             sym
         };
-        if self.press_devices(sym, true) { return HomeAction::None; }
-        if let Some(action) = self.press_update_password(sym, true) {
-            return action;
-        }
-        self.press(sym)
+        self.press_from(sym, true)
     }
 
     pub fn press(&mut self, sym: Keysym) -> HomeAction {
+        self.press_from(sym, false)
+    }
+
+    fn press_from(&mut self, sym: Keysym, controller: bool) -> HomeAction {
         if self.launch.is_some() {
             return self.launch_key(sym, Instant::now());
         }
@@ -1412,11 +1419,16 @@ impl Home {
         if !self.input_ready(sym == Keysym::Escape, now) {
             return HomeAction::None;
         }
-        let previous = (self.version, self.overlay, self.scale_menu);
-        let search = self.search.clone();
-        let action = self.press_inner(sym);
-        if previous.0 != self.version {
-            if self.intro.first_direction.is_none() && previous.1 == Overlay::None
+        let previous = Feedback::read(self);
+        let action = if controller && self.press_devices(sym, true) {
+            HomeAction::None
+        } else if let Some(action) = controller.then(|| self.press_update_password(sym, true)).flatten() {
+            action
+        } else {
+            self.press_inner(sym)
+        };
+        if previous.version != self.version {
+            if self.intro.first_direction.is_none() && previous.overlay == Overlay::None
                 && matches!(sym, Keysym::Left | Keysym::Right | Keysym::Up | Keysym::Down)
             {
                 self.intro.first_direction = Some(now);
@@ -1425,28 +1437,7 @@ impl Home {
             }
             self.finish_intro();
         }
-        let cue = match sym {
-            Keysym::Return | Keysym::KP_Enter | Keysym::space => Some(Cue::Select),
-            Keysym::Escape => Some(Cue::Cancel),
-            Keysym::Up
-            | Keysym::Down
-            | Keysym::Left
-            | Keysym::Right
-            | Keysym::Tab
-            | Keysym::ISO_Left_Tab
-            | Keysym::F2
-            | Keysym::F3 => Some(Cue::Move),
-            _ => None,
-        };
-        self.feedback(
-            previous,
-            &action,
-            if search != self.search {
-                Some(Cue::Typing)
-            } else {
-                cue
-            },
-        );
+        previous.play(self, &action, Feedback::key(sym));
         action
     }
 
@@ -1680,12 +1671,12 @@ impl Home {
         if !self.input_ready(false, now) {
             return HomeAction::None;
         }
-        let previous = (self.version, self.overlay, self.scale_menu);
+        let previous = Feedback::read(self);
         let action = self.click_inner(x, y, now);
-        if previous.0 != self.version {
+        if previous.version != self.version {
             self.finish_intro();
         }
-        self.feedback(previous, &action, Some(Cue::Select));
+        previous.play(self, &action, Some(Cue::Select));
         action
     }
 

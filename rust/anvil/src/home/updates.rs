@@ -10,7 +10,7 @@ use super::{
     native::{label, Align},
     rounded,
     visual::Rect,
-    AnvilState, Backend, Event, Home, HomeAction, Keysym, Layout, Overlay, Page, DESIGN_WIDTH,
+    Accent, AnvilState, Backend, Cue, Event, Home, HomeAction, Keysym, Layout, Overlay, Page, DESIGN_WIDTH,
 };
 
 pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
@@ -82,14 +82,28 @@ impl Screen {
     }
 }
 
+impl Home {
+    fn report_update(&mut self, screen: Screen) {
+        if self.update_screen_visible() {
+            match &screen {
+                Screen::Current | Screen::Installed { .. } => self.cue(Cue::Accent(Accent::Save)),
+                Screen::Available { .. } => self.cue(Cue::Dialog),
+                Screen::Failed(_) => self.cue(Cue::Error),
+                _ => {}
+            }
+        }
+        self.update_screen = Some(screen);
+        self.changed();
+    }
+}
+
 pub(crate) fn check<B: Backend + 'static>(state: &mut AnvilState<B>) {
     let Some(Screen::Checking(request)) = state.home.update_screen else {
         return;
     };
     let root = &state.home.root;
     if !root.join("state/update-source.json").is_file() {
-        state.home.update_screen = Some(Screen::Failed("No update branch is configured."));
-        state.home.changed();
+        state.home.report_update(Screen::Failed("No update branch is configured."));
         return;
     }
 
@@ -102,14 +116,12 @@ pub(crate) fn check<B: Backend + 'static>(state: &mut AnvilState<B>) {
                 if !matches!(state.home.update_screen, Some(Screen::Checking(id)) if id == request) {
                     return;
                 }
-                state.home.update_screen = Some(result);
-                state.home.changed();
+                state.home.report_update(result);
             }
         })
         .is_err()
     {
-        state.home.update_screen = Some(Screen::Failed("Could not start the update check."));
-        state.home.changed();
+        state.home.report_update(Screen::Failed("Could not start the update check."));
         return;
     }
 
@@ -149,23 +161,23 @@ pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: S
                 installer::Event::Progress(value) => *progress = (*progress).max(value),
                 installer::Event::Password(connection, canceled) => {
                     *password = Some(password::Password::new(connection, canceled));
+                    if state.home.update_screen_visible() { state.home.cue(Cue::Dialog); }
                 }
                 installer::Event::Finished(true, _) => {
-                    state.home.update_screen = Some(Screen::Installed { reboot: false });
+                    return state.home.report_update(Screen::Installed { reboot: false });
                 }
                 installer::Event::Finished(false, true) => {
                     state.home.update_screen = Some(Screen::Failed("Update canceled."));
                 }
                 installer::Event::Finished(false, false) => {
-                    state.home.update_screen = Some(Screen::Failed("Update failed. See state/update.log."));
+                    return state.home.report_update(Screen::Failed("Update failed. See state/update.log."));
                 }
             }
             state.home.changed();
         })
         .is_err()
     {
-        state.home.update_screen = Some(Screen::Failed("Could not start the updater."));
-        state.home.changed();
+        state.home.report_update(Screen::Failed("Could not start the updater."));
         return;
     }
     installer::run(state.home.root.clone(), revision, send);

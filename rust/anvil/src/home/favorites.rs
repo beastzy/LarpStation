@@ -40,6 +40,8 @@ impl Favorites {
         }
     }
 
+    pub(super) fn pin_count(&self) -> usize { self.games.len() + self.apps.len() }
+
     fn ids(&self, page: Page) -> &[String] {
         match page {
             Page::Games => &self.games,
