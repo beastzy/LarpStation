@@ -53,15 +53,15 @@ Run `sh tests/session-launch.sh`, `python3 tests/build-jobs.py` and
 packages installed. The installer test uses distribution fixtures and dry
 runs. It does not install packages or exercise real display managers.
 
-The audio worker loads effects once and renders the short navigation and
-settings sounds in `home/audio/accents.rs`. Input handlers in `home/feedback.rs`
+The audio worker loads recorded effects once. Input handlers in `home/feedback.rs`
 compare UI state before and after an action. A dedicated sound from the
 handler suppresses the generic cue. Run the ignored `interface_disk_mix`
 and `login_disk_mix` tests individually with `SDL_AUDIO_DRIVER=disk` and a
 fresh `SDL_AUDIO_DISK_OUTPUT_FILE` for each run.
 
-The WAV files for recording, saves,
-notifications, errors, and achievements are original synthesized chimes.
+The five legacy synthesized chimes in `assets/sfx/` are inactive. Those
+events load optional local recordings from `state/sfx/` only. See [Sound and
+app notifications](CONTROLS.md#sound-and-app-notifications).
 The achievement cue compares successive Steam snapshots for the same
 account. It can play when returning to Home after Steam updates its cache.
 Do Not Disturb suppresses achievement and background update chimes.

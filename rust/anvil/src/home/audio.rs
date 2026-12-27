@@ -1,6 +1,3 @@
-mod accents;
-pub(super) use accents::Accent;
-
 use std::{
     collections::HashMap,
     ffi::{c_char, c_void, CStr, CString},
@@ -14,8 +11,6 @@ use std::{
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub(super) enum Cue {
-    Accent(Accent),
-    Launch,
     Home,
     Peripherals,
     Move,
@@ -36,8 +31,7 @@ pub(super) enum Cue {
 }
 
 impl Cue {
-    const FILES: [Self; 18] = [
-        Self::Launch,
+    const FILES: [Self; 17] = [
         Self::Home,
         Self::Peripherals,
         Self::Move,
@@ -66,10 +60,19 @@ impl Cue {
         }
     }
 
+    // These events have no matching recording in the console reference set.
+    // Never substitute the old synthesized chimes or an unrelated UI sound.
+    fn local_only(self) -> bool {
+        matches!(self, Self::RecordStart | Self::RecordSaved | Self::Notification | Self::Achievement | Self::Error)
+    }
+
+    fn path(self, root: &Path) -> PathBuf {
+        let dir = if self.local_only() { "state/sfx" } else { "assets/sfx" };
+        root.join(dir).join(self.asset().0)
+    }
+
     fn asset(self) -> (&'static str, f32) {
         match self {
-            Self::Accent(_) => unreachable!("procedural effects have no file"),
-            Self::Launch => ("PS5_Startup.mp3", 2.3),
             Self::Home => ("PS5_Home.mp3", 4.0),
             Self::Peripherals => ("PS5_Peripherals.mp3", 2.1),
             Self::Move => ("PS5_Change.mp3", 4.0),
@@ -78,11 +81,11 @@ impl Cue {
             Self::ControlOpen => ("Open Control Center.mp3", 2.9),
             Self::ControlClose => ("Close Control Center.mp3", 2.9),
             Self::Screenshot => ("Take Screenshot.mp3", 2.8),
-            Self::RecordStart => ("record-start.wav", 1.8),
-            Self::RecordSaved => ("record-saved.wav", 1.8),
-            Self::Notification => ("notification.wav", 1.65),
-            Self::Achievement => ("achievement.wav", 1.85),
-            Self::Error => ("error.wav", 1.7),
+            Self::RecordStart => ("record-start.wav", 1.0),
+            Self::RecordSaved => ("record-saved.wav", 1.0),
+            Self::Notification => ("notification.wav", 1.0),
+            Self::Achievement => ("achievement.wav", 1.0),
+            Self::Error => ("error.wav", 1.0),
             Self::OptionsOpen => ("Open Option Menu.mp3", 2.1),
             Self::OptionsClose => ("Close Option Menu.mp3", 2.1),
             Self::Dialog => ("Open Dialog.mp3", 2.1),
@@ -107,8 +110,8 @@ enum Message {
 impl Audio {
     pub(super) fn start(root: &Path, native: bool) -> Self {
         let (send, receive) = mpsc::channel();
-        let sfx = root.join("assets/sfx");
-        thread::spawn(move || run(sfx, receive, native));
+        let root = root.to_path_buf();
+        thread::spawn(move || run(root, receive, native));
         Self { sender: send }
     }
 
@@ -419,12 +422,23 @@ fn greeter_frame(info: &SfInfo) -> Option<i64> {
 }
 
 fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
-    let mut theme = Track::open(&root.join("PS5_Home_Menu.mp3"));
-    let mut effects: HashMap<_, _> = Cue::FILES
+    let sfx = root.join("assets/sfx");
+    let mut theme = Track::open(&sfx.join("PS5_Home_Menu.mp3"));
+    let effects: HashMap<_, _> = Cue::FILES
         .into_iter()
         .filter_map(|cue| {
-            let (name, gain) = cue.asset();
-            let mut track = Track::open(&root.join(name))?;
+            let path = cue.path(&root);
+            if cue.local_only() && !path.is_file() {
+                return None;
+            }
+            let (_, gain) = cue.asset();
+            let mut track = Track::open(&path)?;
+            if !(1..=2).contains(&track.info.channels)
+                || !(8000..=192000).contains(&track.info.sample_rate)
+                || !(1..=i64::from(track.info.sample_rate) * 10).contains(&track.info.frames)
+            {
+                return None;
+            }
             let mut data = vec![0.0; (track.info.frames * i64::from(track.info.channels)) as usize];
             let got = track.read(&mut data);
             data.truncate(got);
@@ -455,8 +469,6 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             ))
         })
         .collect();
-
-    effects.extend(Accent::ALL.map(|accent| (Cue::Accent(accent), accent.render())));
 
     // Streams drop before the device. Decode/prebuffer on this worker, away from the renderer.
     let mut device = None;
@@ -629,7 +641,7 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                 }
             }
             if let Some(stream) = streams.get(&cue) {
-                if matches!(cue, Cue::Move | Cue::Typing | Cue::Accent(Accent::Adjust | Accent::Erase | Accent::Page)) {
+                if matches!(cue, Cue::Move | Cue::Typing) {
                     if unsafe { SDL_GetAudioStreamQueued(stream.0.as_ptr()) } > 0 {
                         continue;
                     }
@@ -729,12 +741,12 @@ mod tests {
             _ => None,
         }).collect::<Vec<_>>();
         home.press_gamepad(Keysym::Tab);
-        assert_eq!(cues(), [Cue::Accent(Accent::Page)]);
+        assert_eq!(cues(), [Cue::Move]);
         home.press(Keysym::F3);
-        assert_eq!(cues(), [Cue::Accent(Accent::Enter)]);
+        assert_eq!(cues(), [Cue::Select]);
         home.press(Keysym::a);
         home.press(Keysym::BackSpace);
-        assert_eq!(cues(), [Cue::Typing, Cue::Accent(Accent::Erase)]);
+        assert_eq!(cues(), [Cue::Typing, Cue::Typing]);
         home.toggle_control();
         assert_eq!(cues(), [Cue::ControlOpen]);
         let before = crate::home::Feedback::read(&home);
@@ -743,12 +755,17 @@ mod tests {
         assert_eq!(cues(), [Cue::Error]);
         home.toggle_control();
         assert_eq!(cues(), [Cue::ControlClose]);
+        // Play uses the ordinary confirmation. Never replay the boot sound.
+        let before = crate::home::Feedback::read(&home);
+        before.play(&home, &crate::home::HomeAction::LaunchGame {
+            id: "42".into(), title: "Demo".into(), art: None,
+        }, Some(Cue::Select));
         home.begin_launch("42".into(), "Demo".into(), None);
-        assert_eq!(cues(), [Cue::Launch]);
+        assert_eq!(cues(), [Cue::Select]);
         home.hide();
         home.show();
         home.show();
-        assert_eq!(cues(), [Cue::Accent(Accent::ReturnHome)]);
+        assert!(cues().is_empty());
         home.set_audio_active(false);
         home.hide();
         home.show();
@@ -848,7 +865,7 @@ mod tests {
         assert_eq!(std::env::var("SDL_AUDIO_DRIVER").as_deref(), Ok("disk"));
         let output = PathBuf::from(std::env::var_os("SDL_AUDIO_DISK_OUTPUT_FILE").unwrap());
         assert!(!output.exists());
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (sender, receiver) = mpsc::channel();
         let worker = thread::spawn(move || run(path, receiver, false));
         let audio = Audio { sender };
@@ -856,16 +873,18 @@ mod tests {
         let offset = || std::fs::metadata(&output).unwrap().len() as usize;
         audio.mix(0., 0.);
         wait(350);
-        audio.cue(Cue::Launch);
+        audio.cue(Cue::Select);
         wait(450);
         let muted = offset();
         assert!(muted > 0);
         audio.mix(0., 1.);
         let mut ranges = Vec::new();
-        for cue in Accent::ALL.map(Cue::Accent).into_iter().chain([Cue::Typing, Cue::Launch]) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for cue in Cue::FILES.into_iter().filter(|cue| !cue.local_only()) {
             let start = offset();
             audio.cue(cue);
-            wait(if cue == Cue::Launch { 2100 } else { 400 });
+            let track = Track::open(&cue.path(&root)).unwrap();
+            wait(180 + (1000 * track.info.frames / i64::from(track.info.sample_rate)) as u64);
             ranges.push((cue, start, offset()));
         }
         drop(audio);
@@ -887,7 +906,7 @@ mod tests {
         assert_eq!(std::env::var("SDL_AUDIO_DRIVER").as_deref(), Ok("disk"));
         let output = PathBuf::from(std::env::var_os("SDL_AUDIO_DISK_OUTPUT_FILE").unwrap());
         assert!(!output.exists());
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (sender, receiver) = mpsc::channel();
         let worker = thread::spawn(move || run(path, receiver, false));
         let mut home = crate::home::Home::new_before_catalog();
@@ -954,10 +973,17 @@ mod tests {
 
     #[test]
     fn effects_decode_and_have_headroom() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/sfx");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         for cue in Cue::FILES {
             let (file, gain) = cue.asset();
-            let mut track = Track::open(&root.join(file)).unwrap_or_else(|| panic!("{file}"));
+            let path = cue.path(&root);
+            if cue.local_only() {
+                assert!(path.starts_with(root.join("state/sfx")));
+                continue;
+            }
+            assert!(path.starts_with(root.join("assets/sfx")));
+            assert_ne!(file, "PS5_Startup.mp3");
+            let mut track = Track::open(&path).unwrap_or_else(|| panic!("{file}"));
             let mut samples = vec![0.0; (track.info.frames * i64::from(track.info.channels)) as usize];
             assert!(track.read(&mut samples) > 0, "{file}");
             let peak = samples.into_iter().map(f32::abs).fold(0.0, f32::max) * gain * FULL_VOLUME_GAIN;

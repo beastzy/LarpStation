@@ -143,8 +143,6 @@ impl Hubs {
         }
         hubs
     }
-    pub(super) fn sound_depth(&self) -> usize { self.stack.len() }
-
     pub(super) fn theme_game(&self) -> Option<&Entry> {
         match self.view()? {
             View::Game(game) | View::Achievements(game) => Some(game),

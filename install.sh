@@ -55,13 +55,12 @@ done
 # Fail before installing packages if the checkout is missing its UI assets.
 for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.png \
     assets/ui/welcome-hub-wallpaper.png assets/ui/library-wave.png assets/sfx/PS5_Home_Menu.mp3 \
-    assets/sfx/PS5_Startup.mp3 assets/sfx/PS5_Home.mp3 assets/sfx/PS5_Peripherals.mp3 \
+    assets/sfx/PS5_Home.mp3 assets/sfx/PS5_Peripherals.mp3 \
     assets/sfx/PS5_Change.mp3 assets/sfx/PS5_Select.mp3 assets/sfx/Cancel.mp3 \
     "assets/sfx/Text Input.mp3" "assets/sfx/Open Dialog.mp3" \
     "assets/sfx/Open Option Menu.mp3" "assets/sfx/Close Option Menu.mp3" \
     "assets/sfx/Open Control Center.mp3" "assets/sfx/Close Control Center.mp3" \
-    "assets/sfx/Take Screenshot.mp3" assets/sfx/achievement.wav assets/sfx/notification.wav \
-    assets/sfx/record-start.wav assets/sfx/record-saved.wav assets/sfx/error.wav; do
+    "assets/sfx/Take Screenshot.mp3"; do
     [ -r "$root/$asset" ] || die "Missing $asset. Use a complete LarpStation checkout."
 done
 

@@ -10,7 +10,7 @@ use super::{
     native::{label, Align},
     rounded,
     visual::Rect,
-    Accent, AnvilState, Backend, Cue, Event, Home, HomeAction, Keysym, Layout, Overlay, Page, DESIGN_WIDTH,
+    AnvilState, Backend, Cue, Event, Home, HomeAction, Keysym, Layout, Overlay, Page, DESIGN_WIDTH,
 };
 
 pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
@@ -86,8 +86,7 @@ impl Home {
     fn report_update(&mut self, screen: Screen) {
         if self.update_screen_visible() {
             match &screen {
-                Screen::Current | Screen::Installed { .. } => self.cue(Cue::Accent(Accent::Save)),
-                Screen::Available { .. } => self.cue(Cue::Dialog),
+                Screen::Available { .. } | Screen::Installed { .. } => self.cue(Cue::Dialog),
                 Screen::Failed(_) => self.cue(Cue::Error),
                 _ => {}
             }

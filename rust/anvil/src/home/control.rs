@@ -530,7 +530,7 @@ impl Home {
     pub(crate) fn open_create(&mut self) {
         if self.control_panel != Some(Panel::Create) && self.control_opened.is_some_and(|t|
             t.elapsed() > std::time::Duration::from_millis(250)) {
-            self.cue(super::Cue::Accent(super::Accent::Enter));
+            self.cue(super::Cue::Select);
         }
         self.close_guide_device();
         self.control_power = None;
@@ -661,7 +661,7 @@ impl Home {
                     let device = &self.services.devices(kind)[self.control_row];
                     let delta = i32::from(target) - i32::from(device.volume);
                     if delta != 0 {
-                        self.cue(super::Cue::Accent(super::Accent::Adjust));
+                        self.cue(super::Cue::Move);
                         self.send_service(Request::Volume(kind, device.id.clone(), delta.max(-127) as i8));
                     }
                     return HomeAction::None;
@@ -727,7 +727,7 @@ impl Home {
                         };
                         if let Some(request) = request {
                             if matches!(request, Request::Volume(..)) {
-                                self.cue(super::Cue::Accent(super::Accent::Adjust));
+                                self.cue(super::Cue::Move);
                             }
                             self.send_service(request);
                         }

@@ -47,7 +47,7 @@ pub use crate::recording::RecordingAction;
 pub(crate) use services::VolumeKey;
 use crate::{state::Backend, AnvilState};
 
-use audio::{Accent, Audio, Cue};
+use audio::{Audio, Cue};
 use feedback::Feedback;
 use control::{VignetteEdge, CONTROL};
 use intro::{Intro, Phase};
@@ -523,9 +523,6 @@ impl Home {
     }
 
     pub fn show(&mut self) {
-        if !self.visible && self.launch.is_none() {
-            self.cue(Cue::Accent(Accent::ReturnHome));
-        }
         self.reset_activities();
         self.close_devices();
         self.remember_search();
@@ -540,21 +537,6 @@ impl Home {
         self.scale_menu = None;
         self.notice = None;
         self.changed();
-    }
-
-    pub(crate) fn resume_game_sound(&self) {
-        self.cue(Cue::Accent(Accent::Resume));
-    }
-
-    pub(crate) fn scroll_dashboard(&mut self, steps: f64) -> bool {
-        let before = self.in_activities();
-        if self.scroll_activities(steps) {
-            if before != self.in_activities() {
-                self.cue(Cue::Accent(if before { Accent::Leave } else { Accent::Enter }));
-            }
-            return true;
-        }
-        self.scroll_library(steps)
     }
 
     pub fn hide(&mut self) {

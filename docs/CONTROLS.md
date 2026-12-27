@@ -500,10 +500,17 @@ Use Left and Right to change them in five-percent steps. Opening Control
 Center lowers Home music temporarily. These controls leave game audio and
 the system mixer unchanged.
 
-Sound Effects covers navigation, switches, typing, pins, Control Center edits,
-game launch and resume, returning Home, and update results. Set it to zero
-to silence these cues while keeping music. Volume keys give a short tick
-on the dashboard when the output is audible.
+Sound Effects controls recorded navigation, selection, Back, text input,
+options, dialog, Control Center, screenshot and sign-in sounds. Set it to
+zero to keep music without interface sounds. Play and resume use the same
+confirmation as other selections.
+
+Recording start and save, notifications, achievements and errors give
+visual feedback by default. To add your own recordings, place short WAV
+files in `state/sfx/` inside the installation. The filenames are
+`record-start.wav`, `record-saved.wav`, `notification.wav`, `achievement.wav`
+and `error.wav`. Use mono or stereo audio up to ten seconds per file.
+Sign back in to load them. Missing recordings stay silent.
 
 Settings → Sound → Game Theme Music controls carousel previews, crossfades
 and cache size. Choose Online Sources → New games only for one automatic
