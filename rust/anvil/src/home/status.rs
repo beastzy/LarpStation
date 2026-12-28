@@ -324,13 +324,27 @@ fn microphone_enabled() -> Option<bool> {
             .success()
             .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
-    read("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
-        .and_then(|answer| mic_state(&answer))
-        .or_else(|| {
-            let source = read("pactl", &["get-default-source"])?;
-            if source.is_empty() || source.ends_with(".monitor") { return None; }
-            mic_state(&read("pactl", &["get-source-mute", &source])?)
-        })
+    let wp = read("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+        .and_then(|answer| mic_state(&answer));
+    if wp == Some(true) { return wp; }
+    // During source restoration wpctl can report a temporary mute. Ask
+    // the same server as Control Center about the actual default source.
+    let Some(source) = read("pactl", &["get-default-source"]) else { return wp };
+    if source.is_empty() || source.ends_with(".monitor") { return None; }
+    mic_state(&read("pactl", &["get-source-mute", &source])?)
+}
+
+// The sound card may appear muted for several probes while the greeter
+// releases it. Do not announce a mute/unmute pair during route restoration.
+// A genuinely muted source still gets its badge during the login popup.
+fn initial_mic(
+    age: Duration, output_age: Option<Duration>, previous: Option<bool>, sample: Option<bool>,
+) -> Option<bool> {
+    if sample != previous || sample.is_none() { return None; }
+    let settled = output_age.is_some_and(|age| age >= Duration::from_millis(200));
+    if !settled && age < Duration::from_millis(3200) { return None; }
+    if sample == Some(false) && age < Duration::from_millis(2700) { return None; }
+    sample
 }
 
 // CLOCK_BOOTTIME advances during suspend. CLOCK_MONOTONIC does not.
@@ -360,19 +374,25 @@ pub(super) fn monitor<B: Backend + 'static>(state: &AnvilState<B>) {
         tracing::warn!(%error, "Cannot monitor microphone state");
         return;
     }
+    let output = state.home.audio.as_ref().map(|audio| audio.opened.clone());
     thread::spawn(move || {
-        // WirePlumber restores the source and its mute state separately.
-        // Confirm the initial reading before publishing a login icon.
-        let deadline = Instant::now() + Duration::from_secs(4);
+        let started = Instant::now();
         let mut initial = true;
         let mut previous = None;
         loop {
             let sample = microphone_enabled();
-            if initial && sample.is_some() && sample == previous { initial = false; }
-            previous = sample;
-            if send.send(if initial { None } else { sample }).is_err() { return; }
-            thread::sleep(if initial && Instant::now() < deadline {
-                Duration::from_millis(if sample.is_some() { 100 } else { 250 })
+            let enabled = if initial {
+                let output_age = output.as_ref().and_then(|ready| ready.get()).map(Instant::elapsed);
+                let confirmed = initial_mic(started.elapsed(), output_age, previous, sample);
+                previous = sample;
+                initial = confirmed.is_none();
+                confirmed
+            } else {
+                sample
+            };
+            if send.send(enabled).is_err() { return; }
+            thread::sleep(if initial && started.elapsed() < Duration::from_secs(4) {
+                Duration::from_millis(if sample == Some(true) { 100 } else { 250 })
             } else {
                 Duration::from_secs(2)
             });
@@ -403,4 +423,18 @@ fn microphone_probe_distinguishes_no_device_from_mute() {
     assert_eq!(mic_state("Volume: 1.00"), Some(true));
     assert_eq!(mic_state("Mute: yes"), Some(false));
     assert_eq!(mic_state("Mute: no"), Some(true));
+}
+
+#[test]
+fn login_waits_for_audio_routing_before_reporting_the_mic() {
+    let ms = Duration::from_millis;
+    let off = Some(false);
+    let on = Some(true);
+    assert_eq!(initial_mic(ms(1300), None, off, off), None);
+    assert_eq!(initial_mic(ms(1400), Some(ms(1100)), off, off), None);
+    assert_eq!(initial_mic(ms(2140), Some(ms(30)), off, on), None);
+    assert_eq!(initial_mic(ms(2350), Some(ms(240)), on, on), on);
+    assert_eq!(initial_mic(ms(2750), Some(ms(1700)), off, off), off);
+    assert_eq!(initial_mic(ms(3300), None, off, off), off);
+    assert_eq!(initial_mic(ms(3300), None, None, None), None);
 }

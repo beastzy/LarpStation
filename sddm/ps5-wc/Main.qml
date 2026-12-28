@@ -329,6 +329,8 @@ Rectangle {
     Connections {
         target: sddm
         function onLoginSucceeded() {
+            if (controller.item && typeof controller.item.sound.releaseForSession === "function")
+                controller.item.sound.releaseForSession()
             root.leftGreeter = Qt.application.state !== Qt.ApplicationActive
             root.loginComplete = true
             root.busy = false

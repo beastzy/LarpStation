@@ -1,5 +1,5 @@
 #!/bin/sh
-# Exercise the actual theme and plugin without taking a seat or opening audio.
+# Exercise the actual theme and plugin without taking a seat or using the host's speakers.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 stage=$(mktemp -d)
@@ -8,11 +8,15 @@ theme="$root/sddm/ps5-wc"
 sh "$root/sddm/controller/build" "$stage/controller"
 cp "$theme/controller/qmldir" "$stage/controller/"
 cp "$theme/StartupIntro.qml" "$theme/ParticleSweep.qml" "$theme/boot-playstation.svg" "$stage/"
+mkdir "$stage/audio"
+ln -s "$root/assets/sfx/PS5_Home_Menu.mp3" "$stage/audio/music.mp3"
 cat > "$stage/tst_intro.qml" <<'QML'
 import QtQuick
 import QtTest
+import "controller" as Input
 
 Item {
+    id: screen
     width: 800
     height: 450
     property real elapsed: 10.82
@@ -20,6 +24,15 @@ Item {
     Component {
         id: sequence
         StartupIntro { enabledAtLaunch: true }
+    }
+
+    Component {
+        id: sound
+        Input.GreeterAudio {
+            directory: Qt.resolvedUrl("audio/")
+            window: screen.Window.window
+            active: true
+        }
     }
 
     TestCase {
@@ -36,6 +49,23 @@ Item {
                 verify(!previous.equals(current))
                 previous = current
             }
+        }
+
+        function test_sessionReleasesAllGreeterViews() {
+            const first = createTemporaryObject(sound, screen)
+            tryCompare(first, "playing", true)
+            first.releaseForSession()
+            first.active = false
+            compare(first.playing, false)
+            // This new SDDM view missed LoginSucceeded entirely.
+            const late = createTemporaryObject(sound, screen)
+            wait(200)
+            compare(late.playing, false)
+            late.active = false
+            first.resetVolume()
+            first.active = true
+            tryCompare(first, "playing", true)
+            first.active = false
         }
 
         function test_skip() {
@@ -64,4 +94,4 @@ Item {
 QML
 runner="$(pkg-config --variable=bindir Qt6Core)/qmltestrunner"
 if [ ! -x "$runner" ]; then runner=qmltestrunner; fi
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$runner" -input "$stage"
+SDL_AUDIO_DRIVER=dummy QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software "$runner" -input "$stage"

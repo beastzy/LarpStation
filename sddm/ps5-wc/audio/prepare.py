@@ -33,7 +33,12 @@ def set_unity(server, target, index):
 
 def prepare_output(server):
     sink = pactl(server, "get-default-sink")
-    return bool(sink and sink != "auto_null" and set_unity(server, "sink", sink))
+    if not sink or sink == "auto_null":
+        return False
+    # PulseAudio may keep the greeter's sink suspended across a quick logout.
+    # Servers without explicit suspend/resume can still play normally.
+    pactl(server, "suspend-sink", sink, "0")
+    return set_unity(server, "sink", sink)
 
 
 def prepare_stream(server, pid):
@@ -58,6 +63,10 @@ def main():
     socket = runtime / "pulse/native"
     server = f"unix:{socket}"
     stage = sys.argv[1:]
+    if stage == ["--release"]:
+        if not socket.is_socket():
+            return 1
+        return int(pactl(server, "suspend-sink", "@DEFAULT_SINK@", "1") is None)
     started = time.monotonic()
     deadline = started + (0.55 if stage else 2.10)
     while time.monotonic() < deadline:

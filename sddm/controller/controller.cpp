@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QPointer>
 #include <QSaveFile>
+#include <QScreen>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QTemporaryFile>
@@ -168,7 +169,8 @@ private:
     void updatePlayback() {
         // SDDM creates a window per screen. Keep one stream for the login
         // screen and leave it running when a popup or another output gets focus.
-        const bool enabled = active && window && window->isVisible()
+        const bool enabled = !sessionStarted && active && window && window->isVisible()
+            && window->screen() && !window->screen()->geometry().isEmpty()
             && window->screen() == qGuiApp->primaryScreen();
         if (playbackActive == enabled)
             return;
@@ -246,7 +248,28 @@ public:
         }
     }
 
+    Q_INVOKABLE void releaseForSession() {
+        // SDDM creates a fresh view on its placeholder screen when the VT
+        // switches. That view never saw the login signal. Close the device
+        // once and keep every view in this process off the sound card.
+        if (sessionStarted)
+            return;
+        sessionStarted = true;
+        if (!player)
+            return;
+        const bool release = player->normalizeMixer && player->preferPulse;
+        const auto helper = player->directory.resolved(QUrl("prepare.py")).toLocalFile();
+        player->updatePlayback();
+        // Closing a Pulse stream alone leaves the device idle and open
+        // for several seconds. Suspend only the greeter's own output.
+        if (release)
+            QProcess::startDetached(QStringLiteral("python3"), {helper, QStringLiteral("--release")});
+    }
+
     Q_INVOKABLE void resetVolume() {
+        if (!window || !window->screen() || window->screen()->geometry().isEmpty())
+            return;
+        sessionStarted = false;
         volume = 100;
         muted = false;
         if (player)
@@ -639,6 +662,7 @@ private:
     bool active = false;
     bool playbackActive = false;
     inline static GreeterAudio *player = nullptr;
+    inline static bool sessionStarted = false;
     bool normalizeMixer = false;
     bool preferPulse = false;
     bool outputPrepared = false;

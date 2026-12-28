@@ -4,7 +4,7 @@ use std::{
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
     ptr::{self, NonNull},
-    sync::mpsc::{self, RecvTimeoutError, Sender},
+    sync::{mpsc::{self, RecvTimeoutError, Sender}, Arc, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -15,6 +15,7 @@ pub(super) use cues::{Cue, PROFILES};
 #[derive(Clone, Debug)]
 pub(super) struct Audio {
     sender: Sender<Message>,
+    pub(super) opened: Arc<OnceLock<Instant>>,
 }
 
 enum Message {
@@ -28,10 +29,19 @@ enum Message {
 
 impl Audio {
     pub(super) fn start(root: &Path, native: bool) -> Self {
-        let (send, receive) = mpsc::channel();
+        let (sender, receive) = mpsc::channel();
+        let audio = Self::new(sender);
+        let opened = audio.opened.clone();
         let root = root.to_path_buf();
-        thread::spawn(move || run(root, receive, native));
-        Self { sender: send }
+        thread::spawn(move || {
+            let wait = native && pulse_session() && super::services::has_pactl();
+            run_mixer(root, receive, native, wait, &opened);
+        });
+        audio
+    }
+
+    fn new(sender: Sender<Message>) -> Self {
+        Self { sender, opened: Arc::default() }
     }
 
     pub(super) fn profile(&self, index: usize) {
@@ -422,12 +432,11 @@ impl LoginFade {
     }
 }
 
-fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
-    let wait = native && pulse_session() && super::services::has_pactl();
-    run_mixer(root, receiver, native, wait);
-}
-
-fn run_mixer(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool, mut waiting: bool) {
+fn run_mixer(
+    root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool, mut waiting: bool,
+    opened: &OnceLock<Instant>,
+) {
+    let started = Instant::now();
     let sfx = root.join("assets/sfx");
     let mut theme = Track::open(&sfx.join("PS5_Home_Menu.mp3"));
     let effects: HashMap<_, _> = Cue::FILES
@@ -467,9 +476,7 @@ fn run_mixer(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool, mut
         (track.info.sample_rate as usize / 8).max(1) * track.info.channels as usize
     });
     let mut samples = vec![0.0; chunk];
-    let probe_started = Instant::now();
-    let mut next_device_attempt = probe_started;
-    let mut first_output = true;
+    let mut next_device_attempt = Instant::now();
     let mut notice_after = None;
     let mut deferred_notice: Option<Instant> = None;
     let mut soften_start = false;
@@ -616,23 +623,22 @@ fn run_mixer(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool, mut
                         streams.insert(cue, stream);
                     }
                 }
-                tracing::info!(elapsed_ms = probe_started.elapsed().as_millis(), waiting,
-                    "LarpStation audio mixer ready");
+                if opened.set(Instant::now()).is_ok() && native {
+                    eprintln!("LarpStation sign-in: audio ready in {} ms (fallback={waiting})",
+                        started.elapsed().as_millis());
+                    // Preserve the attack of login sounds held for a device.
+                    // Leave ordinary navigation input timestamps alone.
+                    let now = Instant::now();
+                    for (cue, at) in &mut pending {
+                        if *cue == Cue::Home {
+                            notice_after = Some(now + Duration::from_millis(1000));
+                        }
+                        if matches!(cue, Cue::Home | Cue::Peripherals) { *at = now; }
+                    }
+                }
             }
         }
         let Some(device) = &device else { continue };
-        if first_output && native {
-            // Time spent without a speaker must not trim the attack or
-            // expire the entrance. Leave ordinary input timestamps alone.
-            let now = Instant::now();
-            for (cue, at) in &mut pending {
-                if *cue == Cue::Home {
-                    notice_after = Some(now + Duration::from_millis(1000));
-                }
-                if matches!(cue, Cue::Home | Cue::Peripherals) { *at = now; }
-            }
-        }
-        first_output = false;
         for (cue, requested_at) in pending.drain(..) {
             if cue == Cue::Peripherals {
                 if let Some(at) = notice_after.take().filter(|at| *at > Instant::now()) {
@@ -772,7 +778,7 @@ mod tests {
         let mut home = crate::home::Home::new_before_catalog();
         home.intro.done = true;
         home.swap_confirm = false;
-        home.audio = Some(Audio { sender });
+        home.audio = Some(Audio::new(sender));
         home.audio_active = true;
         let cues = || receiver.try_iter().filter_map(|m| match m {
             Message::Cue(cue, _) => Some(cue),
@@ -833,7 +839,7 @@ mod tests {
         let mut home = Home::new_before_catalog();
         home.intro.done = true;
         home.swap_confirm = false;
-        home.audio = Some(Audio { sender });
+        home.audio = Some(Audio::new(sender));
         home.audio_active = true;
         let cues = || receiver.try_iter().filter_map(|m| match m {
             Message::Cue(cue, _) => Some(cue),
@@ -880,7 +886,7 @@ mod tests {
         let mut home = crate::home::Home::new_before_catalog();
         home.do_not_disturb = true;
         home.status.mic = Some(true);
-        home.audio = Some(Audio { sender });
+        home.audio = Some(Audio::new(sender));
         home.audio_active = true;
         home.intro = Default::default();
         home.intro.greeter_entrance = true;
@@ -905,7 +911,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         let mut home = crate::home::Home::new_before_catalog();
         home.do_not_disturb = false;
-        home.audio = Some(Audio { sender });
+        home.audio = Some(Audio::new(sender));
         home.audio_active = true;
         home.intro = Default::default();
         home.intro.greeter_entrance = true;
@@ -926,7 +932,7 @@ mod tests {
     fn interrupt_cancels_pending_login_audio_before_any_new_input() {
         let (sender, receiver) = mpsc::channel();
         let mut home = crate::home::Home::new_before_catalog();
-        home.audio = Some(Audio { sender });
+        home.audio = Some(Audio::new(sender));
         home.audio_active = true;
         home.intro = Default::default();
         home.intro.greeter_entrance = true;
@@ -968,8 +974,8 @@ mod tests {
         assert!(!output.exists());
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (sender, receiver) = mpsc::channel();
-        let worker = thread::spawn(move || run(path, receiver, false));
-        let audio = Audio { sender };
+        let worker = thread::spawn(move || run_mixer(path, receiver, false, false, &OnceLock::new()));
+        let audio = Audio::new(sender);
         let wait = |ms| thread::sleep(Duration::from_millis(ms));
         let offset = || std::fs::metadata(&output).unwrap().len() as usize;
         audio.mix(0., 0.);
@@ -1009,8 +1015,8 @@ mod tests {
         assert!(!output.exists());
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (sender, receiver) = mpsc::channel();
-        let worker = thread::spawn(move || run_mixer(path, receiver, true, true));
-        let audio = Audio { sender };
+        let worker = thread::spawn(move || run_mixer(path, receiver, true, true, &OnceLock::new()));
+        let audio = Audio::new(sender);
         audio.mix(0., 1.);
         audio.cue(Cue::Home);
         thread::sleep(Duration::from_millis(1300));
@@ -1040,12 +1046,12 @@ mod tests {
         assert!(!output.exists());
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let (sender, receiver) = mpsc::channel();
-        let worker = thread::spawn(move || run(path, receiver, false));
+        let worker = thread::spawn(move || run_mixer(path, receiver, false, false, &OnceLock::new()));
         let mut home = crate::home::Home::new_before_catalog();
         home.intro = Default::default();
         home.intro.greeter_entrance = true;
         home.status.mic = Some(true);
-        home.audio = Some(Audio { sender });
+        home.audio = Some(Audio::new(sender));
         home.mix = [100, 100];
         home.set_audio_active(true);
         let start = Instant::now();

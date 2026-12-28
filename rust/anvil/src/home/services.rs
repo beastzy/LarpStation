@@ -153,9 +153,9 @@ fn command(program: &str, args: &[&str]) -> Option<String> {
 
 const DEFAULT_SINK: &str = "@DEFAULT_SINK@";
 
-fn set_output_level(percent: u16) -> Option<()> {
-    command("pactl", &["set-sink-volume", DEFAULT_SINK, &format!("{percent}%")])?;
-    command("pactl", &["set-sink-mute", DEFAULT_SINK, "0"])?;
+fn set_output_level(sink: &str, percent: u16) -> Option<()> {
+    command("pactl", &["set-sink-volume", sink, &format!("{percent}%")])?;
+    command("pactl", &["set-sink-mute", sink, "0"])?;
     Some(())
 }
 
@@ -170,7 +170,11 @@ fn reset_output_level() -> Option<()> {
     if sink.is_empty() || sink == "auto_null" {
         return None;
     }
-    set_output_level(100)
+    // WirePlumber can change the default between calls. Both writes and the
+    // verification must refer to the same device before starting the mixer.
+    set_output_level(&sink, 100)?;
+    (command("pactl", &["get-sink-mute", &sink])? == "Mute: no"
+        && command("pactl", &["get-default-sink"])? == sink).then_some(())
 }
 
 fn average_level(text: &str) -> Option<u16> {
@@ -194,7 +198,7 @@ fn adjust_output(key: VolumeKey) -> Option<VolumeNotice> {
                 VolumeKey::Up => (level.min(100) + 5).min(100),
                 _ => level.min(100).saturating_sub(5),
             };
-            set_output_level(percent)?;
+            set_output_level(DEFAULT_SINK, percent)?;
             (percent, false)
         }
     };
