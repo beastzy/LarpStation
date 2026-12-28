@@ -120,6 +120,10 @@ public:
     }
 
     ~GreeterAudio() override {
+        if (fadingOut) {
+            releaseOutput();
+            return;
+        }
         if (player == this)
             player = nullptr;
         close();
@@ -169,6 +173,8 @@ private:
     void updatePlayback() {
         // SDDM creates a window per screen. Keep one stream for the login
         // screen and leave it running when a popup or another output gets focus.
+        if (fadingOut)
+            return;
         const bool enabled = !sessionStarted && active && window && window->isVisible()
             && window->screen() && !window->screen()->geometry().isEmpty()
             && window->screen() == qGuiApp->primaryScreen();
@@ -248,27 +254,74 @@ public:
         }
     }
 
+    Q_INVOKABLE void prepareDesktop() {
+        if (!player || !player->normalizeMixer || sessionStarted)
+            return;
+        static QElapsedTimer lastProbe;
+        if (lastProbe.isValid() && lastProbe.elapsed() < 10000)
+            return;
+        lastProbe.start();
+        const auto helper = player->directory.resolved(QUrl("prepare.py")).toLocalFile();
+        QProcess::startDetached(QStringLiteral("python3"), {helper, QStringLiteral("--wake-hdmi")});
+    }
+
     Q_INVOKABLE void releaseForSession() {
-        // SDDM creates a fresh view on its placeholder screen when the VT
-        // switches. That view never saw the login signal. Close the device
-        // once and keep every view in this process off the sound card.
+        // Block new views immediately. Let the existing stream fade while
+        // SDDM sets up the user session, without waiting on the UI thread.
         if (sessionStarted)
             return;
         sessionStarted = true;
-        if (!player)
-            return;
-        const bool release = player->normalizeMixer && player->preferPulse;
-        const auto helper = player->directory.resolved(QUrl("prepare.py")).toLocalFile();
-        player->updatePlayback();
-        // Closing a Pulse stream alone leaves the device idle and open
-        // for several seconds. Suspend only the greeter's own output.
-        if (release)
-            QProcess::startDetached(QStringLiteral("python3"), {helper, QStringLiteral("--release")});
+        if (player)
+            player->finishPlayback();
     }
 
+private:
+    static void SDLCALL fadeOutput(void *userdata, const SDL_AudioSpec *spec, float *mix, int bytes) {
+        // SDL owns this counter until the device is closed. No Qt calls,
+        // allocation or locking on the audio callback thread.
+        auto &frame = *static_cast<int *>(userdata);
+        const int length = std::max(1, spec->freq / 10);
+        const int samples = bytes / int(sizeof(float));
+        for (int i = 0; i < samples; i += spec->channels) {
+            const float t = std::min(1.f, float(frame) / length);
+            const float gain = 1.f - t * t * (3.f - 2.f * t);
+            for (int j = 0; j < spec->channels; ++j)
+                mix[i + j] *= gain;
+            if (frame < length)
+                ++frame;
+        }
+    }
+
+    void finishPlayback() {
+        fadeFrame = 0;
+        if (music && device && SDL_SetAudioPostmixCallback(device, fadeOutput, &fadeFrame)) {
+            fadingOut = true;
+            // Allow one final silent buffer before relinquishing the device.
+            QTimer::singleShot(155, this, [this] {
+                if (fadingOut)
+                    releaseOutput();
+            });
+        } else {
+            releaseOutput();
+        }
+    }
+
+    void releaseOutput() {
+        fadingOut = false;
+        const bool release = normalizeMixer && preferPulse;
+        updatePlayback();
+        if (release) {
+            const auto helper = directory.resolved(QUrl("prepare.py")).toLocalFile();
+            QProcess::startDetached(QStringLiteral("python3"), {helper, QStringLiteral("--release")});
+        }
+    }
+
+public:
     Q_INVOKABLE void resetVolume() {
         if (!window || !window->screen() || window->screen()->geometry().isEmpty())
             return;
+        if (player && player->fadingOut)
+            player->releaseOutput();
         sessionStarted = false;
         volume = 100;
         muted = false;
@@ -661,6 +714,8 @@ private:
     bool loginMusic = false;
     bool active = false;
     bool playbackActive = false;
+    bool fadingOut = false;
+    int fadeFrame = 0;
     inline static GreeterAudio *player = nullptr;
     inline static bool sessionStarted = false;
     bool normalizeMixer = false;

@@ -96,10 +96,14 @@ The SDDM theme plays background music and navigation sounds while the
 greeter is active. When its own PulseAudio-compatible sound server is
 available, the greeter resets its output and playback stream to 100%.
 The Wayland greeter starts PipeWire during loading to reduce the delay
-before the music starts after logout. After successful authentication,
-the greeter closes its stream and releases its own output so the desktop
-can open the sound card immediately. The desktop checks the selected
-speaker before playback and waits for the microphone state to settle.
+before the music starts after logout. When LarpStation is selected, the
+greeter can wake a sleeping NVIDIA HDMI audio controller during password
+entry by reading its codec information once. It does not change GPU
+power settings or select HDMI as the output.
+
+After successful authentication, the greeter fades out and releases its
+output. The desktop checks the selected speaker, buffers the first music
+and effects together, and waits for the microphone state to settle.
 It leaves the microphone mute setting unchanged.
 Set `AudioEnabled=false` in the theme’s `theme.conf.user` to mute it.
 The SDDM theme plays the Welcome animation once per boot before revealing

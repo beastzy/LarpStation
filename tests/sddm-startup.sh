@@ -56,10 +56,12 @@ Item {
             tryCompare(first, "playing", true)
             first.releaseForSession()
             first.active = false
-            compare(first.playing, false)
+            // The current view is draining its final audio while SDDM starts the session.
+            verify(first.playing)
             // This new SDDM view missed LoginSucceeded entirely.
             const late = createTemporaryObject(sound, screen)
-            wait(200)
+            tryCompare(first, "playing", false, 1000)
+            wait(150)
             compare(late.playing, false)
             late.active = false
             first.resetVolume()

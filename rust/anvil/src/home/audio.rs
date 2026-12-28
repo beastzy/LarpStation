@@ -120,6 +120,8 @@ extern "C" {
     fn SDL_GetError() -> *const c_char;
     fn SDL_OpenAudioDevice(device: u32, spec: *const AudioSpec) -> u32;
     fn SDL_CloseAudioDevice(device: u32);
+    fn SDL_PauseAudioDevice(device: u32) -> bool;
+    fn SDL_ResumeAudioDevice(device: u32) -> bool;
     fn SDL_CreateAudioStream(src: *const AudioSpec, dst: *const AudioSpec) -> *mut c_void;
     fn SDL_DestroyAudioStream(stream: *mut c_void);
     fn SDL_SetAudioStreamGain(stream: *mut c_void, gain: f32) -> bool;
@@ -323,6 +325,17 @@ impl Effect {
     }
 }
 
+// Apply the same smooth attack to every channel, regardless of source rate.
+// Both the Home effect and the mid-song seek can be at full gain on frame 0.
+fn soften_login(samples: &mut [f32], channels: usize, rate: usize) {
+    let frames = (rate * 90 / 1000).max(1);
+    for (index, frame) in samples.chunks_exact_mut(channels).take(frames).enumerate() {
+        let t = index as f32 / frames as f32;
+        let gain = t * t * (3. - 2. * t);
+        for sample in frame { *sample *= gain; }
+    }
+}
+
 // Give the two entrance sounds room over the continuing greeter music.
 // Only the dashboard music stream changes. Never touch the user's mixer here.
 fn entrance_gain(elapsed: Duration) -> f32 {
@@ -477,6 +490,7 @@ fn run_mixer(
     });
     let mut samples = vec![0.0; chunk];
     let mut next_device_attempt = Instant::now();
+    let mut route_ready = None;
     let mut notice_after = None;
     let mut deferred_notice: Option<Instant> = None;
     let mut soften_start = false;
@@ -553,6 +567,7 @@ fn run_mixer(
             Some(Message::OutputReady) => {
                 if waiting {
                     waiting = false;
+                    route_ready = Some(started.elapsed());
                     next_device_attempt = Instant::now();
                     // If the timeout opened a fallback before the server
                     // had a real sink, reconnect to the now usable output.
@@ -602,14 +617,16 @@ fn run_mixer(
             deferred_notice = None;
             pending.push((Cue::Peripherals, at));
         }
+        let mut priming = false;
         if device.is_none() && Instant::now() >= next_device_attempt {
             device = Device::open(attempts < 4 && pulse_session());
             attempts += 1;
             next_device_attempt =
                 Instant::now() + Duration::from_millis(if attempts < 4 { 100 } else { 750 });
             if let Some(device) = &device {
-                // Start at the requested gain, tapering the first PCM frames
-                // to avoid clicking on a mid-track greeter handoff.
+                // Prime the device with both streams before the first callback.
+                // In particular, don't start the chime while seeking the song.
+                priming = unsafe { SDL_PauseAudioDevice(device.0) };
                 level = requested;
                 soften_start = true;
                 last_step = Instant::now();
@@ -624,8 +641,8 @@ fn run_mixer(
                     }
                 }
                 if opened.set(Instant::now()).is_ok() && native {
-                    eprintln!("LarpStation sign-in: audio ready in {} ms (fallback={waiting})",
-                        started.elapsed().as_millis());
+                    eprintln!("LarpStation sign-in: audio ready in {} ms (route_ms={}, fallback={waiting})",
+                        started.elapsed().as_millis(), route_ready.unwrap_or_default().as_millis());
                     // Preserve the attack of login sounds held for a device.
                     // Leave ordinary navigation input timestamps alone.
                     let now = Instant::now();
@@ -677,7 +694,10 @@ fn run_mixer(
                     unsafe { SDL_ClearAudioStream(stream.0.as_ptr()) };
                 }
                 stream.gain(effect.gain * effects_level);
-                let samples = effect.playback(cue, late);
+                let mut samples = effect.playback(cue, late);
+                if priming && matches!(cue, Cue::Home | Cue::Peripherals) {
+                    soften_login(samples.to_mut(), effect.spec.channels as usize, effect.spec.frequency as usize);
+                }
                 if samples.is_empty() { continue; }
                 if !stream.append(&samples) || !unsafe { SDL_FlushAudioStream(stream.0.as_ptr()) } {
                     reconnect = true;
@@ -754,15 +774,13 @@ fn run_mixer(
                 }
                 previews.mix(&mut samples[..read]);
                 if read > 0 && std::mem::take(&mut soften_start) {
-                    let fade = (track.info.sample_rate as usize / 100).max(1);
-                    for (i, frame) in samples[..read].chunks_exact_mut(track.info.channels as usize)
-                        .take(fade).enumerate()
-                    {
-                        for value in frame { *value *= i as f32 / fade as f32; }
-                    }
+                    soften_login(&mut samples[..read], track.info.channels as usize, track.info.sample_rate as usize);
                 }
                 reconnect |= !music.append(&samples[..read]);
             }
+        }
+        if priming && !unsafe { SDL_ResumeAudioDevice(device.0) } {
+            reconnect = true;
         }
     }
 }
@@ -1021,7 +1039,8 @@ mod tests {
         audio.cue(Cue::Home);
         thread::sleep(Duration::from_millis(1300));
         audio.cue(Cue::Peripherals);
-        thread::sleep(Duration::from_millis(650));
+        // Match the observed 2331 ms cold-device startup.
+        thread::sleep(Duration::from_millis(1031));
         assert!(!output.exists(), "played to a temporary sink");
         audio.output_ready();
         thread::sleep(Duration::from_millis(2300));
@@ -1032,7 +1051,9 @@ mod tests {
             .chunks_exact(2).map(|v| i16::from_ne_bytes([v[0], v[1]]).unsigned_abs()).max().unwrap();
         let home = peak(0, 800);
         let popup = peak(1000, 1900);
-        eprintln!("Delayed output peaks: Home {home}, devices {popup}");
+        let first = peak(0, 20);
+        eprintln!("Delayed output peaks: first 20 ms {first}, Home {home}, devices {popup}");
+        assert!(first < home / 6, "startup chime had a hard attack");
         // Home has a long, quiet tail. Its peak alone in the second
         // window is below 4000, so it must not pass as the popup.
         assert!(home > 5000 && popup > 4200);
@@ -1070,6 +1091,22 @@ mod tests {
         assert!(samples.iter().all(|v| *v < 32767));
         for chunk in samples.chunks_exact(2 * 4410) {
             assert!(chunk.iter().any(|v| *v > 32), "silent 100 ms in login mix");
+        }
+    }
+
+    #[test]
+    fn login_attack_is_smooth_for_mono_chimes_and_stereo_music() {
+        for (rate, channels) in [(48_000, 1), (44_100, 2)] {
+            let mut samples = vec![1.; rate / 8 * channels];
+            soften_login(&mut samples, channels, rate);
+            assert_eq!(samples[0], 0.);
+            let mut prev = 0.;
+            for frame in samples.chunks_exact(channels) {
+                assert!(frame.iter().all(|s| *s == frame[0]));
+                assert!((0.0..0.0005).contains(&(frame[0] - prev)));
+                prev = frame[0];
+            }
+            assert_eq!(prev, 1.);
         }
     }
 

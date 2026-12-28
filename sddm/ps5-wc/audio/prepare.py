@@ -54,6 +54,24 @@ def prepare_stream(server, pid):
     return False
 
 
+def wake_hdmi(cards=Path("/sys/class/sound"), codecs=Path("/proc/asound")):
+    """Overlap the first cold NVIDIA HDMI codec read with password entry."""
+    for card in cards.glob("card[0-9]*"):
+        device = card / "device"
+        try:
+            if ((device / "vendor").read_text().strip() != "0x10de"
+                    or (device / "power_state").read_text().strip() != "D3cold"):
+                continue
+            # No PCM open, output switch or power policy change. Reading
+            # one codec header wakes this adapter for normal ALSA probing.
+            codec = next((codecs / card.name).glob("codec#[0-9]*"), None)
+            if codec:
+                with codec.open("rb") as header:
+                    header.readline(128)
+        except OSError:
+            continue
+
+
 def main():
     if os.environ.get("XDG_SESSION_CLASS") != "greeter":
         return 1
@@ -63,6 +81,9 @@ def main():
     socket = runtime / "pulse/native"
     server = f"unix:{socket}"
     stage = sys.argv[1:]
+    if stage == ["--wake-hdmi"]:
+        wake_hdmi()
+        return 0
     if stage == ["--release"]:
         if not socket.is_socket():
             return 1

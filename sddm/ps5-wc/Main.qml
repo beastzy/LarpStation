@@ -56,6 +56,12 @@ Rectangle {
         cue("move")
     }
 
+    function prepareDesktop() {
+        if (sessions.currentText === "LarpStation" && controller.item
+            && typeof controller.item.sound.prepareDesktop === "function")
+            controller.item.sound.prepareDesktop()
+    }
+
     function choose(index, useKeyboard = false) {
         loginComplete = false
         cue("select")
@@ -65,6 +71,7 @@ Rectangle {
         displayName = profile ? profile.label : ""
         profilePortrait = profile ? profile.portrait : ""
         signing = true
+        prepareDesktop()
         error = ""
         password.clear()
         manual.clear()
@@ -115,6 +122,8 @@ Rectangle {
     function submit() {
         const name = loginName || manual.text.trim()
         if (!name || busy || loginComplete || sessions.currentIndex < 0) return
+        // Also covers changing sessions after selecting a profile.
+        prepareDesktop()
         keyboardSubmitted = keyboard.activeFocus
         if (!keyboardSubmitted) cue("select")
         loginRequested = false

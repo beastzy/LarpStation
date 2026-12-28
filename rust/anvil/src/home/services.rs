@@ -170,11 +170,17 @@ fn reset_output_level() -> Option<()> {
     if sink.is_empty() || sink == "auto_null" {
         return None;
     }
-    // WirePlumber can change the default between calls. Both writes and the
-    // verification must refer to the same device before starting the mixer.
-    set_output_level(&sink, 100)?;
-    (command("pactl", &["get-sink-mute", &sink])? == "Mute: no"
-        && command("pactl", &["get-default-sink"])? == sink).then_some(())
+    // Avoid cycling the hardware mixer when WirePlumber already restored
+    // the desired volume. Always address the same sink throughout the check.
+    let volume = command("pactl", &["get-sink-volume", &sink])?;
+    if average_level(&volume) != Some(100) {
+        command("pactl", &["set-sink-volume", &sink, "100%"])?;
+    }
+    if command("pactl", &["get-sink-mute", &sink])? != "Mute: no" {
+        command("pactl", &["set-sink-mute", &sink, "0"])?;
+        if command("pactl", &["get-sink-mute", &sink])? != "Mute: no" { return None; }
+    }
+    (command("pactl", &["get-default-sink"])? == sink).then_some(())
 }
 
 fn average_level(text: &str) -> Option<u16> {
