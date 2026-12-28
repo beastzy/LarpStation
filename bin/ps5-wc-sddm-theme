@@ -152,7 +152,7 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             build = Path(tmp) / "controller"
             if args.dry_run:
-                print("Would build the Qt 6 controller and sound plugin.")
+                print("Would build the Qt 6 controller, sound and particle plugin.")
             else:
                 subprocess.run(["sh", root / "sddm/controller/build", build], check=True)
             plugin = "controller/libps5wccontroller.so"

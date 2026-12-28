@@ -2,11 +2,16 @@
 set -eu
 src=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out=$1
+if ! pkg-config --atleast-version=6.4 Qt6Quick; then
+    echo "The SDDM startup animation needs Qt Quick 6.4 or later and its development files." >&2
+    exit 1
+fi
 mkdir -p "$out"
 libexec=$(pkg-config --variable=libexecdir Qt6Core)
 if [ -z "$libexec" ] || [ ! -x "$libexec/moc" ]; then
     libexec=$(/usr/bin/qmake6 -query QT_HOST_LIBEXECS 2>/dev/null || qmake-qt6 -query QT_HOST_LIBEXECS)
 fi
-"$libexec/moc" $(pkg-config --cflags Qt6Qml Qt6Gui) "$src/controller.cpp" -o "$out/controller.moc"
-c++ -std=c++17 -O2 -fPIC -shared -I"$out" $(pkg-config --cflags Qt6Qml Qt6Gui sdl3 sndfile) \
-    "$src/controller.cpp" -o "$out/libps5wccontroller.so" $(pkg-config --libs Qt6Qml Qt6Gui sdl3 sndfile)
+"$libexec/moc" $(pkg-config --cflags Qt6Quick Qt6Qml Qt6Gui) "$src/controller.cpp" -o "$out/controller.moc"
+"$libexec/moc" $(pkg-config --cflags Qt6Quick) "$src/particles.h" -o "$out/particles.moc"
+c++ -std=c++17 -O2 -fPIC -shared -I"$out" $(pkg-config --cflags Qt6Quick Qt6Qml Qt6Gui sdl3 sndfile) \
+    "$src/controller.cpp" -o "$out/libps5wccontroller.so" $(pkg-config --libs Qt6Quick Qt6Qml Qt6Gui sdl3 sndfile)

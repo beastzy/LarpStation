@@ -24,9 +24,12 @@ Rectangle {
 
     Canvas {
         anchors.fill: parent
+        // Paint this static gradient while the logo is still holding.
+        // The warning fade then changes only the scene-graph opacity.
+        visible: sky.prepareIntroDust && sky.elapsed < 11.11
         opacity: sky.blueOpacity
-        visible: opacity > 0
-        onVisibleChanged: { if (visible) requestPaint() }
+        onAvailableChanged: { if (available && visible) requestPaint() }
+        onVisibleChanged: { if (visible && available) requestPaint() }
         onWidthChanged: requestPaint()
         onHeightChanged: requestPaint()
         onPaint: {
@@ -67,6 +70,16 @@ Rectangle {
         visible: opacity > 0
     }
 
+    // Keep the native module behind a loader so a theme upgrade or a
+    // missing plugin cannot prevent the greeter from presenting its UI.
+    Loader {
+        id: liveField
+        anchors.fill: parent
+        active: sky.prepareIntroDust
+        source: "ParticleSweep.qml"
+        readonly property real elapsed: sky.elapsed
+    }
+
     Loader {
         id: dust
         anchors.fill: parent
@@ -74,7 +87,7 @@ Rectangle {
         visible: opacity > 0
         // Prepare the field during the intro lead-in. A normal logout already
         // has the settled artwork and only needs its animated login particles.
-        active: sky.prepareIntroDust || settled.status === Image.Error
+        active: liveField.status === Loader.Error || (settled.status === Image.Error && !liveField.active)
         asynchronous: !visible
         readonly property real motionTime: visible ? sky.elapsed : 0
 

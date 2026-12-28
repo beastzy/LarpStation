@@ -16,6 +16,8 @@
 #include <QUrl>
 #include <QWindow>
 #include <QQmlExtensionPlugin>
+#include "particles.h"
+#include "particles.moc"
 #include <qqml.h>
 #include <SDL3/SDL.h>
 #include <sndfile.h>
@@ -736,6 +738,7 @@ public:
     using QQmlExtensionPlugin::QQmlExtensionPlugin;
     void registerTypes(const char *uri) override {
         qmlRegisterType<Controller>(uri, 1, 0, "Controller");
+        qmlRegisterType<IntroParticles>(uri, 1, 0, "IntroParticles");
         qmlRegisterType<GreeterAudio>(uri, 1, 0, "GreeterAudio");
         qmlRegisterType<GreeterStartup>(uri, 1, 0, "GreeterStartup");
         qmlRegisterType<GreeterLoginManager>(uri, 1, 0, "GreeterLoginManager");

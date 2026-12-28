@@ -353,33 +353,9 @@ Rectangle {
                         : startup.playingBackdrop ? startup.fade(13.35, 17.68) : 1
         elapsed: startup.playingBackdrop ? startup.elapsed : startup.backdropEnd
         prepareIntroDust: root.profilesReady && startup.playingBackdrop
-        idleMotion: root.profilesReady && !startup.playingBackdrop && !root.loginComplete
+        idleMotion: root.profilesReady && (!startup.playingBackdrop || startup.elapsed >= 13.35)
+                    && !root.loginComplete
                     && root.Window.window !== null && root.Window.window.visible
-    }
-    AnimatedImage {
-        id: bootParticles
-        readonly property real startTime: 9.673
-        anchors.fill: parent
-        // Particle sweep and profile backdrop from https://www.youtube.com/watch?v=k_6M31kHTzk.
-        // The source profile widgets are masked so only local sign-in UI is shown.
-        source: startup.playingBackdrop ? "boot-particles.webp" : ""
-        playing: startup.playingBackdrop && startup.elapsed >= startTime
-        opacity: startup.fade(9.84, 10.06) * (1 - startup.fade(17.68, startup.backdropEnd))
-        visible: status === AnimatedImage.Ready && opacity > 0
-        cache: false
-
-        Timer {
-            interval: 250
-            repeat: true
-            running: bootParticles.playing && startup.elapsed >= 13.35
-            onTriggered: {
-                // AnimatedImage can lose time to image decoding. Correct gradually
-                // during the ribbon so the profile reveal stays on the same clock.
-                const frame = Math.floor((startup.elapsed - bootParticles.startTime) * 30)
-                const lag = frame - bootParticles.currentFrame
-                bootParticles.speed = Math.max(0.94, Math.min(1.28, 1 + 0.026 * lag))
-            }
-        }
     }
     Text {
         anchors.horizontalCenter: parent.horizontalCenter

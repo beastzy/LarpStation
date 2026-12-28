@@ -88,7 +88,8 @@ Use the arrow keys or D-pad to move, then Enter or Cross/A to select a key.
 The symbol layout and Shift are on the bottom row. Choose **Sign In** to
 submit. You can also type directly in the password field.
 The controller must already be paired or plugged in and accessible to the
-active SDDM seat. For `--skip-deps`, provide the Qt 6 QML development tools,
+active SDDM seat. For `--skip-deps`, provide Qt 6.4 or later with the Qt Quick
+and QML development tools,
 SDL3 and libsndfile development files, pkg-config, and a C++17 compiler.
 
 The SDDM theme plays background music and navigation sounds while the
@@ -98,7 +99,9 @@ The Wayland greeter starts PipeWire during loading to reduce the delay
 before the music starts after logout.
 Set `AudioEnabled=false` in the theme’s `theme.conf.user` to mute it.
 The SDDM theme plays the Welcome animation once per boot before revealing
-the profile picker. Signing out brings the picker back immediately.
+the profile picker. The particle sweep follows the greeter's display refresh
+and uses the same timeline as the warning and profile reveal. Signing out
+brings the picker back immediately.
 Press a key, use the D-pad or a controller button, or click to skip the intro.
 Signing in through this theme then opens the LarpStation dashboard. Set
 `StartupIntroEnabled=false` in the theme’s `theme.conf.user` to reveal the

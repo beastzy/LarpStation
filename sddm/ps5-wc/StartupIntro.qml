@@ -81,12 +81,13 @@ FocusScope {
             finish(false)
     }
 
-    NumberAnimation {
+    // Request the next frame from Qt Quick. Use its monotonic time so the
+    // cue points stay in sync on 60 Hz and high-refresh displays alike.
+    FrameAnimation {
         id: animation
-        target: intro
-        property: "elapsed"
-        from: intro.startOffset
-        to: intro.backdropEnd
-        duration: Math.round((intro.backdropEnd - intro.startOffset) * 1000)
+        onTriggered: {
+            intro.elapsed = Math.min(intro.backdropEnd, intro.startOffset + elapsedTime)
+            if (intro.elapsed >= intro.backdropEnd) stop()
+        }
     }
 }
