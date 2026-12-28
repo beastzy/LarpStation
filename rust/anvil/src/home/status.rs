@@ -242,7 +242,7 @@ impl Home {
         let x = 2880.0 - 46.08 - WIDTH;
         let mut y = layout.y(207.0);
         let controller = popup.controller && self.status.controller;
-        let microphone = popup.microphone;
+        let microphone = self.status.mic.filter(|_| popup.microphone);
         let battery = self.status.battery;
         if controller {
             paint_hub_panel(cr, Rect(x, y, WIDTH, 144. * SCALE), 24. * SCALE)?;
@@ -273,7 +273,7 @@ impl Home {
             }
             y += 144.0 * SCALE + layout.y(12.6);
         }
-        if microphone {
+        if let Some(enabled) = microphone {
             let inset = 53. * SCALE;
             paint_hub_panel(cr, Rect(x + inset, y, WIDTH - inset, 144. * SCALE), 24. * SCALE)?;
             self.icon(
@@ -281,7 +281,7 @@ impl Home {
                 "ui/status_notice_microphone_icon.png",
                 (x + 132.0 * SCALE, y + 40.0 * SCALE, 44.0 * SCALE, 64.0 * SCALE),
             )?;
-            if self.status.mic != Some(true) {
+            if !enabled {
                 let radius = 10.8 * SCALE;
                 let nx = x + (154.0 + 44.0 * 0.78) * SCALE;
                 let ny = y + (72.0 + 64.0 * 0.60) * SCALE;
@@ -298,9 +298,23 @@ impl Home {
     }
 }
 
-fn microphone_enabled() -> bool {
+// An unavailable server or a missing source is not a muted microphone.
+fn mic_state(answer: &str) -> Option<bool> {
+    match answer.trim() {
+        "Mute: no" => Some(true),
+        "Mute: yes" => Some(false),
+        text => {
+            let volume = text.strip_prefix("Volume: ")?;
+            let level = volume.strip_suffix(" [MUTED]").unwrap_or(volume);
+            level.parse::<f32>().ok()?.is_finite().then_some(level == volume)
+        }
+    }
+}
+
+fn microphone_enabled() -> Option<bool> {
     let read = |tool: &str, args: &[&str]| {
         let output = Command::new("timeout")
+            .env("LC_ALL", "C")
             .args(["1.2s", tool])
             .args(args)
             .output()
@@ -308,12 +322,15 @@ fn microphone_enabled() -> bool {
         output
             .status
             .success()
-            .then_some(String::from_utf8_lossy(&output.stdout).to_lowercase())
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
     };
-    if let Some(volume) = read("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"]) {
-        return !volume.contains("[muted]");
-    }
-    read("pactl", &["get-source-mute", "@DEFAULT_SOURCE@"]).is_some_and(|answer| answer.contains("mute: no"))
+    read("wpctl", &["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+        .and_then(|answer| mic_state(&answer))
+        .or_else(|| {
+            let source = read("pactl", &["get-default-source"])?;
+            if source.is_empty() || source.ends_with(".monitor") { return None; }
+            mic_state(&read("pactl", &["get-source-mute", &source])?)
+        })
 }
 
 // CLOCK_BOOTTIME advances during suspend. CLOCK_MONOTONIC does not.
@@ -337,17 +354,29 @@ pub(super) fn monitor<B: Backend + 'static>(state: &AnvilState<B>) {
                 state.home.cue(super::Cue::Wake);
             }
             slept = offset;
-            state.home.update_microphone(enabled);
+            if let Some(enabled) = enabled { state.home.update_microphone(enabled); }
         }
     }) {
         tracing::warn!(%error, "Cannot monitor microphone state");
         return;
     }
-    thread::spawn(move || loop {
-        if send.send(microphone_enabled()).is_err() {
-            return;
+    thread::spawn(move || {
+        // WirePlumber restores the source and its mute state separately.
+        // Confirm the initial reading before publishing a login icon.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut initial = true;
+        let mut previous = None;
+        loop {
+            let sample = microphone_enabled();
+            if initial && sample.is_some() && sample == previous { initial = false; }
+            previous = sample;
+            if send.send(if initial { None } else { sample }).is_err() { return; }
+            thread::sleep(if initial && Instant::now() < deadline {
+                Duration::from_millis(if sample.is_some() { 100 } else { 250 })
+            } else {
+                Duration::from_secs(2)
+            });
         }
-        thread::sleep(Duration::from_secs(2));
     });
 }
 
@@ -364,4 +393,14 @@ fn login_status_is_visible_in_quiet_mode_but_later_alerts_are_muted() {
     status.show(Peripheral::Controller, later);
     assert!(status.opacity(later, true).is_none());
     assert!(status.opacity(later, false).is_some());
+}
+
+#[test]
+fn microphone_probe_distinguishes_no_device_from_mute() {
+    assert_eq!(mic_state(""), None);
+    assert_eq!(mic_state("Volume: unavailable"), None);
+    assert_eq!(mic_state("Volume: 0.95 [MUTED]"), Some(false));
+    assert_eq!(mic_state("Volume: 1.00"), Some(true));
+    assert_eq!(mic_state("Mute: yes"), Some(false));
+    assert_eq!(mic_state("Mute: no"), Some(true));
 }

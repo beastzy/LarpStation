@@ -55,6 +55,12 @@ case "$mode" in
             esac
         fi
         unset DISPLAY WAYLAND_DISPLAY
+        # Wake socket-activated audio while the greeter hands over the seat.
+        # Only probe the server here. The native mixer owns volume and routing.
+        if [ -S "$XDG_RUNTIME_DIR/pulse/native" ] && [ -z "${SDL_AUDIO_DRIVER:-}${SDL_AUDIODRIVER:-}" ] &&
+            command -v pactl >/dev/null 2>&1; then
+            timeout -k 0.2s 3s pactl get-default-sink </dev/null >/dev/null 2>&1 &
+        fi
         backend=--tty-udev
         export CONSOLE_DE_WAYLAND_MODE=native
         ;;

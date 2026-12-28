@@ -423,6 +423,11 @@ impl LoginFade {
 }
 
 fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
+    let wait = native && pulse_session() && super::services::has_pactl();
+    run_mixer(root, receiver, native, wait);
+}
+
+fn run_mixer(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool, mut waiting: bool) {
     let sfx = root.join("assets/sfx");
     let mut theme = Track::open(&sfx.join("PS5_Home_Menu.mp3"));
     let effects: HashMap<_, _> = Cue::FILES
@@ -462,12 +467,16 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
         (track.info.sample_rate as usize / 8).max(1) * track.info.channels as usize
     });
     let mut samples = vec![0.0; chunk];
-    let mut next_device_attempt = Instant::now();
-    // Reuse the existing native session sink probe. Never wait indefinitely
-    // for pactl on minimal distributions or delay nested and explicit drivers.
-    let mut waiting = native && pulse_session();
+    let probe_started = Instant::now();
+    let mut next_device_attempt = probe_started;
+    let mut first_output = true;
+    let mut notice_after = None;
+    let mut deferred_notice: Option<Instant> = None;
+    let mut soften_start = false;
     if waiting {
-        next_device_attempt += Duration::from_millis(450);
+        // OutputReady normally arrives immediately. Give a cold session time
+        // to replace auto_null before letting SDL try its own fallback.
+        next_device_attempt += Duration::from_millis(3200);
     }
     let mut full_since = None;
     let mut reconnect = false;
@@ -507,6 +516,13 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
         } else {
             None
         };
+        let timeout = match deferred_notice {
+            Some(at) => {
+                let delay = at.saturating_duration_since(Instant::now());
+                Some(timeout.map_or(delay, |t| t.min(delay)))
+            }
+            None => timeout,
+        };
         let message = match timeout {
             Some(timeout) => match receiver.recv_timeout(timeout) {
                 Ok(message) => Some(message),
@@ -524,6 +540,8 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             Some(Message::CancelEntrance) => {
                 pending.retain(|(cue, _)| !matches!(cue, Cue::Home | Cue::Peripherals));
                 entrance = None;
+                deferred_notice = None;
+                notice_after = None;
             }
             Some(Message::OutputReady) => {
                 if waiting {
@@ -550,6 +568,8 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                     if volume == 0.0 {
                         pending.clear();
                         entrance = None;
+                        deferred_notice = None;
+                        notice_after = None;
                     }
                     for (cue, stream) in &streams {
                         stream.gain(effects[cue].gain * volume);
@@ -561,10 +581,19 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             }
             Some(Message::Cue(cue, requested_at)) => {
                 if effects_level > 0.0 {
+                    // Only the two login cues can outlive device discovery.
+                    // Never accumulate a backlog of navigation ticks.
+                    if device.is_none() {
+                        pending.retain(|(old, _)| matches!(old, Cue::Home | Cue::Peripherals) && *old != cue);
+                    }
                     pending.push((cue, requested_at));
                 }
             }
             None => (),
+        }
+        if let Some(at) = deferred_notice.filter(|at| Instant::now() >= *at) {
+            deferred_notice = None;
+            pending.push((Cue::Peripherals, at));
         }
         if device.is_none() && Instant::now() >= next_device_attempt {
             device = Device::open(attempts < 4 && pulse_session());
@@ -572,11 +601,12 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
             next_device_attempt =
                 Instant::now() + Duration::from_millis(if attempts < 4 { 100 } else { 750 });
             if let Some(device) = &device {
-                // Sink negotiation time is not a fade. Start from zero even
-                // when resuming the greeter track in the middle of a waveform.
-                level = 0.;
+                // Start at the requested gain, tapering the first PCM frames
+                // to avoid clicking on a mid-track greeter handoff.
+                level = requested;
+                soften_start = true;
                 last_step = Instant::now();
-                music = theme.as_ref().and_then(|track| Stream::new(&track.spec(), 0.));
+                music = theme.as_ref().and_then(|track| Stream::new(&track.spec(), 0.25 * level * balance));
                 if theme.is_some() && music.is_none() {
                     reconnect = true;
                     continue;
@@ -586,17 +616,30 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                         streams.insert(cue, stream);
                     }
                 }
-                tracing::debug!("Console DE audio mixer ready");
+                tracing::info!(elapsed_ms = probe_started.elapsed().as_millis(), waiting,
+                    "LarpStation audio mixer ready");
             }
         }
-        let Some(device) = &device else {
-            // Keep only the latest cue while the login audio service starts.
-            if pending.len() > 1 {
-                pending.drain(..pending.len() - 1);
+        let Some(device) = &device else { continue };
+        if first_output && native {
+            // Time spent without a speaker must not trim the attack or
+            // expire the entrance. Leave ordinary input timestamps alone.
+            let now = Instant::now();
+            for (cue, at) in &mut pending {
+                if *cue == Cue::Home {
+                    notice_after = Some(now + Duration::from_millis(1000));
+                }
+                if matches!(cue, Cue::Home | Cue::Peripherals) { *at = now; }
             }
-            continue;
-        };
+        }
+        first_output = false;
         for (cue, requested_at) in pending.drain(..) {
+            if cue == Cue::Peripherals {
+                if let Some(at) = notice_after.take().filter(|at| *at > Instant::now()) {
+                    deferred_notice = Some(at);
+                    continue;
+                }
+            }
             let late = requested_at.elapsed();
             if effects_level == 0.0 || late > cue.max_delay() {
                 continue;
@@ -704,6 +747,14 @@ fn run(root: PathBuf, receiver: mpsc::Receiver<Message>, native: bool) {
                     login_fade = None;
                 }
                 previews.mix(&mut samples[..read]);
+                if read > 0 && std::mem::take(&mut soften_start) {
+                    let fade = (track.info.sample_rate as usize / 100).max(1);
+                    for (i, frame) in samples[..read].chunks_exact_mut(track.info.channels as usize)
+                        .take(fade).enumerate()
+                    {
+                        for value in frame { *value *= i as f32 / fade as f32; }
+                    }
+                }
                 reconnect |= !music.append(&samples[..read]);
             }
         }
@@ -952,6 +1003,37 @@ mod tests {
 
     #[test]
     #[ignore = "requires an isolated SDL disk output"]
+    fn late_device_disk_mix() {
+        assert_eq!(std::env::var("SDL_AUDIO_DRIVER").as_deref(), Ok("disk"));
+        let output = PathBuf::from(std::env::var_os("SDL_AUDIO_DISK_OUTPUT_FILE").unwrap());
+        assert!(!output.exists());
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (sender, receiver) = mpsc::channel();
+        let worker = thread::spawn(move || run_mixer(path, receiver, true, true));
+        let audio = Audio { sender };
+        audio.mix(0., 1.);
+        audio.cue(Cue::Home);
+        thread::sleep(Duration::from_millis(1300));
+        audio.cue(Cue::Peripherals);
+        thread::sleep(Duration::from_millis(650));
+        assert!(!output.exists(), "played to a temporary sink");
+        audio.output_ready();
+        thread::sleep(Duration::from_millis(2300));
+        drop(audio);
+        worker.join().unwrap();
+        let raw = std::fs::read(output).unwrap();
+        let peak = |ms: usize, end: usize| raw[ms * 44100 * 4 / 1000..end * 44100 * 4 / 1000]
+            .chunks_exact(2).map(|v| i16::from_ne_bytes([v[0], v[1]]).unsigned_abs()).max().unwrap();
+        let home = peak(0, 800);
+        let popup = peak(1000, 1900);
+        eprintln!("Delayed output peaks: Home {home}, devices {popup}");
+        // Home has a long, quiet tail. Its peak alone in the second
+        // window is below 4000, so it must not pass as the popup.
+        assert!(home > 5000 && popup > 4200);
+    }
+
+    #[test]
+    #[ignore = "requires an isolated SDL disk output"]
     fn login_disk_mix() {
         assert_eq!(std::env::var("SDL_AUDIO_DRIVER").as_deref(), Ok("disk"));
         let output = PathBuf::from(std::env::var_os("SDL_AUDIO_DISK_OUTPUT_FILE").unwrap());
@@ -968,7 +1050,7 @@ mod tests {
         home.set_audio_active(true);
         let start = Instant::now();
         home.begin_greeter_entrance(start);
-        while start.elapsed() < Duration::from_millis(3600) {
+        while start.elapsed() < Duration::from_millis(4400) {
             home.advance_intro(Instant::now());
             thread::sleep(Duration::from_millis(8));
         }
@@ -977,9 +1059,10 @@ mod tests {
         let raw = std::fs::read(&output).unwrap();
         let samples: Vec<_> = raw.chunks_exact(2).map(|v| i16::from_ne_bytes([v[0], v[1]]).unsigned_abs()).collect();
         // SDL's disk driver defaults to stereo signed 16-bit PCM at 44.1 kHz.
-        assert!(samples.len() > 3 * 44100 * 2);
+        // Check music alone after both effects have finished, too.
+        assert!(samples.len() > 4 * 44100 * 2);
         assert!(samples.iter().all(|v| *v < 32767));
-        for chunk in samples.chunks_exact(2 * 4410).skip(2) {
+        for chunk in samples.chunks_exact(2 * 4410) {
             assert!(chunk.iter().any(|v| *v > 32), "silent 100 ms in login mix");
         }
     }

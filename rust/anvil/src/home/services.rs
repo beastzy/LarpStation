@@ -159,6 +159,11 @@ fn set_output_level(percent: u16) -> Option<()> {
     Some(())
 }
 
+pub(super) fn has_pactl() -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pactl").is_file()))
+}
+
 fn reset_output_level() -> Option<()> {
     // Pulse can briefly expose a dummy output before the real device is ready.
     let sink = command("pactl", &["get-default-sink"])?;
@@ -380,15 +385,15 @@ fn watch(
     audio: Option<super::audio::Audio>,
 ) {
     // Don't make the first sound wait for D-Bus or media player discovery.
-    let mut reset_attempts = if !reset_volume {
+    let mut reset_attempts = if !reset_volume || !has_pactl() {
         0
     } else if reset_output_level().is_some() {
         if let Some(audio) = &audio { audio.output_ready(); }
         0
     } else {
-        10
+        36
     };
-    let mut reset_at = Instant::now() + Duration::from_millis(150);
+    let mut reset_at = Instant::now() + Duration::from_millis(60);
     let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok();
     let (art, jobs) = mpsc::channel();
     let sender = updates.clone();
@@ -424,11 +429,13 @@ fn watch(
         let mut opened = false;
         let mut devices = request.is_none();
         for request in request.into_iter().chain(requests.try_iter().take(16)) {
-            if matches!(
+            if reset_attempts > 0 && matches!(
                 &request,
                 Request::OutputKey(_) | Request::Volume(Audio::Output, _, _) | Request::Mute(Audio::Output, _)
             ) {
+                // Manual control supersedes the startup reset, including its mixer gate.
                 reset_attempts = 0;
+                if let Some(audio) = &audio { audio.output_ready(); }
             }
             devices |= matches!(request, Request::Watch(true) | Request::Select(..)
                 | Request::Volume(..) | Request::Mute(..) | Request::OutputKey(_));
@@ -462,7 +469,7 @@ fn watch(
                 }
                 reset_attempts = 0;
             }
-            reset_at = Instant::now() + Duration::from_millis(if reset_attempts > 6 { 150 } else { 750 });
+            reset_at = Instant::now() + Duration::from_millis(if reset_attempts > 6 { 80 } else { 500 });
         }
         if !active && !refresh && pending_playlist.is_none() { continue; }
         let (current, spotify) = bus.as_ref().and_then(spotify::read)
