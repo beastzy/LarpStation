@@ -96,6 +96,7 @@ pub(super) struct Scene {
     hub_shade: Option<Layer>,
     hub_recent: Option<Layer>,
     showcase_clock: Option<Layer>,
+    showcase_slides: [Option<Layer>; 2],
     current_tile: Option<PresentedTile>,
     outgoing_tile: Option<PresentedTile>,
     last_blend: f64,
@@ -1163,6 +1164,21 @@ impl Scene {
             if blend == 0.0 {
                 return elements;
             }
+        }
+        // Layers are front to back. Keep the real Home wallpaper underneath
+        // until the first favorite has loaded, and through the wake transition.
+        if hub.clock > 0. {
+            for (slot, start, surface, alpha) in home.showcase_slides(now) {
+                output.add(
+                    &mut elements, renderer, &mut self.showcase_slides[slot], whole,
+                    output.backdrop_divisor(Some(surface)), true,
+                    Revision { state: 0, frame: Some(start), detail: 0 },
+                    hub.clock * alpha, 0.,
+                    |cr| home.paint_welcome_backdrop(cr, layout, Some(surface)),
+                );
+            }
+        } else {
+            self.showcase_slides = [None, None];
         }
         let backdrop = if home.uses_library_backdrop() {
             self.render_library_backdrop(home, renderer, &mut elements, output, layout, whole);

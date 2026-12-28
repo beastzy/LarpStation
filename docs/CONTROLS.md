@@ -16,7 +16,7 @@ across it. Down returns to the active page.
 | --- | --- |
 | L | Open the game or app library |
 | F2 | Open Settings |
-| F3 | Search games, apps or captures |
+| F3 | Search games, apps, settings or captures |
 | Menu or right-click | Show options for the selected tile |
 | F7 | Save a screenshot to `state/screenshots/` |
 | Print Screen | Open Create |
@@ -72,7 +72,9 @@ catalog. Back returns focus to the carousel.
 Inside either Library, use RB and LB or Tab and Shift+Tab to switch between
 Installed and Favorites. Game Library also has a Collections tab. To browse
 another collection, move Up from the first row to the sort button, then
-Right to the collection name. Press Select to cycle through your collections.
+Right to the collection name. Press Select to open the collection list.
+Choose a name to jump straight to its games. Back keeps the current
+collection and selection.
 Move Up from the sort button to focus the tabs.
 
 Square, X or F8 cycles the sort order. Press Left from the first column to reach the sort button beside the grid.
@@ -236,12 +238,31 @@ a larger view, or a recording for fullscreen playback. In the Create menu’s
 gallery, Left/Right browses captures and Select plays a video. Mouse clicks
 on the left/right edges also browse.
 
+### Favorites and Welcome wallpapers
+
 In the full Media Gallery, use the shoulder buttons or Tab and Shift+Tab
-to filter by screenshots or recordings. In Search, the same keys switch
-between Games, Apps, and Captures. Search captures by game, filename or
-type. Words can appear in any order. Back from a screenshot returns to
-the same search result. Search remembers your query, tab and position in
-each tab for the session. Use Square, X, F8, Delete or Clear to start over.
+to switch between All, Screenshots, Recordings and Favorites. Press the
+left face button (Square or X on most pads) or F8 to add or remove the
+highlighted item. A heart marks each favorite.
+
+Select a screenshot, choose **Use on Welcome**, then check the full-screen
+crop and choose **Apply**. Back cancels the preview. Reopen that screenshot
+and choose **Reset background** to restore Midnight. Your screenshots stay
+in place. The wallpaper uses the original file and falls back to Black Wave
+if the file goes missing. Back from the screenshot returns to the same
+capture, even when a new capture arrived during preview.
+
+### Search
+
+Press F3 or select the magnifying glass. Switch between Games, Apps,
+Settings and Captures with the shoulder buttons or Tab and Shift+Tab.
+Search Settings for a category, option or common term such as “wifi”,
+“volume” or “wallpaper”. Selecting a result highlights the setting.
+Press Select again to use it or Back to return to the results.
+
+Search captures by game, filename or type. Words can appear in any order.
+Back from a screenshot returns to the same search result. Search remembers
+your query and the position in each tab for the session. Use Square, X, F8, Delete or Clear to start over.
 Press Up from the top row of results to focus the search field. Select it
 to open the on-screen keyboard, or click the field. Options or Menu also
 opens it directly. Type with a physical keyboard at any time in Search.
@@ -281,7 +302,10 @@ The current renderer outputs SDR. HDR output is still pending.
 
 Select the first Games tile or press W to see the preview. Press Down or
 Select to enter Welcome Hub. Back from the cards restores the carousel.
-The Hub remembers the last card during the session.
+The Hub remembers the last card during the session. Welcome and Gallery
+hints follow keyboard or controller input. Sony and Nintendo controllers
+use their own button labels. Other controllers use Xbox-style labels.
+Swapping Confirm and Back also swaps the controller hints.
 
 | Controller | Keyboard | Action |
 | --- | --- | --- |
@@ -296,18 +320,26 @@ The Hub remembers the last card during the session.
 
 The toolbar has Edit widgets, Layouts, Background and Customize Hub.
 Choose Background and press Confirm to cycle through Midnight, Blue,
-Ember and Black Wave. Black Wave uses the same wallpaper as App Library.
-The selection is saved immediately. Back returns to Welcome Hub.
+Ember and Black Wave. Gallery becomes available after you apply a screenshot.
+Black Wave uses the same wallpaper as App Library. The selection is saved
+immediately. Back returns to Welcome Hub.
 
-Preview Standard, Play or Media with Left and Right, then confirm or
-cancel. Each pair shares three rows. Resizing one widget adjusts its
-partner. Game Library stays at the end of the full layout.
+In Layouts, preview Standard, Play, Media or Quiet with Left and Right,
+then confirm or cancel. Quiet shows Recently Played, Steam Achievements
+and Customize Hub. Switching away restores your prior widget visibility
+unless you changed the visible widgets in Quiet. Each pair shares three
+rows. Resizing one widget adjusts its partner. Game Library stays at the end of the full layout.
 
 Showcase fades the widgets away and leaves the wallpaper and clock.
 It starts manually by default. In Customize Hub, choose 1, 5 or 10
 minutes to enable idle entry while inside Welcome. Recording and replay
 buffering prevent entry. Press a navigation button or move the mouse
 to return to the previous selection. Showcase does not lock the session.
+
+To cycle favorite screenshots, open **Customize Hub → Showcase slideshow**
+and select **Favorites**. This starts off. Only Showcase rotates photos,
+roughly every five seconds. Recordings stay in the album. Reduced Motion
+skips the crossfade. Waking restores your regular wallpaper and selection.
 
 Recently Played uses the latest playtime entry from the local Steam account
 and opens the Game Hub for an installed title. Steam Downloads shows pending

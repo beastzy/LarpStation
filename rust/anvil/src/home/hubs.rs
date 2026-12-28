@@ -1,6 +1,7 @@
 //! Controller-operated game, media, display, and welcome pages.
 mod activities;
 mod goals;
+mod gallery;
 mod welcome;
 use super::{
     bounded, image, Cue,
@@ -29,9 +30,11 @@ enum View {
     Achievements(Entry),
     Collections(Option<Entry>),
     Collection(String),
+    PickCollection,
     Name(Entry),
     Gallery(Option<String>),
     Image(Media),
+    Wallpaper(Media),
     Customize,
     Displays,
     Modes(Display),
@@ -49,14 +52,16 @@ enum Request {
 type SteamHistory = std::sync::Arc<[(String, u64)]>;
 
 // Indices are persisted in hubs.conf. Keep the original three choices in order.
-const BACKGROUNDS: [&str; 4] = ["Midnight", "Blue", "Ember", "Black Wave"];
+const BACKGROUNDS: [&str; 5] = ["Midnight", "Blue", "Ember", "Black Wave", "Gallery"];
 const BLACK_WAVE: u8 = 3;
+const GALLERY_THEME: u8 = 4;
 
 #[derive(Debug, Default)]
 pub(super) struct Hubs {
     stack: Vec<(View, usize)>,
     from_search: bool,
     gallery_filter: usize,
+    album: gallery::Album,
     row: usize,
     entered: Option<std::time::Instant>,
     pub(super) collections: BTreeMap<String, BTreeSet<String>>,
@@ -111,6 +116,10 @@ impl Hubs {
                     let last = if *key == "welcome" { 2 } else { BACKGROUNDS.len() as u8 - 1 };
                     hubs.theme = theme.parse::<u8>().unwrap_or(0).min(last);
                 }
+                ["before-quiet", mask] if hubs.widgets == welcome::QUIET_WIDGETS => {
+                    hubs.welcome.before_quiet = mask.parse::<u8>().ok().filter(|&n| n <= 31);
+                }
+                ["album", json] => hubs.album = gallery::Album::load(root, json),
                 ["welcome-grid", order, split] => {
                     hubs.welcome.grid = welcome::Grid::parse(order, split).unwrap_or_default();
                 }
@@ -141,8 +150,15 @@ impl Hubs {
                 _ => (),
             }
         }
+        if hubs.theme == GALLERY_THEME && hubs.album.background.is_none() {
+            hubs.theme = BLACK_WAVE;
+        }
         hubs
     }
+    pub(super) fn is_gallery_wallpaper(&self, path: &std::path::Path) -> bool {
+        self.theme == GALLERY_THEME && self.album.background.as_deref() == Some(path)
+    }
+
     pub(super) fn theme_game(&self) -> Option<&Entry> {
         match self.view()? {
             View::Game(game) | View::Achievements(game) => Some(game),
@@ -162,6 +178,7 @@ impl Hubs {
         self.media(group).filter(|item| match self.gallery_filter {
             1 => !item.video,
             2 => item.video,
+            3 => self.album.favorites.contains(&item.path),
             _ => true,
         })
     }
@@ -169,6 +186,10 @@ impl Hubs {
         use std::fmt::Write;
         let mut text = format!("welcome-v2\t1\t{}\t{}\n", self.widgets, self.theme);
         text.push_str(&self.welcome.grid.encode());
+        if let Some(mask) = self.welcome.before_quiet {
+            let _ = writeln!(text, "before-quiet\t{mask}");
+        }
+        let _ = writeln!(text, "album\t{}", self.album.encode(root));
         let _ = writeln!(text, "showcase-idle\t{}", self.welcome.idle);
         for (name, ids) in &self.collections {
             let _ = write!(text, "collection\t{name}");
@@ -590,6 +611,13 @@ impl Home {
         self.refresh_welcome();
         self.open_hub(View::Game(entry));
     }
+    pub(super) fn pick_collection(&mut self, current: usize) {
+        if !self.hubs.collections.is_empty() {
+            self.open_hub(View::PickCollection);
+            self.hubs.row = current.min(self.hubs.collections.len() - 1);
+        }
+    }
+
     pub(super) fn open_collections(&mut self) {
         self.open_hub(View::Collections(None));
     }
@@ -702,6 +730,15 @@ impl Home {
             .iter()
             .find(|item| !item.video)
             .map(|item| item.path.clone());
+        if let Some(path) = &self.hubs.album.background {
+            if !media.iter().any(|item| &item.path == path) {
+                self.art.remove(path);
+                self.hubs.album.background = None;
+                if self.hubs.theme == GALLERY_THEME {
+                    self.hubs.theme = BLACK_WAVE;
+                }
+            }
+        }
         self.hubs.media = media;
         self.invalidate_activities();
         if search_active {
@@ -759,8 +796,17 @@ impl Home {
     }
     fn hub_back(&mut self) {
         self.hubs.entered = Some(std::time::Instant::now());
-        if let Some((_, row)) = self.hubs.stack.pop() {
+        self.notice = None;
+        if let Some((view, row)) = self.hubs.stack.pop() {
             self.hubs.row = row;
+            // A new capture may have arrived, or the image may have left Favorites.
+            if let (View::Image(item), Some(View::Gallery(group))) = (view, self.hubs.view()) {
+                let group = group.as_deref();
+                let restored = self.hubs.filtered_media(group)
+                    .position(|m| m.path == item.path)
+                    .unwrap_or_else(|| row.min(self.hubs.filtered_media(group).count().saturating_sub(1)));
+                self.hubs.row = restored;
+            }
         }
         if self.hubs.stack.is_empty() {
             self.overlay = if std::mem::take(&mut self.hubs.from_search) { Overlay::Search } else { Overlay::None };
@@ -999,6 +1045,9 @@ impl Home {
                     } else { "Park and mute" }.into(),
                 ),
             ],
+            View::PickCollection => self.hubs.collections.iter().map(|(name, ids)| {
+                (name.clone(), if ids.len() == 1 { "1 game".into() } else { format!("{} games", ids.len()) })
+            }).collect(),
             View::Collections(entry) => {
                 let mut rows: Vec<_> = self
                     .hubs
@@ -1048,6 +1097,10 @@ impl Home {
                     "Showcase after inactivity".into(),
                     ["Off", "1 minute", "5 minutes", "10 minutes"][self.hubs.welcome.idle].into(),
                 )))
+                .chain(std::iter::once((
+                    "Showcase slideshow".into(),
+                    if self.hubs.album.slideshow { "Favorites" } else { "Off" }.into(),
+                )))
                 .collect(),
             View::Displays => self
                 .hubs
@@ -1078,7 +1131,7 @@ impl Home {
                 rows
             }
             View::Confirm(_) => vec![option("Keep Changes"), option("Restore Previous Mode")],
-            View::Achievements(_) | View::Name(_) | View::Image(_) => Vec::new(),
+            View::Achievements(_) | View::Name(_) | View::Image(_) | View::Wallpaper(_) => Vec::new(),
         }
     }
     pub(super) fn press_hubs(&mut self, sym: Keysym) -> HomeAction {
@@ -1108,8 +1161,20 @@ impl Home {
             }
             return HomeAction::None;
         }
+        if let View::Image(item) | View::Wallpaper(item) = &view {
+            self.press_image(item, matches!(view, View::Wallpaper(_)), sym);
+            return HomeAction::None;
+        }
         let count = self.row_count(&view);
-        if matches!(view, View::Gallery(_)) {
+        if let View::Gallery(group) = &view {
+            if sym == Keysym::F8 {
+                let item = self.hubs.filtered_media(group.as_deref()).nth(self.hubs.row).cloned();
+                if let Some(item) = item {
+                    self.toggle_capture_favorite(&item);
+                    self.hubs.row = self.hubs.row.min(self.row_count(&view).saturating_sub(1));
+                }
+                return HomeAction::None;
+            }
             if matches!(sym, Keysym::Tab | Keysym::ISO_Left_Tab) {
                 self.hubs.gallery_filter = super::wrap(self.hubs.gallery_filter,
                     if sym == Keysym::Tab { 1 } else { -1 }, MEDIA_FILTERS.len());
@@ -1181,6 +1246,10 @@ impl Home {
                     }
                 }
             },
+            View::PickCollection => {
+                self.hub_back();
+                self.choose_library_collection(row);
+            }
             View::Collections(entry) => {
                 if let Some(name) = self.hubs.collections.keys().nth(row).cloned() {
                     if let Some(entry) = entry {
@@ -1219,19 +1288,32 @@ impl Home {
                 }
             }
             View::Customize => {
+                if row == WIDGETS.len() + 2 {
+                    self.hubs.album.slideshow ^= true;
+                    if !self.save_hubs() {
+                        self.hubs.album.slideshow ^= true;
+                    } else {
+                        self.cue(if self.hubs.album.slideshow { Cue::CheckOn } else { Cue::CheckOff });
+                    }
+                    return HomeAction::None;
+                }
                 if row == WIDGETS.len() + 1 {
                     let old = self.hubs.welcome.idle;
                     self.hubs.welcome.idle = (old + 1) % welcome::IDLE.len();
                     if !self.save_hubs() { self.hubs.welcome.idle = old; }
                     return HomeAction::None;
                 }
+                let before = self.hubs.welcome.before_quiet;
                 let old = (self.hubs.widgets, self.hubs.theme);
                 if row < WIDGETS.len() {
+                    self.hubs.welcome.before_quiet = None;
                     self.hubs.widgets ^= 1 << row;
                 } else {
-                    self.hubs.theme = (self.hubs.theme + 1) % BACKGROUNDS.len() as u8;
+                    let count = GALLERY_THEME + u8::from(self.hubs.album.background.is_some());
+                    self.hubs.theme = (self.hubs.theme + 1) % count;
                 }
                 if !self.save_hubs() {
+                    self.hubs.welcome.before_quiet = before;
                     (self.hubs.widgets, self.hubs.theme) = old;
                 } else if (self.hubs.widgets, self.hubs.theme) != old {
                     if row < WIDGETS.len() {
@@ -1262,7 +1344,7 @@ impl Home {
                 }
             }
             View::Confirm(_) => return HomeAction::FinishDisplay(row == 0),
-            View::Name(_) | View::Image(_) => (),
+            View::Name(_) | View::Image(_) | View::Wallpaper(_) => (),
         }
         self.changed();
         HomeAction::None
@@ -1280,8 +1362,15 @@ impl Home {
         if Rect(65.0, 35.0, 115.0, 55.0).contains(x, y) {
             return self.press_hubs(Keysym::Escape);
         }
+        if matches!(view, View::Image(_) | View::Wallpaper(_)) {
+            self.click_image(x, y);
+            return HomeAction::None;
+        }
         let count = self.row_count(&view);
         if matches!(view, View::Gallery(_)) {
+            if count > 0 && FAVORITE_ACTION.contains(x, y) {
+                return self.press_hubs(Keysym::F8);
+            }
             if let Some(index) = (0..MEDIA_FILTERS.len()).find(|&i| filter_tab(i).contains(x, y)) {
                 self.hubs.gallery_filter = index;
                 self.hubs.row = 0;
@@ -1311,11 +1400,20 @@ impl Home {
         let Some(view) = self.hubs.view().cloned() else {
             return Ok(());
         };
+        if let View::Image(item) | View::Wallpaper(item) = &view {
+            return self.paint_image(cr, layout, item, matches!(view, View::Wallpaper(_)));
+        }
         match &view {
             View::Customize if self.welcome_uses_wave() => {
                 Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
             }
-            View::Achievements(_) | View::Gallery(_) | View::Collections(_) | View::Collection(_) => {
+            View::Customize if self.hubs.theme == GALLERY_THEME => {
+                let wallpaper = self.welcome_wallpaper();
+                self.paint_welcome_backdrop(cr, layout, wallpaper.as_ref())?;
+                cr.set_source_rgba(0., 0., 0., 0.68);
+                cr.paint()?;
+            }
+            View::Achievements(_) | View::Gallery(_) | View::Collections(_) | View::Collection(_) | View::PickCollection => {
                 Self::paint_library_background(cr, layout, self.library_background().as_ref())?;
             }
             View::Game(entry) => {
@@ -1354,6 +1452,7 @@ impl Home {
                 self.paint_goals(cr, entry)?;
                 return cr.restore();
             }
+            View::PickCollection => ("Choose a collection".into(), "Game Library".into()),
             View::Collections(_) => ("Collections".into(), "Choose a collection".into()),
             View::Collection(name) => (name.clone(), "Installed games".into()),
             View::Name(_) => (
@@ -1361,7 +1460,7 @@ impl Home {
                 "Choose Save on the keyboard to finish".into(),
             ),
             View::Gallery(_) => ("Media Gallery".into(), "Screenshots and recordings".into()),
-            View::Image(item) => ("Screenshot".into(), self.media_label(item)),
+            View::Image(_) | View::Wallpaper(_) => unreachable!(),
             View::Customize => (
                 "Customize Welcome Hub".into(),
                 "Select widgets and background".into(),
@@ -1391,27 +1490,36 @@ impl Home {
             if count == 0 {
                 cr.set_source_rgb(0.72, 0.74, 0.77);
                 paint_gallery_icon(cr, 640., 346., 72.)?;
-                label(cr, "No captures yet", (640., 431.), 25., 350, WHITE, Align::Center);
+                label(cr, if self.hubs.gallery_filter == 3 { "No favorites yet" } else { "No captures yet" }, (640., 431.), 25., 350, WHITE, Align::Center);
             } else {
                 let status = format!("Newest first     {} / {count}", active + 1);
                 label(cr, &status, (1168., 200.), 17., 400, GREY, Align::Right);
             }
             let items: Vec<_> = self.hubs.filtered_media(group.as_deref()).skip(first).take(6).cloned().collect();
+            if let Some(selected) = items.get(active - first) {
+                let action = if self.hubs.album.favorites.contains(&selected.path) {
+                    "Remove from Favorites"
+                } else {
+                    "Add to Favorites"
+                };
+                let key = self.prompts().west;
+                let Rect(x, y, w, h) = FAVORITE_ACTION;
+                paint_hub_panel(cr, FAVORITE_ACTION, h / 2.)?;
+                label(cr, &format!("{key}    {action}"), (x + w / 2., y + 26.), 16., 450, WHITE, Align::Center);
+            }
             for (i, item) in items.iter().enumerate() {
                 let title = self.media_label(item);
                 let title = if item.video { format!("▶  {title}") } else { title };
-                self.paint_thumbnail(cr, gallery_cell(i), item.preview().as_deref(), &title, active == first + i)?;
+                let cell = gallery_cell(i);
+                self.paint_thumbnail(cr, cell, item.preview().as_deref(), &title, active == first + i)?;
+                if self.hubs.album.favorites.contains(&item.path) {
+                    gallery::favorite_badge(cr, cell)?;
+                }
             }
             return cr.restore();
         }
         clip_label(cr, &title, Rect(72.0, 108.0, 1136.0, 65.0), 43.0, WHITE)?;
         label(cr, &subtitle, (72.0, 198.0), 21.0, 400, GREY, Align::Left);
-        if let View::Image(item) = &view {
-            if let Some(art) = self.art(&item.path) {
-                image(cr, &art, (72.0, 218.0, 1136.0, 460.0), false)?;
-            }
-            return cr.restore();
-        }
         if matches!(view, View::Name(_)) {
             let query = self.query_with_caret();
             pill(
@@ -1442,6 +1550,15 @@ impl Home {
                     icon,
                 )?;
             }
+            if matches!(view, View::Customize) && active == WIDGETS.len() + 2 {
+                let count = self.favorite_screenshots().count();
+                let hint = match count {
+                    0 => "Add screenshots to Favorites in Media Gallery.".into(),
+                    1 => "Show your favorite screenshot in Showcase.".into(),
+                    _ => format!("Cycle through {count} favorite screenshots in Showcase."),
+                };
+                label(cr, &hint, (72., 679.), 20., 400, GREY, Align::Left);
+            }
             if matches!(view, View::Game(_)) && active == 5 {
                 label(cr, "Parking can disconnect online games. Keeping a game running uses more power.",
                     (72., 621.), 20., 400, GREY, Align::Left);
@@ -1465,10 +1582,11 @@ impl Home {
         cr.restore()
     }
 }
-const MEDIA_FILTERS: [&str; 3] = ["All", "Screenshots", "Recordings"];
+const FAVORITE_ACTION: Rect = Rect(112., 169., 255., 41.);
+const MEDIA_FILTERS: [&str; 4] = ["All", "Screenshots", "Recordings", "Favorites"];
 
 fn filter_tab(index: usize) -> Rect {
-    let (x, w) = [(102., 78.), (180., 175.), (355., 161.)][index];
+    let (x, w) = [(102., 78.), (180., 175.), (355., 161.), (516., 150.)][index];
     Rect(x, 106., w, 52.)
 }
 
@@ -1621,7 +1739,7 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn root() -> PathBuf {
+    pub(super) fn root() -> PathBuf {
         let root = std::env::temp_dir().join(format!(
             "ps5-wc-hubs-{}-{}",
             std::process::id(),
@@ -1654,7 +1772,7 @@ mod tests {
         assert!(matches!(home.activate(), HomeAction::PlayCapture(_)));
         home.press_inner(Keysym::Escape);
         home.open_gallery();
-        for (count, video) in [(1, false), (1, true), (2, false)] {
+        for (count, video) in [(1, false), (1, true), (0, false), (2, false)] {
             home.press_inner(Keysym::Tab);
             assert_eq!(home.row_count(&View::Gallery(None)), count);
             if count == 1 {
@@ -2133,7 +2251,7 @@ impl Home {
     }
 
     fn welcome_cards(&self) -> impl Iterator<Item = WelcomeCard> + '_ {
-        self.hubs.welcome.layout(self.hubs.widgets).cards(self.hubs.widgets)
+        self.hubs.welcome.layout(self.welcome_mask()).cards(self.welcome_mask())
     }
 
     pub(super) fn press_welcome(&mut self, sym: Keysym) -> Option<HomeAction> {
@@ -2187,7 +2305,7 @@ impl Home {
     }
 
     pub(super) fn welcome_theme(&self) -> u64 {
-        u64::from(self.hubs.theme)
+        u64::from(self.hubs.theme) | (self.hubs.album.revision << 8)
     }
 
     pub(super) fn paint_welcome_tile(&self, cr: &Context, rect: Rect) -> Result<(), cairo::Error> {
@@ -2233,13 +2351,15 @@ impl Home {
     }
 
     pub(super) fn welcome_uses_wave(&self) -> bool {
-        self.hubs.theme == BLACK_WAVE
+        self.hubs.theme == BLACK_WAVE || (self.hubs.theme == GALLERY_THEME &&
+            self.hubs.album.background.as_ref().is_none_or(|path| matches!(self.art.get(path), Some(None))))
     }
 
     pub(super) fn welcome_wallpaper_path(&self) -> Option<PathBuf> {
+        if self.welcome_uses_wave() { return Some(self.asset(super::library::LIBRARY_WAVE)); }
         match self.hubs.theme {
             0 => Some(self.hubs.wallpaper.clone()),
-            BLACK_WAVE => Some(self.asset(super::library::LIBRARY_WAVE)),
+            GALLERY_THEME => self.hubs.album.background.clone(),
             _ => None,
         }
     }
@@ -2344,14 +2464,14 @@ impl Home {
 
     pub(super) fn welcome_library_rect(&self, layout: Layout) -> Option<Rect> {
         let count = self.welcome_cards().count();
-        (count > LIBRARY_CARD).then(|| self.hubs.welcome.layout(self.hubs.widgets).rect(layout, LIBRARY_CARD, count))
+        (count > LIBRARY_CARD).then(|| self.hubs.welcome.layout(self.welcome_mask()).rect(layout, LIBRARY_CARD, count))
     }
 
     pub(super) fn welcome_bounds(&self, layout: Layout) -> Rect {
         let count = self.welcome_cards().count().min(LIBRARY_CARD);
-        let Rect(x, y, _, _) = self.hubs.welcome.layout(self.hubs.widgets).rect(layout, 0, count);
+        let Rect(x, y, _, _) = self.hubs.welcome.layout(self.welcome_mask()).rect(layout, 0, count);
         let (right, bottom) = (0..count).fold((x, y), |(right, bottom), index| {
-            let Rect(left, top, w, h) = self.hubs.welcome.layout(self.hubs.widgets).rect(layout, index, count);
+            let Rect(left, top, w, h) = self.hubs.welcome.layout(self.welcome_mask()).rect(layout, index, count);
             (right.max(left + w), bottom.max(top + h))
         });
         Rect(x, y, right - x, bottom - y)
@@ -2361,7 +2481,7 @@ impl Home {
         if self.welcome_toolbar_active() { return None; }
         let index = self.hubs.welcome_focus?;
         let count = self.welcome_cards().count();
-        (index < count).then(|| (index, self.hubs.welcome.layout(self.hubs.widgets).rect(layout, index, count)))
+        (index < count).then(|| (index, self.hubs.welcome.layout(self.welcome_mask()).rect(layout, index, count)))
     }
 
     pub(super) fn paint_welcome_focus(&self, cr: &Context, rect: Rect) -> Result<(), cairo::Error> {
@@ -2380,7 +2500,7 @@ impl Home {
     pub(super) fn welcome_content(&self) -> WelcomeContent {
         let game = self.welcome_achievement_game();
         WelcomeContent {
-            grid: self.hubs.welcome.layout(self.hubs.widgets),
+            grid: self.hubs.welcome.layout(self.welcome_mask()),
             cards: self.welcome_cards().collect(),
             recent: self.hubs.recent.first().map(|(id, minutes)| {
                 let entry = self.library.games.iter().find(|entry| &entry.id == id);

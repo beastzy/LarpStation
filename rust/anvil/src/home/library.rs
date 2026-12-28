@@ -333,10 +333,14 @@ impl Home {
         self.refresh_library_view();
     }
 
-    fn next_collection(&mut self) {
-        self.library.collection = super::wrap(self.library.collection, 1, self.hubs.collections.len());
-        self.library.pages[0].selected[2] = None;
-        self.refresh_library_view();
+    pub(super) fn choose_library_collection(&mut self, row: usize) {
+        if self.library.collection != row {
+            self.library.collection = row;
+            self.library.pages[0].selected[2] = None;
+            self.refresh_library_view();
+        }
+        self.library.focus = if self.library.order.is_empty() { Focus::Collection } else { Focus::Grid };
+        self.changed();
     }
 
     fn select_library(&mut self, index: usize) {
@@ -433,7 +437,7 @@ impl Home {
             }
             (Focus::Grid, Keysym::Left) if selected % COLUMNS == 0 => self.library.focus = Focus::Sort,
             (Focus::Sort, _) if confirm => self.cycle_library_sort(),
-            (Focus::Collection, _) if confirm => self.next_collection(),
+            (Focus::Collection, _) if confirm => self.pick_collection(self.library.collection),
             (Focus::Grid, Keysym::Up) if selected < COLUMNS => self.library.focus = Focus::Sort,
             (Focus::Grid, _) | (_, Keysym::F6) => return self.press_library_grid(sym),
             _ if confirm || matches!(sym, Keysym::Down | Keysym::Escape) => {
@@ -498,7 +502,7 @@ impl Home {
             return HomeAction::None;
         }
         if tab == 2 && grid.collection().contains(x, y) {
-            self.next_collection();
+            self.pick_collection(self.library.collection);
             return HomeAction::None;
         }
         if y < grid.top {
@@ -628,7 +632,7 @@ impl Home {
             super::native::short_label(cr, name.map_or("No collections", String::as_str),
                 (x + 18., baseline), w - 90., 38. * scale, 400);
             if self.hubs.collections.len() > 1 {
-                label(cr, "›", (x + w - 36., baseline), 44. * scale, 400, white, Align::Center);
+                label(cr, "⌄", (x + w - 36., baseline), 44. * scale, 400, white, Align::Center);
             }
         }
         if focused(Focus::Sort) || browse.sort != 0 {
@@ -957,6 +961,13 @@ mod tests {
         for key in [Keysym::Up, Keysym::Right, Keysym::Return, Keysym::Down] {
             home.press_inner(key);
         }
+        assert_eq!(home.overlay, Overlay::Hubs);
+        home.press_inner(Keysym::Escape);
+        assert_eq!(home.library_entry(0).unwrap().id, "34");
+        for key in [Keysym::Return, Keysym::Down, Keysym::Return] {
+            home.press_inner(key);
+        }
+        assert_eq!(home.overlay, Overlay::None);
         assert!(matches!(home.press_inner(Keysym::Return), HomeAction::LaunchGame { id, .. } if id == "1"));
         home.press_inner(Keysym::Tab);
         assert_eq!(home.library.selected, 18);

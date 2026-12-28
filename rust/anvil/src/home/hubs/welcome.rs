@@ -2,6 +2,7 @@
 //! Only the draft is mutated while editing. The persistent layout is per user.
 use super::*;
 use std::time::Instant;
+mod slideshow;
 use WelcomeCard::*;
 
 const IDS: [WelcomeCard; 6] = [Controller, Achievements, Downloads, Captures, Recent, Customize];
@@ -111,6 +112,7 @@ impl Grid {
 struct Edit {
     before: WelcomeCard,
     draft: Grid,
+    mask: u8,
     held: bool,
     preset: Option<usize>,
 }
@@ -118,6 +120,7 @@ struct Edit {
 #[derive(Debug, Default)]
 pub(super) struct Welcome {
     pub(super) grid: Grid,
+    pub(super) before_quiet: Option<u8>,
     pub(super) idle: usize,
     last_input: Option<Instant>,
     last_card: Option<WelcomeCard>,
@@ -125,6 +128,7 @@ pub(super) struct Welcome {
     edit: Option<Edit>,
     entry: Option<(Instant, f64)>,
     showcase: bool,
+    slides: slideshow::Slides,
     fade: Option<(Instant, f64)>,
 }
 
@@ -138,6 +142,7 @@ impl Welcome {
         let discarded = self.edit.take().is_some();
         *self = Self {
             grid: self.grid,
+            before_quiet: self.before_quiet,
             idle: self.idle,
             last_card: self.last_card,
             ..Self::default()
@@ -232,6 +237,7 @@ impl Home {
         hub.showcase = enable;
         hub.fade = (!self.reduced_motion).then_some((now, from));
         hub.last_input = Some(now);
+        if enable { self.start_slides(); }
         self.changed();
     }
 
@@ -253,9 +259,14 @@ impl Home {
             }
             return;
         }
+        if hub.showcase {
+            self.advance_slides(now);
+            return;
+        }
+        // Retain slides only through the fade back to Welcome.
+        hub.slides = slideshow::Slides::default();
         let delay = IDLE[hub.idle];
         if delay != 0
-            && !hub.showcase
             && hub
                 .last_input
                 .is_some_and(|at| now.saturating_duration_since(at).as_secs() >= delay)
@@ -278,11 +289,15 @@ impl Home {
 
     pub(super) fn welcome_moving(&self, now: Instant) -> bool {
         let hub = &self.hubs.welcome;
-        hub.entry
+        (!self.reduced_motion && hub.slides.fading(now)) || hub.entry
             .is_some_and(|(at, _)| now.saturating_duration_since(at).as_secs_f64() < 0.38)
             || hub.fade.is_some_and(|(at, _)| {
                 now.saturating_duration_since(at).as_secs_f64() < if hub.showcase { 1.36 } else { 0.34 }
             })
+    }
+
+    pub(super) fn welcome_mask(&self) -> u8 {
+        self.hubs.welcome.edit.as_ref().map_or(self.hubs.widgets, |edit| edit.mask)
     }
 
     fn start_edit(&mut self, preset: bool) {
@@ -290,7 +305,8 @@ impl Home {
         let before = self.welcome_cards().nth(index).unwrap_or(Customize);
         self.hubs.welcome.edit = Some(Edit {
             before,
-            draft: self.hubs.welcome.layout(self.hubs.widgets),
+            draft: self.hubs.welcome.layout(self.welcome_mask()),
+            mask: self.hubs.widgets,
             held: false,
             preset: None,
         });
@@ -305,6 +321,8 @@ impl Home {
             return;
         };
         edit.preset = Some(index);
+        let previous = self.hubs.welcome.before_quiet.unwrap_or(self.hubs.widgets);
+        edit.mask = if index == QUIET { QUIET_WIDGETS } else { previous };
         edit.draft = match index {
             1 => Grid {
                 order: [Achievements, Recent, Controller, Downloads, Captures, Customize],
@@ -314,10 +332,11 @@ impl Home {
                 order: [Captures, Controller, Downloads, Customize, Achievements, Recent],
                 tall_top: 1,
             },
-            _ => Grid::default().reflow(self.hubs.widgets),
+            _ => Grid::default().reflow(edit.mask),
         };
+        let before = edit.before;
         self.scene.invalidate_welcome_cards();
-        self.changed();
+        self.focus_welcome(Some(self.remember_index(Some(before)).min(LIBRARY_CARD - 1)));
     }
 
     fn finish_edit(&mut self, save: bool) {
@@ -326,7 +345,13 @@ impl Home {
         };
         if save {
             let old = std::mem::replace(&mut self.hubs.welcome.grid, edit.draft);
+            let previous = (self.hubs.widgets, self.hubs.welcome.before_quiet);
+            if let Some(preset) = edit.preset {
+                self.hubs.welcome.before_quiet = (preset == QUIET).then_some(previous.1.unwrap_or(previous.0));
+                self.hubs.widgets = edit.mask;
+            }
             if !self.save_hubs() {
+                (self.hubs.widgets, self.hubs.welcome.before_quiet) = previous;
                 self.hubs.welcome.grid = old;
                 self.hubs.welcome.edit = Some(edit);
                 return;
@@ -369,8 +394,8 @@ impl Home {
             self.finish_edit(true);
         } else if let Some(preset) = edit.preset {
             match key {
-                Keysym::Right | Keysym::Tab => self.choose_layout((preset + 1) % 3),
-                Keysym::Left | Keysym::ISO_Left_Tab => self.choose_layout((preset + 2) % 3),
+                Keysym::Right | Keysym::Tab => self.choose_layout(super::super::wrap(preset, 1, PRESETS.len())),
+                Keysym::Left | Keysym::ISO_Left_Tab => self.choose_layout(super::super::wrap(preset, -1, PRESETS.len())),
                 _ => (),
             }
         } else if confirm || key == Keysym::F8 {
@@ -468,7 +493,9 @@ fn neighbor(i: usize, key: Keysym, count: usize) -> Option<usize> {
     }
 }
 
-const PRESETS: [&str; 3] = ["Standard", "Play", "Media"];
+const PRESETS: [&str; 4] = ["Standard", "Play", "Media", "Quiet"];
+const QUIET: usize = 3;
+pub(super) const QUIET_WIDGETS: u8 = (1 << Recent as u8) | (1 << Achievements as u8);
 const HINTS: [&str; 3] = ["Utilities", "Showcase", "Edit widgets"];
 const EDIT_HINTS: [&str; 3] = ["Smaller", "Larger", "Save layout"];
 
@@ -497,11 +524,12 @@ impl Home {
     }
 
     pub(in crate::home) fn welcome_footer_mode(&self) -> u64 {
-        match &self.hubs.welcome.edit {
+        let mode = match &self.hubs.welcome.edit {
             None => 0,
             Some(edit) if edit.preset.is_some() => 1,
             Some(_) => 2,
-        }
+        };
+        mode | ((self.prompt_style as u64) << 2)
     }
 
     pub(in crate::home) fn welcome_lifted(&self) -> bool {
@@ -522,7 +550,9 @@ impl Home {
                 }
             }
             if let Some(i) = (0..3).find(|&i| hint_rect(layout, i).contains(x, y)) {
-                let key = if edit.is_some() {
+                let key = if presets {
+                    [Keysym::Left, Keysym::Right, Keysym::Return][i]
+                } else if edit.is_some() {
                     [Keysym::ISO_Left_Tab, Keysym::Tab, Keysym::Menu][i]
                 } else {
                     [Keysym::F6, Keysym::F9, Keysym::F10][i]
@@ -538,7 +568,7 @@ impl Home {
         }
         let at = x + self.welcome_offset(now);
         let row = y - self.welcome_phase(now).offset(layout);
-        let grid = self.hubs.welcome.layout(self.hubs.widgets);
+        let grid = self.hubs.welcome.layout(self.welcome_mask());
         let target = (0..count).find(|&i| grid.rect(layout, i, count).contains(at, row));
         if let Some(next) = target {
             if let Some(edit) = edit {
@@ -632,7 +662,7 @@ impl Home {
                 );
                 label(
                     cr,
-                    "Preview layout",
+                    if p == QUIET { "Recently Played and Achievements" } else { "Preview layout" },
                     (2610., baseline),
                     23. * u,
                     400,
@@ -675,7 +705,7 @@ impl Home {
             } else if selected.is_some() && selected != Some(Controller) {
                 key_hint(
                     cr,
-                    if self.swap_confirm { "○" } else { "×" },
+                    self.prompts().confirm,
                     action,
                     270.,
                     baseline,
@@ -711,15 +741,16 @@ impl Home {
     ) -> Result<(), cairo::Error> {
         let u = (layout.height / 1080.).min(1.5);
         let edit = self.hubs.welcome.edit.as_ref();
+        let pad = self.prompts();
         let (keys, tips) = match edit {
-            Some(e) if e.preset.is_some() => (["‹", "›", "×"], ["Previous", "Next", "Apply"]),
-            Some(_) => (["L1", "R1", "R3"], EDIT_HINTS),
-            None => (["△", "L3", "R3"], HINTS),
+            Some(e) if e.preset.is_some() => (["‹", "›", pad.confirm], ["Previous", "Next", "Apply"]),
+            Some(_) => ([pad.left, pad.right, pad.edit], EDIT_HINTS),
+            None => ([pad.north, pad.showcase, pad.edit], HINTS),
         };
         let baseline = layout.height * 0.913 + 8. * u;
         key_hint(
             cr,
-            if self.swap_confirm { "×" } else { "○" },
+            self.prompts().back,
             if edit.is_some() { "Cancel" } else { "Back" },
             270.,
             baseline,
@@ -741,8 +772,9 @@ fn key_hint(
     baseline: f64,
     u: f64,
 ) -> Result<(), cairo::Error> {
-    let center = (left + 17. * u, baseline - 8. * u);
-    cr.arc(center.0, center.1, 16. * u, 0., std::f64::consts::TAU);
+    let width = (key.chars().count() as f64 * 9. + 14.).max(32.) * u;
+    let center = (left + width * 0.5, baseline - 8. * u);
+    super::super::rounded(cr, left, center.1 - 16. * u, width, 32. * u, 16. * u);
     cr.set_source_rgb(0.94, 0.95, 0.98);
     cr.fill()?;
     let small = key.chars().count() > 1;
@@ -758,7 +790,7 @@ fn key_hint(
     label(
         cr,
         text,
-        (left + 45. * u, baseline),
+        (left + width + 12. * u, baseline),
         22. * u,
         450,
         WHITE,
@@ -841,7 +873,7 @@ impl Home {
         let rect = self
             .hubs
             .welcome
-            .layout(self.hubs.widgets)
+            .layout(self.welcome_mask())
             .rect(layout, i, self.welcome_cards().count());
         (rect.3 > layout.height * 0.2).then_some(rect)
     }
@@ -969,6 +1001,109 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn showcase_cycles_only_opted_in_photos_and_preserves_the_selected_wallpaper() {
+        let mut home = home();
+        home.root = super::super::tests::root();
+        let base = home.root.join("state/screenshots/Local");
+        fs::create_dir_all(&base).unwrap();
+        for name in ["first.png", "second.png", "not-favorite.png"] {
+            ::image::RgbImage::new(6, 4).save(base.join(name)).unwrap();
+        }
+        home.hubs = Hubs::load(&home.root);
+        let background = home.welcome_wallpaper_path();
+        home.update_media(crate::capture::media_library(&home.root));
+        home.hubs.album.favorites = [base.join("first.png"), base.join("second.png")].into();
+        home.focus_welcome(Some(1));
+        home.showcase(true);
+        let now = Instant::now();
+        home.welcome_idle(now);
+        assert_eq!(home.showcase_slides(now).count(), 0);
+        home.wake_welcome();
+        home.customize_welcome();
+        home.activate_hub(View::Customize, WIDGETS.len() + 2);
+        home.hub_back();
+        assert!(Hubs::load(&home.root).album.slideshow);
+        home.reduced_motion = false;
+        home.showcase(true);
+        let mut renderer = smithay::backend::renderer::pixman::PixmanRenderer::new().unwrap();
+        let mut scene = crate::home::Scene::default();
+        home.intro.notices = false;
+        for n in 1..=4 {
+            let at = now + Duration::from_secs(n * 5);
+            home.welcome_idle(at);
+            assert!(home.welcome_moving(at));
+            assert_eq!(home.showcase_slides(at).count(), if n == 1 { 1 } else { 2 });
+            let settled = at + Duration::from_secs(2);
+            let frames: Vec<_> = home.showcase_slides(settled).collect();
+            assert_eq!(frames.len(), 1);
+            assert_eq!(frames[0].0, (n % 2) as usize);
+            assert_eq!(frames[0].3, 1.);
+            assert_eq!(home.welcome_wallpaper_path(), background);
+            let middle = at + Duration::from_millis(550);
+            let fade = scene.render(&mut home, &mut renderer, (1280, 800), 1., middle, "12:00", 0);
+            let steady = scene.render(&mut home, &mut renderer, (1280, 800), 1., settled, "12:00", 0);
+            assert_eq!(steady.len(), 3, "clock, photo, original wallpaper");
+            assert_eq!(fade.len(), steady.len() + usize::from(n > 1));
+        }
+        assert!(!home.art.contains_key(&base.join("not-favorite.png")));
+        assert!(home.wake_welcome());
+        assert_eq!(home.hubs.welcome_focus, Some(1));
+        home.welcome_idle(now + Duration::from_secs(25));
+        assert_eq!(home.showcase_slides(now).count(), 0);
+        fs::remove_dir_all(home.root).unwrap();
+    }
+
+    #[test]
+    fn incoming_download_does_not_change_the_highlight_or_a_layout_draft() {
+        let mut home = home();
+        home.focus_welcome(Some(4));
+        for n in 1..=2 {
+            if n == 2 {
+                home.start_edit(true);
+                home.press_inner(Keysym::Left);
+            }
+            let cards = home.welcome_cards().collect::<Vec<_>>();
+            let focus = home.hubs.welcome_focus;
+            assert!(home.apply_welcome_snapshot(WelcomeSnapshot {
+                account: None,
+                achievements: BTreeMap::new(),
+                details: Details::default(),
+                downloads: Some(SteamDownloads { count: n, received: 0, bytes: 2048 }),
+                recent: SteamHistory::default(),
+            }));
+            assert_eq!(home.welcome_cards().collect::<Vec<_>>(), cards);
+            assert_eq!(home.hubs.welcome_focus, focus);
+        }
+    }
+
+    #[test]
+    fn quiet_is_a_cancelable_preview_and_preserves_hidden_widgets_on_restart() {
+        let mut home = home();
+        home.root = super::super::tests::root();
+        home.hubs.widgets = 27;
+        home.focus_welcome(Some(4));
+        for save in [false, true] {
+            home.start_edit(true);
+            home.press_inner(Keysym::Left);
+            assert_eq!(home.welcome_cards().collect::<Vec<_>>(), [Recent, Achievements, Customize]);
+            assert!(home.hubs.welcome_focus.unwrap() < 3);
+            assert_eq!(home.hubs.widgets, 27);
+            home.press_inner(if save { Keysym::Return } else { Keysym::Escape });
+            if !save {
+                assert_eq!(home.hubs.welcome_focus, Some(4));
+                assert_eq!(home.hubs.widgets, 27);
+            }
+        }
+        home.hubs = Hubs::load(&home.root);
+        assert_eq!(home.hubs.widgets, QUIET_WIDGETS);
+        home.focus_welcome(Some(0));
+        home.start_edit(true);
+        home.press_inner(Keysym::Return);
+        assert_eq!(Hubs::load(&home.root).widgets, 27);
+        fs::remove_dir_all(home.root).unwrap();
     }
 
     #[test]

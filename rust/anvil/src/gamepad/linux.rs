@@ -457,8 +457,9 @@ pub(super) fn install<B: Backend + 'static>(state: &AnvilState<B>) -> Option<Own
     let seat = state.seat_name.clone();
     let (send, receive) = channel();
     if let Err(error) = state.handle.insert_source(receive, |event, _, state| {
-        if let Event::Msg(action) = event {
+        if let Event::Msg((vendor, action)) = event {
             if state.controller_active {
+                state.home.controller_prompts(vendor);
                 dispatch(state, action);
             }
         }
@@ -495,10 +496,11 @@ pub(super) fn install<B: Backend + 'static>(state: &AnvilState<B>) -> Option<Own
                 scan(&mut pads, &seat);
                 next_scan = now + Duration::from_secs(2);
             }
-            let raw_changed = receivers.poll(now, |action| { let _ = send.send(action); });
+            let raw_changed = receivers.poll(now, |action| { let _ = send.send((0x3537, action)); });
             pads.retain(|_, pad| {
+                let vendor = pad.identity().0;
                 pad.poll(mode, receivers.owns(&pad.hardware), |action| {
-                    let _ = send.send(action);
+                    let _ = send.send((vendor, action));
                 })
             });
             if scan_due || raw_changed || now >= next_report || status != Some(pads.len()) {

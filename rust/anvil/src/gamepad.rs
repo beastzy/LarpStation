@@ -237,7 +237,7 @@ impl Gamepads {
         native: &Devices,
         menu: bool,
         red: bool,
-        mut on_action: impl FnMut(PadAction),
+        mut on_action: impl FnMut(u16, PadAction),
     ) -> bool {
         let mut devices_changed = false;
         let mut raw = Event { bytes: [0; 128] };
@@ -296,7 +296,7 @@ impl Gamepads {
                     let index = usize::from(event.button - 4);
                     if let Some(key) = pad.triggers.motion(index, value, i32::from(i16::MAX)) {
                         if menu && !native.ids.contains(&pad.identity) {
-                            on_action(PadAction::Key(key));
+                            on_action(pad.identity.0, PadAction::Key(key));
                         }
                     }
                 }
@@ -312,21 +312,21 @@ impl Gamepads {
                     if !native.ids.contains(&pad.identity) && pad.held_on_open & button == 0 {
                         if event.button == GUIDE {
                             if let Some(action) = pad.guide.button(down, Instant::now()) {
-                                on_action(action);
+                                on_action(pad.identity.0, action);
                             }
                         } else if Some(event.button) == pad.share_button {
                             if !pad.path.as_ref().is_some_and(|p| native.raw_nodes.contains(p)) {
                                 if let Some(action) = pad.share.button(down, Instant::now()) {
-                                    on_action(action);
+                                    on_action(pad.identity.0, action);
                                 }
                             }
                         } else if down && red && !(native.count > 0 && pad.identity.0 == 0x28de) {
                             if let Some(code) = sdl_red_key(event.button) {
-                                on_action(PadAction::RedKey(code));
+                                on_action(pad.identity.0, PadAction::RedKey(code));
                             }
                         } else if down && menu {
                             if let Some(key) = button_key(event.button) {
-                                on_action(PadAction::Key(key));
+                                on_action(pad.identity.0, PadAction::Key(key));
                             }
                         }
                     }
@@ -345,7 +345,7 @@ impl Gamepads {
                 pad.share.cancel();
             } else {
                 for action in [pad.guide.tick(now), pad.share.tick(now)].into_iter().flatten() {
-                    on_action(action);
+                    on_action(pad.identity.0, action);
                 }
             }
         }
@@ -468,7 +468,10 @@ pub(crate) fn install<B: Backend + 'static>(state: &AnvilState<B>, native: bool)
                 let menu = owns_gamepad(state);
                 let red = owns_red_gamepad(state);
                 let devices_changed = gamepads.as_mut().is_some_and(|pads| {
-                    pads.poll(&native_devices, menu, red, |action| dispatch(state, action))
+                    pads.poll(&native_devices, menu, red, |vendor, action| {
+                        state.home.controller_prompts(vendor);
+                        dispatch(state, action);
+                    })
                 });
                 if devices_changed || native_changed || now >= next_battery {
                     let fallback = gamepads.as_ref();

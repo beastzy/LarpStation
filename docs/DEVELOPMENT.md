@@ -36,6 +36,11 @@ The accepted views are `welcome`, `games`, `launch`, `control-controller`, `apps
 `control-gallery`,
 `play`, `activities`, `hub`, `collections`, `gallery`, `welcome-hub`, `welcome-open`, `welcome-edit`,
 `showcase`, `achievements`, `control-live`, `control-goal` and `displays`.
+The additional views **settings-search**, **welcome-quiet**, **gallery-image**
+and **wallpaper-preview** exercise the Settings results, Quiet layout draft,
+screenshot actions and final wallpaper crop. The last two use the newest
+screenshot in Media Gallery. The previews leave preferences unchanged.
+
 Use `play` and `activities` to compare the two positions of the same game page.
 Both use the first game. The preview reads any cached headline without
 contacting Steam. Both live card previews supply sample media and recording states without

@@ -15,9 +15,11 @@ mod library_preview;
 mod launch;
 mod native;
 mod notifications;
+mod prompts;
 mod scene;
 mod search_keyboard;
 mod settings_icons;
+mod settings_search;
 mod services;
 mod spotify_library;
 mod status;
@@ -72,13 +74,21 @@ fn search_cell(i: usize) -> visual::Rect {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SearchTab { Games, Apps, Captures }
+enum SearchTab { Games, Apps, Settings, Captures }
 
-fn search_tabs() -> [(SearchTab, &'static str, visual::Rect); 3] {
+#[derive(Debug, PartialEq)]
+struct SearchResult {
+    title: String,
+    art: Option<PathBuf>,
+    category: Option<usize>,
+}
+
+fn search_tabs() -> [(SearchTab, &'static str, visual::Rect); 4] {
     [
         (SearchTab::Games, "Games", visual::Rect(106., 21., 99., 46.)),
         (SearchTab::Apps, "Apps", visual::Rect(213., 21., 82., 46.)),
-        (SearchTab::Captures, "Captures", visual::Rect(305., 21., 136., 46.)),
+        (SearchTab::Settings, "Settings", visual::Rect(305., 21., 120., 46.)),
+        (SearchTab::Captures, "Captures", visual::Rect(433., 21., 136., 46.)),
     ]
 }
 const SCALES: [f64; 6] = [1.0, 1.25, 1.33, 1.5, 1.66, 2.0];
@@ -213,6 +223,7 @@ pub struct Home {
     reduced_motion: bool,
     high_contrast: bool,
     swap_confirm: bool,
+    prompt_style: prompts::Style,
     do_not_disturb: bool,
     desktop_notifications: bool,
     notifications: VecDeque<notifications::Notice>,
@@ -232,7 +243,8 @@ pub struct Home {
     search_field: bool,
     search_page: SearchTab,
     saved_search: Option<String>,
-    search_positions: [usize; 3],
+    search_positions: [usize; 4],
+    return_search: bool,
     search_keyboard: Option<search_keyboard::SearchKeyboard>,
     library: library::Library,
     game_catalog_requests: Option<Sender<u64>>,
@@ -378,6 +390,7 @@ impl Home {
             reduced_motion,
             high_contrast,
             swap_confirm,
+            prompt_style: prompts::Style::Keyboard,
             do_not_disturb,
             desktop_notifications,
             notifications: VecDeque::new(),
@@ -397,7 +410,8 @@ impl Home {
             search_field: false,
             search_page: SearchTab::Games,
             saved_search: None,
-            search_positions: [0; 3],
+            search_positions: [0; 4],
+            return_search: false,
             search_keyboard: None,
             library: library::Library::default(),
             game_catalog_requests: None,
@@ -667,7 +681,7 @@ impl Home {
         match self.search_page {
             SearchTab::Games => Page::Games,
             SearchTab::Apps => Page::Apps,
-            SearchTab::Captures => self.page,
+            SearchTab::Captures | SearchTab::Settings => self.page,
         }
     }
 
@@ -691,6 +705,9 @@ impl Home {
     }
 
     fn search_indices(&self) -> Vec<usize> {
+        if self.overlay == Overlay::Search && self.search_page == SearchTab::Settings {
+            return settings_search::matches(&self.search);
+        }
         if self.overlay == Overlay::Search && self.search_page == SearchTab::Captures {
             return self.capture_results();
         }
@@ -712,6 +729,7 @@ impl Home {
         self.reset_activities();
         self.close_devices();
         self.reset_welcome_focus();
+        self.return_search = false;
         let from_library = std::mem::take(&mut self.library.open);
         self.overlay = Overlay::None;
         self.scale_menu = None;
@@ -788,6 +806,7 @@ impl Home {
     }
 
     fn leave_settings(&mut self) {
+        self.return_search = false;
         self.page = self.return_page;
         self.library.open = std::mem::take(&mut self.return_library);
         self.header_focus = None;
@@ -833,7 +852,7 @@ impl Home {
     }
 
     fn query_changed(&mut self) {
-        self.search_positions = [0; 3];
+        self.search_positions = [0; 4];
         self.search_selection = 0;
         self.changed();
     }
@@ -1196,6 +1215,11 @@ impl Home {
                 return self.activate_setting(1)
             }
             Keysym::Return | Keysym::KP_Enter | Keysym::space => self.settings_options = true,
+            Keysym::Escape if self.return_search => {
+                self.leave_settings();
+                self.open_search();
+                return HomeAction::None;
+            }
             Keysym::Escape if self.settings_options => self.settings_options = false,
             Keysym::Escape => self.leave_settings(),
             _ => (),
@@ -1408,6 +1432,7 @@ impl Home {
     }
 
     pub fn press(&mut self, sym: Keysym) -> HomeAction {
+        self.set_prompt_style(prompts::Style::Keyboard);
         self.press_from(sym, false)
     }
 
@@ -1856,6 +1881,10 @@ impl Home {
         let selected = self.selected();
         let index = if self.overlay == Overlay::Search {
             match self.search_indices().get(selected) {
+                Some(&index) if self.search_page == SearchTab::Settings => {
+                    self.open_setting_result(index);
+                    return HomeAction::None;
+                }
                 Some(&index) if self.search_page == SearchTab::Captures => return self.open_search_capture(index),
                 Some(index) => *index,
                 None => return HomeAction::None,
@@ -1978,13 +2007,14 @@ impl Home {
         self.page = match view {
             _ if guide => Page::Games,
             "welcome" | "games" | "launch" | "play" | "activities" | "achievements" | "hub" | "gallery"
+            | "settings-search" | "gallery-image" | "wallpaper-preview" | "welcome-quiet"
             | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections" | "displays"
             | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
             "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-sound, control-mic, control-profile, control-power, control-notifications, control-gallery, control-bluetooth, control-empty, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-sound, control-mic, control-profile, control-power, control-notifications, control-gallery, control-bluetooth, control-empty, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, gallery-image, wallpaper-preview, settings-search, welcome-quiet, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -2050,6 +2080,12 @@ impl Home {
             "library" | "app-library" => self.open_library(),
             "library-tile" | "app-library-tile" => self.set_selected(self.carousel_count()),
             "search" => self.open_search(),
+            "settings-search" => {
+                self.open_search();
+                self.switch_search_tab(SearchTab::Settings);
+                self.search = "sound".into();
+                self.query_changed();
+            }
             "keyboard" => {
                 self.open_search();
                 self.open_search_keyboard();
@@ -2084,17 +2120,30 @@ impl Home {
                     }
                 }
             }
-            "gallery" => {
+            "gallery" | "gallery-image" | "wallpaper-preview" => {
                 self.update_media(crate::capture::media_library(&self.root));
                 self.open_gallery();
+                if view != "gallery" {
+                    self.press_hubs(Keysym::Tab);
+                    if self.hubs.media.iter().all(|item| item.video) {
+                        return Err("Preview requires a screenshot in Media Gallery".into());
+                    }
+                    self.press_hubs(Keysym::Return);
+                    if view == "wallpaper-preview" { self.press_hubs(Keysym::Return); }
+                }
             }
-            "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" => {
+            "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "welcome-quiet" => {
                 self.open_welcome_hub();
                 self.load_welcome_preview();
                 self.update_media(crate::capture::media_library(&self.root));
                 if view != "welcome-hub" {
                     self.reduced_motion = true;
                     self.press_welcome(Keysym::Down);
+                    if view == "welcome-quiet" {
+                        for key in [Keysym::F6, Keysym::Right, Keysym::Return, Keysym::Left] {
+                            self.press_welcome(key);
+                        }
+                    }
                     if view == "welcome-edit" { self.press_welcome(Keysym::Menu); }
                     if view == "showcase" { self.press_welcome(Keysym::F9); }
                 }
@@ -2167,8 +2216,12 @@ impl Home {
         self.media_art.push_back(path.to_owned());
         // Keep a full search page resident. Evicting visible items makes
         // their asynchronous load completions continuously invalidate peers.
+        // Pin the selected Gallery wallpaper in addition to the visible
+        // page. Returning Home must not require a second decode.
         while self.media_art.len() > GRID_CAPACITY {
-            if let Some(old) = self.media_art.pop_front() {
+            let pinned = self.media_art.iter().position(|p| self.hubs.is_gallery_wallpaper(p));
+            if pinned.is_some() && self.media_art.len() == GRID_CAPACITY + 1 { break; }
+            if let Some(old) = self.media_art.remove(usize::from(pinned == Some(0))) {
                 self.art.remove(&old);
             }
         }
@@ -2236,7 +2289,7 @@ impl Home {
 
     fn paint_search_tile(
         &mut self, cr: &Context, rect @ visual::Rect(x, y, w, h): visual::Rect,
-        path: Option<&Path>, title: &str, focused: bool,
+        result: &SearchResult, focused: bool,
     ) -> Result<(), cairo::Error> {
         use native::{label, Align};
         cr.save()?;
@@ -2244,8 +2297,11 @@ impl Home {
         cr.clip();
         visual::hub_panel_gradient(cr, rect)?;
         cr.paint()?;
-        if let Some(art) = path.and_then(|path| self.art(path)) {
+        if let Some(category) = result.category {
+            settings_icons::paint(cr, category, x + w / 2., y + 82., 68.)?;
+        } else if let Some(art) = result.art.as_deref().and_then(|path| self.art(path)) {
             match self.search_page {
+                SearchTab::Settings => (),
                 SearchTab::Games => image(cr, &art, (x, y, w, h), true)?,
                 SearchTab::Apps => image(cr, &art, (x + 71., y + 18., w - 142., 105.), false)?,
                 SearchTab::Captures => image(cr, &art, (x, y, w, w * 9. / 16.), true)?,
@@ -2257,8 +2313,9 @@ impl Home {
         shade.add_color_stop_rgba(1., 0., 0., 0., 0.96);
         cr.set_source(&shade)?;
         cr.paint()?;
-        native::short_label(cr, title, (x + 16., y + 185.), w - 32., 16., 400);
+        native::short_label(cr, &result.title, (x + 16., y + 185.), w - 32., 16., 400);
         let source = match self.search_page {
+            SearchTab::Settings => result.category.map_or("Settings", |category| SETTINGS[category].0),
             SearchTab::Games => "Steam",
             SearchTab::Apps => "Installed",
             SearchTab::Captures => "Media Gallery",
@@ -2364,22 +2421,34 @@ impl Home {
         let start = self.search_selection / GRID_CAPACITY * GRID_CAPACITY;
         self.paint_search_header(cr, indices.len())?;
         for (i, &index) in indices.iter().skip(start).take(GRID_CAPACITY).enumerate() {
-            let (title, art) = self.search_result(index);
+            let result = self.search_result(index);
             if self.search_keyboard.is_some() && i >= SEARCH_COLUMNS { break; }
-            self.paint_search_tile(cr, self.result_rect(i), art.as_deref(), &title,
+            self.paint_search_tile(cr, self.result_rect(i), &result,
                 start + i == self.search_selection && !self.search_field)?;
         }
         self.paint_search_keyboard(cr)
     }
 
-    fn search_result(&self, index: usize) -> (String, Option<PathBuf>) {
+    fn search_result(&self, index: usize) -> SearchResult {
+        if self.search_page == SearchTab::Settings {
+            let (category, row) = settings_search::location(index);
+            return SearchResult { title: SETTINGS[category].1[row].into(), art: None, category: Some(category) };
+        }
         if self.search_page == SearchTab::Captures {
             let item = &self.hubs.media[index];
             let title = self.media_label(item);
-            return (if item.video { format!("▶  {title}") } else { title }, item.preview());
+            return SearchResult {
+                title: if item.video { format!("▶  {title}") } else { title },
+                art: item.preview(),
+                category: None,
+            };
         }
         let entry = &self.entries()[index];
-        (entry.label.clone(), entry.image.clone().or_else(|| entry.hero.clone()))
+        SearchResult {
+            title: entry.label.clone(),
+            art: entry.image.clone().or_else(|| entry.hero.clone()),
+            category: None,
+        }
     }
 
     fn paint_search_header(&mut self, cr: &Context, count: usize) -> Result<(), cairo::Error> {
@@ -2413,6 +2482,7 @@ impl Home {
         cr.fill()?;
         if self.search.is_empty() {
             let hint = match self.search_page {
+                SearchTab::Settings => "Search settings",
                 SearchTab::Games => "Search your games",
                 SearchTab::Apps => "Search your apps",
                 SearchTab::Captures => "Search screenshots and recordings",
@@ -2429,6 +2499,7 @@ impl Home {
         if self.search_keyboard.is_some() { cr.translate(0., search_keyboard::RESULTS_SHIFT); }
         if count == 0 {
             let message = match self.search_page {
+                SearchTab::Settings => "No settings found",
                 SearchTab::Games => "No games found",
                 SearchTab::Apps => "No apps found",
                 SearchTab::Captures => "No captures found",
@@ -2437,6 +2508,7 @@ impl Home {
             label(cr, "Try another search or switch tabs.", (115., 258.), 19., 350, white, Align::Left);
         } else {
             let heading = if !self.search.is_empty() { "Results" }
+                else if self.search_page == SearchTab::Settings { "All settings" }
                 else if self.search_page == SearchTab::Captures { "Recent captures" }
                 else { "Installed" };
             label(cr, heading, (115., 160.), 17., 350, white, Align::Left);

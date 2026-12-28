@@ -4,13 +4,12 @@ use super::{
 };
 use crate::home::{
     search_keyboard::{PANEL, RESULTS_SHIFT},
-    GRID_CAPACITY, SEARCH_COLUMNS,
+    SearchResult, GRID_CAPACITY, SEARCH_COLUMNS,
 };
-use std::path::PathBuf;
 
 #[derive(Debug, Default)]
 struct ResultTile {
-    content: Option<(String, Option<PathBuf>)>,
+    content: Option<SearchResult>,
     ready: bool,
     revision: u64,
     layer: Option<Layer>,
@@ -63,7 +62,7 @@ impl SearchLayers {
                 };
                 let content = home.search_result(index);
                 let ready = content
-                    .1
+                    .art
                     .as_ref()
                     .is_some_and(|p| matches!(home.art.get(p), Some(Some(_))));
                 if tile.content.as_ref() != Some(&content) || ready != tile.ready {
@@ -146,7 +145,7 @@ impl SearchLayers {
             },
         );
         for (i, tile) in self.tiles.iter_mut().enumerate() {
-            let Some((title, path)) = &tile.content else { break };
+            let Some(result) = &tile.content else { break };
             if keyboard && i >= SEARCH_COLUMNS {
                 break;
             }
@@ -167,7 +166,7 @@ impl SearchLayers {
                 0.,
                 |cr| {
                     layout.content_transform(cr);
-                    home.paint_search_tile(cr, rect, path.as_deref(), title, focused)
+                    home.paint_search_tile(cr, rect, result, focused)
                 },
             );
         }

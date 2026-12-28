@@ -118,7 +118,7 @@ impl Home {
         self.search_indices()
             .into_iter()
             .take(3)
-            .map(|i| self.search_result(i).0)
+            .map(|i| self.search_result(i).title)
             .collect()
     }
 
