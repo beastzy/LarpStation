@@ -286,7 +286,11 @@ impl Effect {
             // finish before another tick, even during held navigation.
             // Text Input has 99% of its energy in the first 31 ms.
             // Leave room for the tail while accepting rapid key repeats.
-            let length_ms = if cue == Cue::Typing { 56 } else { 140 };
+            let length_ms = match cue {
+                Cue::Typing => 56,
+                Cue::KeyMove | Cue::Backspace => 64,
+                _ => 140,
+            };
             data.truncate(rate * length_ms / 1000 * channels);
             let frame_count = data.len() / channels;
             let attack = (rate * 2 / 1000).max(1);
@@ -836,6 +840,56 @@ mod tests {
     }
 
     #[test]
+    fn everyday_panel_cues_follow_real_transitions_and_keep_overrides() {
+        use crate::home::{Home, Page};
+        use smithay::input::keyboard::Keysym;
+        let (sender, receiver) = mpsc::channel();
+        let mut home = Home::new_before_catalog();
+        home.intro.done = true;
+        home.swap_confirm = false;
+        home.audio = Some(Audio::new(sender));
+        home.audio_active = true;
+        let cues = || receiver.try_iter().filter_map(|m| match m {
+            Message::Cue(cue, _) => Some(cue),
+            _ => None,
+        }).collect::<Vec<_>>();
+
+        home.open_page(Page::Settings);
+        home.press_gamepad(Keysym::Return);
+        home.press_gamepad(Keysym::Left);
+        assert_eq!(cues(), [Cue::Panel, Cue::PanelBack]);
+        home.category = 6;
+        home.setting = 0;
+        home.settings_options = true;
+        home.mix[0] = 100;
+        home.press(Keysym::Right);
+        assert!(cues().is_empty());
+
+        home.open_page(Page::Apps);
+        home.open_library();
+        home.press_gamepad(Keysym::Tab);
+        home.press(Keysym::Escape);
+        assert_eq!(cues(), [Cue::Panel, Cue::PanelBack]);
+        assert_eq!(Cue::CheckOn.fallback(), Some(Cue::SwitchOn));
+        assert_eq!(Cue::CheckOff.fallback(), Some(Cue::SwitchOff));
+        assert_ne!(Cue::SwitchOn.fallback(), Cue::SwitchOff.fallback());
+
+        let dir = std::env::temp_dir().join(format!("larp-cues-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("state/sfx")).unwrap();
+        for (cue, name) in [
+            (Cue::Panel, "change-panel.wav"), (Cue::PanelBack, "change-panel-2.wav"),
+            (Cue::KeyMove, "keyboard-move.wav"), (Cue::Backspace, "backspace.wav"),
+        ] {
+            let file = dir.join("state/sfx").join(name);
+            assert!(!cue.local_only());
+            assert_eq!(cue.source(&dir).0, cue.path(&dir));
+            std::fs::write(&file, []).unwrap();
+            assert_eq!(cue.source(&dir), (file, 1.));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn profiles_only_replace_navigation_and_keep_a_default() {
         for (i, &movement) in [Cue::Move, Cue::Move1, Cue::Move2, Cue::Move3, Cue::Move4].iter().enumerate() {
             assert_eq!(Cue::Move.profile(i), movement);
@@ -893,9 +947,11 @@ mod tests {
         cues();
         home.press(Keysym::space);
         home.press(Keysym::a);
+        home.press(Keysym::BackSpace);
         assert!(cues().is_empty());
+        home.press_gamepad(Keysym::Right);
         home.press_gamepad(Keysym::Return);
-        assert_eq!(cues(), [Cue::Typing]);
+        assert_eq!(cues(), [Cue::KeyMove, Cue::Typing]);
     }
 
     #[test]

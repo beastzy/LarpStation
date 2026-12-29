@@ -317,10 +317,10 @@ impl Home {
     }
 
     fn wifi_password_action(&mut self, action: Action) {
-        if matches!(action, Action::Typed) {
-            self.cue(super::Cue::Typing);
-        } else {
-            self.devices.password(action);
+        match action {
+            Action::Typed => self.cue(super::Cue::Typing),
+            Action::Deleted => self.cue(super::Cue::Backspace),
+            _ => self.devices.password(action),
         }
     }
 

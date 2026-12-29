@@ -52,6 +52,11 @@ recordings! {
     Select4 => ("classic/ps4/Navigation_Enter.mp3", 0.37),
     Cancel4 => ("classic/ps4/Navigation_Back.mp3", 0.45),
 
+    Panel => ("Change Panel.mp3", 3.6),
+    PanelBack => ("Change Panel 2.mp3", 3.6),
+    KeyMove => ("Keyboard Move.mp3", 3.2),
+    Backspace => ("Backspace.mp3", 2.6),
+
     // Optional recordings. Never load the retired synthetic WAVs from assets.
     RecordStart => ("record-start.wav", 1.0),
     RecordSaved => ("record-saved.wav", 1.0),
@@ -60,16 +65,12 @@ recordings! {
     ErrorToast => ("error-toast.wav", 1.0),
     Interactive => ("interactive.wav", 1.0),
     Space => ("change-space.wav", 1.0),
-    Panel => ("change-panel.wav", 1.0),
-    PanelBack => ("change-panel-2.wav", 1.0),
     Slider => ("slider.wav", 1.0),
     SwitchOn => ("switch-on.wav", 1.0),
     SwitchOff => ("switch-off.wav", 1.0),
     CheckOn => ("checkbox-on.wav", 1.0),
     CheckOff => ("checkbox-off.wav", 1.0),
     Keyboard => ("keyboard-open.wav", 1.0),
-    KeyMove => ("keyboard-move.wav", 1.0),
-    Backspace => ("backspace.wav", 1.0),
     InvalidText => ("text-error.wav", 1.0),
     Wake => ("wake.wav", 1.0),
     Logout => ("logout.wav", 1.0),
@@ -99,6 +100,10 @@ impl Cue {
     pub(super) fn source(self, root: &Path) -> (PathBuf, f32) {
         // Retain existing user overrides, including their original gain.
         let name = match self {
+            Self::Panel => Some("change-panel.wav"),
+            Self::PanelBack => Some("change-panel-2.wav"),
+            Self::KeyMove => Some("keyboard-move.wav"),
+            Self::Backspace => Some("backspace.wav"),
             Self::Notification => Some("notification.wav"),
             Self::Achievement => Some("achievement.wav"),
             Self::Platinum => Some("platinum.wav"),
@@ -124,9 +129,15 @@ impl Cue {
     pub(super) fn fallback(self) -> Option<Self> {
         use Cue::*;
         Some(match self {
-            Space | KeyMove | Slider | Move1 | Move2 | Move3 | Move4 => Move,
-            Logout | Panel | SwitchOn | SwitchOff | CheckOn | CheckOff | Yes | Select1 | Select2
-            | Select3 | Select4 => Select,
+            // Prefer short recorded cues to a full confirmation on repeated
+            // adjustments. Each step still honors a local recording first.
+            CheckOn => SwitchOn,
+            CheckOff => SwitchOff,
+            Space | SwitchOn => Panel,
+            SwitchOff => PanelBack,
+            Slider => KeyMove,
+            KeyMove | Move1 | Move2 | Move3 | Move4 => Move,
+            Logout | Panel | Yes | Select1 | Select2 | Select3 | Select4 => Select,
             PanelBack | No | Cancel1 | Cancel2 | Cancel3 | Cancel4 => Cancel,
             Interactive => Peripherals,
             Keyboard => Dialog,

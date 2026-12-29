@@ -579,6 +579,14 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
                 }
                 Update::Error(error) => state.home.control_error(error),
                 Update::Volume(volume) => {
+                    // Only completed volume-key requests produce this update.
+                    // A held key at the limit may refresh the flyout, silently.
+                    let previous = state.home.status.volume_at(Instant::now());
+                    if !volume.muted && previous.is_none_or(|(last, _)| {
+                        last.muted || last.percent != volume.percent
+                    }) {
+                        state.home.cue(super::Cue::Slider);
+                    }
                     state.home.status.show_volume(volume);
                     state.home.changed();
                 }

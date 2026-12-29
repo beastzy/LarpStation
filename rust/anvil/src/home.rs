@@ -274,6 +274,7 @@ pub struct Home {
     pub(crate) control_game: Option<String>,
     pub(crate) control_game_surface: Option<smithay::reexports::wayland_server::protocol::wl_surface::WlSurface>,
     control_windows: Vec<control::SwitcherEntry>,
+    recent_switcher: Option<control::Recent>,
     switcher_revision: u64,
     switcher_focus: control::SwitcherFocus,
     rail_motion: Option<control::RailMotion>,
@@ -440,6 +441,7 @@ impl Home {
             control_game: None,
             control_game_surface: None,
             control_windows: Vec::new(),
+            recent_switcher: None,
             switcher_revision: 0,
             switcher_focus: Default::default(),
             rail_motion: None,
@@ -979,6 +981,8 @@ impl Home {
                     self.sync_music();
                     self.persist_setting(["music_volume", "effects_volume"][index], &level.to_string());
                     self.cue(Cue::Slider);
+                } else {
+                    return HomeAction::None;
                 }
             }
             (5, 0) => {
@@ -1463,9 +1467,7 @@ impl Home {
             self.finish_intro();
         }
         // Space is normally a confirmation, but it can also be a password character.
-        let private_space = !controller && sym == Keysym::space && (self.wifi_password_open()
-            || self.update_screen_visible()
-                && matches!(self.update_screen, Some(updates::Screen::Running { password: Some(_), .. })));
+        let private_space = !controller && sym == Keysym::space && self.password_keyboard_open();
         if !private_space {
             previous.play(self, &action, Feedback::key(sym));
         }
@@ -1913,6 +1915,7 @@ impl Home {
     /// Move a recently opened game to the front of the carousel,
     /// placing it immediately after the Welcome Hub tile.
     pub(crate) fn promote_recent_game(&mut self, id: &str) {
+        self.remember_switcher_game(id);
         if !self.games.iter().any(|entry| entry.id == id) {
             return;
         }
@@ -2516,6 +2519,11 @@ impl Home {
                 18., 350, white, Align::Right);
         }
         cr.restore()
+    }
+
+    fn password_keyboard_open(&self) -> bool {
+        self.wifi_password_open() || (self.update_screen_visible()
+            && matches!(self.update_screen, Some(updates::Screen::Running { password: Some(_), .. })))
     }
 
     pub(crate) fn text_keyboard_open(&self) -> bool {

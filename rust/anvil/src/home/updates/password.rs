@@ -68,6 +68,7 @@ pub(in crate::home) enum Action {
     // Only on-screen keys give audible feedback. Physical password entry
     // stays private, and no characters are sent to the audio worker.
     Typed,
+    Deleted,
     Unlock,
     Cancel,
     Ignore,
@@ -179,7 +180,11 @@ impl Keyboard {
                 _ => return Action::Ignore,
             }
         }
-        if self.secret.0.len() != before { Action::Typed } else { Action::Edit }
+        match self.secret.0.len().cmp(&before) {
+            std::cmp::Ordering::Less => Action::Deleted,
+            std::cmp::Ordering::Greater => Action::Typed,
+            std::cmp::Ordering::Equal => Action::Edit,
+        }
     }
 
     pub(in crate::home) fn press(&mut self, sym: Keysym, controller: bool, layout: Layout) -> Action {
@@ -346,6 +351,19 @@ impl Keyboard {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    #[test]
+    fn on_screen_deletion_is_distinct_from_typing_and_physical_edits() {
+        let mut keyboard = Keyboard::default();
+        let layout = Layout { height: 1620. };
+        assert!(matches!(keyboard.activate(), Action::Typed));
+        keyboard.row = LOWER.len();
+        keyboard.column = ACTIONS.iter().position(|&label| label == "Delete").unwrap();
+        assert!(matches!(keyboard.activate(), Action::Deleted));
+        assert!(matches!(keyboard.activate(), Action::Edit));
+        assert!(matches!(keyboard.press(Keysym::a, false, layout), Action::Edit));
+        assert!(matches!(keyboard.press(Keysym::BackSpace, false, layout), Action::Edit));
+    }
 
     #[test]
     fn password_is_masked_and_sent_only_after_unlock() {

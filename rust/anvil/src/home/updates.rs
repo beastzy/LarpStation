@@ -160,7 +160,7 @@ pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: S
                 installer::Event::Progress(value) => *progress = (*progress).max(value),
                 installer::Event::Password(connection, canceled) => {
                     *password = Some(password::Password::new(connection, canceled));
-                    if state.home.update_screen_visible() { state.home.cue(Cue::Dialog); }
+                    if state.home.update_screen_visible() { state.home.cue(Cue::Keyboard); }
                 }
                 installer::Event::Finished(true, _) => {
                     return state.home.report_update(Screen::Installed { reboot: false });
@@ -277,7 +277,8 @@ impl Home {
                         prompt.finish(matches!(action, password::Action::Cancel));
                     }
                 }
-                password::Action::Typed => self.cue(super::Cue::Typing),
+                password::Action::Typed => self.cue(Cue::Typing),
+                password::Action::Deleted => self.cue(Cue::Backspace),
                 password::Action::Edit => {}
                 password::Action::Ignore => return,
             }

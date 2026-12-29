@@ -6,7 +6,7 @@ mod rail;
 pub(super) mod sheet;
 mod switcher;
 pub(super) use rail::{RailMotion, RailKey};
-pub(super) use switcher::{SwitcherEntry, SwitcherFocus};
+pub(super) use switcher::{Recent, SwitcherEntry, SwitcherFocus};
 pub(super) use music::MusicCarousel;
 pub(super) use live::LiveCard;
 
@@ -384,6 +384,21 @@ impl Home {
         item: Control,
         selected: bool,
     ) -> Result<(), cairo::Error> {
+        // Switcher keeps the original artwork and grows in place, even when
+        // its fallback glyph is the only image available.
+        if item == Control::Switcher {
+            if selected {
+                cr.scale(1.25, 1.25);
+            }
+            if let Some((art, cover)) = self.switcher_dock_art() {
+                if cover {
+                    super::rounded(cr, -50., -50., 100., 100., 14.);
+                    cr.clip();
+                }
+                return super::image(cr, &art, (-50., -50., 100., 100.), cover);
+            }
+        }
+        let selected = selected && item != Control::Switcher;
         let fallback = self.asset(item.icon());
         if item == Control::Profile && self.profile != fallback {
             if let Some(photo) = self.art(&self.profile.clone()) {
@@ -449,12 +464,14 @@ impl Home {
                     label(cr, item.caption(), (x, y - radius - layout.y(19.)), layout.y(36.),
                         400, ON_PANEL, Align::Center);
                 }
-                cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
-                cr.set_source_rgba(0.91, 0.93, 0.97, 0.98);
-                cr.fill()?;
-                if !self.panel_hides_details() || self.editing_dock.is_some() {
-                    let r = radius + 10. * unit;
-                    orbit(cr, Rect(x - r, y - r, 2. * r, 2. * r), r)?;
+                if item != Control::Switcher {
+                    cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+                    cr.set_source_rgba(0.91, 0.93, 0.97, 0.98);
+                    cr.fill()?;
+                    if !self.panel_hides_details() || self.editing_dock.is_some() {
+                        let r = radius + 10. * unit;
+                        orbit(cr, Rect(x - r, y - r, 2. * r, 2. * r), r)?;
+                    }
                 }
             }
             cr.save()?;
@@ -879,6 +896,12 @@ mod tests {
             let normal = draw(false);
             let focused = draw(true);
             assert!(normal.iter().any(|&p| p & 0xff > 200), "missing {item:?}");
+            if item == Control::Switcher {
+                // The fallback glyph has the same scale-only focus as a real icon.
+                let area = |pixels: &[u32]| pixels.iter().filter(|&&p| p & 0xff > 128).count();
+                assert!(area(&focused) > area(&normal));
+                continue;
+            }
             for (a, b) in normal.iter().zip(&focused) {
                 assert_eq!(b & 0x00ff_ffff, 0, "{item:?} must invert to black");
                 assert!((i64::from(a >> 24) * 10 - i64::from(b >> 24) * 9).abs() <= 16);

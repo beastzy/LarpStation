@@ -266,6 +266,9 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 self.last_pointer_motion = None;
                 if let Err(error) = self.open_console_app(&id) {
                     self.home.show_error(format!("Could not open {id}: {error}"));
+                } else {
+                    // A desktop ID is authoritative even if the client's class differs.
+                    self.home.remember_switcher_app(id);
                 }
             }
             HomeAction::LaunchGame { id, title, art } => {
@@ -859,6 +862,11 @@ impl<BackendData: Backend> AnvilState<BackendData> {
     pub(crate) fn focus_game_or_app(&mut self, window: WindowElement) {
         if let Some(game) = self.console_games.iter().find(|game| game.window == window) {
             self.home.promote_recent_game(&game.app_id);
+        } else if window.is_normal_toplevel() {
+            if let Some(surface) = window.wl_surface() {
+                let identity = Identity::read(&window, &surface, &self.display_handle);
+                self.home.remember_switcher_window(&identity);
+            }
         }
         if window.hidden() {
             if let Some(player) = window.0.user_data().get::<crate::apps::MediaWindow>() {

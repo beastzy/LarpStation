@@ -12,3 +12,18 @@ The following short effects are unmodified copies from that collection.
 The classic files have been organized into shorter directory paths. These
 credits apply only to the files listed above. LarpStation is independent
 of Sony Interactive Entertainment and the collection's contributor.
+
+## Panel and keyboard sounds
+
+ALIINO_OM published the [PS5 keybroad pack](https://mechvibes.com/sound-packs/ps5-keybroad)
+on Mechvibes under [Creative Commons Attribution 4.0](https://creativecommons.org/licenses/by/4.0/).
+These four short interface recordings are copied unmodified with shorter filenames.
+
+| Included file | Original file |
+| --- | --- |
+| Backspace.mp3 | 04-Backspace-Psfx-Backspace.mp3 |
+| Change Panel.mp3 | 06-Change-Panel-Psfx-Change-Pane.mp3 |
+| Change Panel 2.mp3 | 07-Change-Panel2-Psfx-Change-Pane.mp3 |
+| Keyboard Move.mp3 | 16-Focus-Move-in-Keyboard-Psfx-Focus-Move.mp3 |
+
+LarpStation adjusts playback gain and tapers rapid keyboard effects in the mixer.

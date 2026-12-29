@@ -171,6 +171,10 @@ impl Grid {
 }
 
 impl Home {
+    pub(super) fn library_tab(&self) -> Option<usize> {
+        self.library.open.then(|| self.library.browse(self.page).tab)
+    }
+
     pub(super) fn open_library(&mut self) {
         self.library.open = true;
         self.library.focus = Focus::Grid;

@@ -376,7 +376,11 @@ Press Up to browse hidden controls and Select to restore one. Down returns
 to the dock. Press Options to save from either row, or Select on the dock.
 Back or closing the dock cancels unsaved changes.
 
-- **Switcher** shows up to four open games and apps at a time. Browse with
+- **Switcher** uses the artwork of the game or app you most recently opened
+  or resumed in this session. Focus enlarges it by 25%. Browsing the panel
+  leaves the icon unchanged. Before the first launch or when artwork is
+  unavailable, the standard Switcher symbol appears.
+  The panel shows up to four open games and apps at a time. Browse with
   Left and Right, then press Select or click a cover to resume that window.
   Down moves to Resume. Move Right to Close, or use Options on a cover to
   focus Close directly. Select twice to confirm. Back cancels the action
@@ -537,9 +541,13 @@ options, dialog, Control Center, screenshot and sign-in sounds. Set it to
 zero to keep music without interface sounds. Play and resume use the same
 confirmation as other selections.
 
-Search, collection names and the Spotify setup keypad use a short typing
-sound. The on-screen keyboards for Wi-Fi, updates and SDDM sign-in
-use that same sound.
+Settings, libraries and Control Center use different sounds for entering
+and leaving panels. The Gallery filters and library tabs also give feedback.
+Switching a setting on and off uses a different sound in each direction.
+
+The desktop keyboards in Search, collection names, Spotify setup, Wi-Fi
+and updates distinguish moving between keys, typing and deleting.
+SDDM keeps its existing typing sound.
 Physical password entry stays silent, including spaces. See the
 [interface sound checks](SOUND-CHECKS.md) for recording comparisons.
 

@@ -30,6 +30,14 @@ pub(in crate::home) enum SwitcherFocus {
 }
 use SwitcherFocus::*;
 
+// Separate from the transient panel rows. A closed client leaves its icon
+// behind, but never a surface, a live preview, or a private window title.
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::home) enum Recent {
+    Game(String),
+    App(String),
+}
+
 #[derive(Debug)]
 pub(crate) struct SwitcherEntry {
     name: String,
@@ -82,6 +90,64 @@ const WHITE: (f64, f64, f64) = (1., 1., 1.);
 const MUTED: (f64, f64, f64) = (0.76, 0.79, 0.85);
 
 impl Home {
+    fn switcher_game(&self, id: &str) -> Option<&Entry> {
+        self.games.iter().chain(&self.library.games).find(|e| e.id == id)
+    }
+
+    fn switcher_app(&self, id: &Identity) -> Option<&Entry> {
+        self.apps.iter().chain(&self.library.apps).find(|e| {
+            let name = e.id.trim_end_matches(".desktop").rsplit('.').next();
+            id.matches_desktop(&e.id, name) || id.matches_desktop(&e.id, Some(&e.label))
+        })
+    }
+
+    fn remember_switcher(&mut self, recent: Recent) {
+        if self.recent_switcher.as_ref() != Some(&recent) {
+            self.recent_switcher = Some(recent);
+            // Preload via the artwork worker so opening the dock does not flash
+            // the stock glyph on first use.
+            if self.art_requests.is_some() {
+                let _ = self.switcher_dock_art();
+            }
+            self.version = self.version.wrapping_add(1);
+        }
+    }
+
+    pub(in crate::home) fn remember_switcher_game(&mut self, id: &str) {
+        self.remember_switcher(Recent::Game(id.to_owned()));
+    }
+
+    pub(crate) fn remember_switcher_app(&mut self, id: String) {
+        self.remember_switcher(Recent::App(id));
+    }
+
+    pub(crate) fn remember_switcher_window(&mut self, identity: &Identity) {
+        if let Some(id) = identity.steam_window_ids().next() {
+            self.remember_switcher_game(id);
+        } else if let Some(app) = self.switcher_app(identity) {
+            self.remember_switcher_app(app.id.clone());
+        }
+    }
+
+    pub(super) fn switcher_dock_art(&mut self) -> Option<(ImageSurface, bool)> {
+        let recent = self.recent_switcher.as_ref()?;
+        let entry = match recent {
+            Recent::Game(id) => self.switcher_game(id),
+            Recent::App(id) => self.apps.iter().chain(&self.library.apps).find(|e| &e.id == id),
+        };
+        let cover = matches!(recent, Recent::Game(_));
+        if let Some(path) = entry.and_then(|e| e.image.clone()) {
+            let art = self.art(&path);
+            // Wait for the normal cover before probing six Steam shortcut sizes.
+            if art.is_some() || self.queued_art.contains(&path) {
+                return art.map(|art| (art, cover));
+            }
+        }
+        let Recent::Game(id) = self.recent_switcher.as_ref()? else { return None };
+        let id = id.clone();
+        self.steam_icon(&id).map(|image| (image, true))
+    }
+
     pub(crate) fn switcher_entry(
         &self,
         id: &Identity,
@@ -90,15 +156,9 @@ impl Home {
         status: &'static str,
     ) -> SwitcherEntry {
         let entry = if let Some((app_id, _)) = game {
-            self.games
-                .iter()
-                .chain(&self.library.games)
-                .find(|e| e.id == app_id)
+            self.switcher_game(app_id)
         } else {
-            self.apps.iter().chain(&self.library.apps).find(|e| {
-                let name = e.id.trim_end_matches(".desktop").rsplit('.').next();
-                id.matches_desktop(&e.id, name) || id.matches_desktop(&e.id, Some(&e.label))
-            })
+            self.switcher_app(id)
         };
         let mut row = if let Some(entry) = entry {
             SwitcherEntry::from_entry(entry, id.label(), game.is_some(), status)
@@ -220,22 +280,22 @@ impl Home {
 
     // Resolve icons through the same asynchronous image cache as the covers.
     // Steam's desktop shortcuts provide square game art, even for Proton games.
+    fn steam_icon(&mut self, id: &str) -> Option<ImageSurface> {
+        if id.is_empty() || !id.bytes().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+        let root = gio::glib::user_data_dir().join("icons/hicolor");
+        [256, 128, 96, 64, 48, 32].into_iter().find_map(|side| {
+            self.art(&root.join(format!("{side}x{side}/apps/steam_icon_{id}.png")))
+        })
+    }
+
     fn switcher_logo(&mut self, index: usize) -> Option<(ImageSurface, bool)> {
         let row = &self.control_windows[index];
         let icon = row.artwork.clone();
         let logo = row.logo.clone();
-        if let Some(id) = row
-            .game_id
-            .clone()
-            .filter(|id| !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit()))
-        {
-            let root = gio::glib::user_data_dir().join("icons/hicolor");
-            for side in [256, 128, 96, 64, 48, 32] {
-                let path = root.join(format!("{side}x{side}/apps/steam_icon_{id}.png"));
-                if let Some(image) = self.art(&path) {
-                    return Some((image, true));
-                }
-            }
+        if let Some(image) = row.game_id.clone().and_then(|id| self.steam_icon(&id)) {
+            return Some((image, true));
         }
         if let Some(image) = logo.and_then(|p| self.art(&p)) {
             return Some((image, false));
@@ -450,6 +510,11 @@ impl Home {
         self.open_panel(Panel::Switcher);
         let mut rows = Vec::new();
         if view != "switcher-empty" {
+            self.recent_switcher = if view == "switcher-app" {
+                self.apps.iter().find(|app| app.image.is_some()).map(|app| Recent::App(app.id.clone()))
+            } else {
+                self.games.first().map(|game| Recent::Game(game.id.clone()))
+            };
             for game in self.games.iter().take(2) {
                 rows.push(SwitcherEntry::from_entry(
                     game,
@@ -502,6 +567,75 @@ mod tests {
                 .collect(),
         );
         home
+    }
+
+    fn fixture(id: &str, path: &str) -> Entry {
+        Entry {
+            id: id.into(),
+            label: id.into(),
+            image: Some(path.into()),
+            logo: None,
+            hero: None,
+            description: None,
+        }
+    }
+
+    #[test]
+    fn dock_tracks_successful_opens_and_resumes_independently_of_panel_selection() {
+        let mut home = open(2);
+        assert!(home.switcher_dock_art().is_none());
+        home.games = vec![fixture("42", "cover.png")];
+        home.apps = vec![fixture("music.desktop", "app.png")];
+        for (path, w) in [("cover.png", 32), ("app.png", 64)] {
+            home.art.insert(path.into(), Some(ImageSurface::create(cairo::Format::ARgb32, w, 64).unwrap()));
+        }
+        // Already at the front of Games, so no disk writes or carousel reorder.
+        home.favorites.recent_game = Some("42".into());
+        home.promote_recent_game("42");
+        let (art, cover) = home.switcher_dock_art().unwrap();
+        assert!(cover && art.width() == 32);
+        home.remember_switcher_app("music.desktop".into());
+        home.press_switcher(Keysym::Right);
+        home.press_switcher(Keysym::Escape);
+        assert!(home.control_windows.is_empty());
+        let (art, cover) = home.switcher_dock_art().unwrap();
+        assert!(!cover && art.width() == 64);
+        home.promote_recent_game("42");
+        assert!(home.switcher_dock_art().unwrap().1);
+        home.remember_switcher_app("missing.desktop".into());
+        assert!(home.switcher_dock_art().is_none());
+    }
+
+    #[test]
+    fn dock_focus_only_grows_the_icon_without_filling_its_transparency() {
+        let mut home = open(1);
+        home.dock = super::super::CONTROL;
+        home.apps = vec![fixture("music.desktop", "app.png")];
+        home.remember_switcher_app("music.desktop".into());
+        let icon = ImageSurface::create(cairo::Format::ARgb32, 64, 64).unwrap();
+        let paint = Context::new(&icon).unwrap();
+        paint.set_source_rgb(0., 1., 0.);
+        paint.rectangle(0., 0., 64., 32.);
+        paint.fill().unwrap();
+        home.art.insert("app.png".into(), Some(icon));
+        let layout = Layout { height: 1800. };
+        let (x, y) = layout.control_center(1, home.dock_count());
+        for (control, selected) in [(0, false), (1, true)] {
+            home.control = control;
+            let mut target = ImageSurface::create(cairo::Format::ARgb32, 120, 120).unwrap();
+            let cr = Context::new(&target).unwrap();
+            cr.translate(60. - x, 60. - y);
+            home.paint_control(&cr, layout).unwrap();
+            drop(cr);
+            let pixels = target.data().unwrap();
+            let at = |x: usize, y: usize| {
+                let pos: usize = (120 * y + x) * 4;
+                u32::from_ne_bytes(pixels[pos..pos + 4].try_into().unwrap())
+            };
+            assert_eq!(at(60, 44), 0xff00ff00);
+            assert_eq!(at(60, 76), 0);
+            assert_eq!(at(60, 26), if selected { 0xff00ff00 } else { 0 });
+        }
     }
 
     #[test]
