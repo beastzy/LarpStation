@@ -213,10 +213,13 @@ impl Rect {
     }
 }
 
+// Apply alpha to the gradient stops so foreground art and text stay crisp.
+pub(super) const HUB_PANEL_ALPHA: f64 = 0.88;
+
 pub(super) fn hub_panel_gradient(cr: &Context, Rect(x, y, w, h): Rect) -> Result<(), cairo::Error> {
     let gradient = LinearGradient::new(x, y, x + w, y + h);
-    gradient.add_color_stop_rgb(0., 0.215, 0.221, 0.225);
-    gradient.add_color_stop_rgb(1., 0.079, 0.099, 0.117);
+    gradient.add_color_stop_rgba(0., 0.215, 0.221, 0.225, HUB_PANEL_ALPHA);
+    gradient.add_color_stop_rgba(1., 0.079, 0.099, 0.117, HUB_PANEL_ALPHA);
     cr.set_source(gradient)
 }
 
@@ -1378,6 +1381,27 @@ mod carousel_motion_tests {
     }
 
     #[test]
+    fn panel_translucency_is_uniform_across_shapes_and_rotations() {
+        use cairo::{Format, ImageSurface};
+        for (w, h, angle) in [(64., 64., 0.), (240., 48., 0.), (48., 240., 0.), (128., 96., PI / 6.)] {
+            let mut surface = ImageSurface::create(Format::A8, 256, 256).unwrap();
+            let cr = Context::new(&surface).unwrap();
+            cr.translate(128., 128.);
+            cr.rotate(angle);
+            cr.translate(-w / 2., -h / 2.);
+            paint_hub_panel(&cr, Rect(0., 0., w, h), 6.).unwrap();
+            let points = [0.15, 0.5, 0.85].map(|t| cr.user_to_device(w * t, h * t));
+            drop(cr);
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            for (x, y) in points {
+                assert!((224..=225).contains(&data[y as usize * stride + x as usize]));
+            }
+            assert_eq!(data[0], 0);
+        }
+    }
+
+    #[test]
     fn both_library_tiles_use_the_hub_gradient_behind_the_glyph() {
         use cairo::{Format, ImageSurface};
 
@@ -1435,7 +1459,8 @@ mod carousel_motion_tests {
                 let pos = (10. + size * t) as usize;
                 let offset = 4 * (pos * 384 + pos);
                 assert_eq!(&app[offset..offset + 4], &library[offset..offset + 4]);
-                assert_eq!(app[offset + 3], 255);
+                let argb = u32::from_ne_bytes(app[offset..offset + 4].try_into().unwrap());
+                assert!((224..=225).contains(&(argb >> 24)));
             }
         }
     }

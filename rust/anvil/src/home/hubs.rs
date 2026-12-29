@@ -7,7 +7,7 @@ use super::{
     bounded, image, Cue,
     native::{label, Align},
     steam_achievements::{AchievementCache, Details, FileStamp, GameProgress},
-    visual::{paint_hub_panel, Layout, Rect},
+    visual::{paint_hub_panel, Layout, Rect, HUB_PANEL_ALPHA},
     Entry, Home, HomeAction, Overlay, Page,
 };
 use crate::{capture::Media, display_settings::Display, state::Backend, AnvilState};
@@ -2575,9 +2575,9 @@ impl WelcomeContent {
         super::rounded(cr, x, y, w, h, 24.);
         cr.clip();
         let panel = cairo::LinearGradient::new(x, y, x - w * 0.12, y + h);
-        panel.add_color_stop_rgb(0., 0.087, 0.102, 0.118);
-        panel.add_color_stop_rgb(0.55, 0.108, 0.123, 0.137);
-        panel.add_color_stop_rgb(1., 0.145, 0.158, 0.171);
+        panel.add_color_stop_rgba(0., 0.087, 0.102, 0.118, HUB_PANEL_ALPHA);
+        panel.add_color_stop_rgba(0.55, 0.108, 0.123, 0.137, HUB_PANEL_ALPHA);
+        panel.add_color_stop_rgba(1., 0.145, 0.158, 0.171, HUB_PANEL_ALPHA);
         cr.set_source(panel)?;
         cr.paint()?;
         if let Some(art) = &art {

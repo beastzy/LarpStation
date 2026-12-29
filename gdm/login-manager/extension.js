@@ -8,8 +8,8 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 
 const HELPER = '/usr/libexec/ps5-wc-login-manager-beta';
-const PANEL_STYLE = 'background-gradient-direction: vertical; ' +
-    'background-gradient-start: #373839; background-gradient-end: #14191e;';
+const PANEL_STYLE = 'background-color: transparent; background-gradient-direction: vertical; ' +
+    'background-gradient-start: rgba(55, 56, 57, 0.88); background-gradient-end: rgba(20, 25, 30, 0.88);';
 
 export default class LoginManagerSwitch extends Extension {
     enable() {

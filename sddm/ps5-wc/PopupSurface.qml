@@ -3,8 +3,9 @@ import QtQuick
 Canvas {
     id: surface
     property real radius: 12
-    readonly property color highlight: Qt.rgba(0.215, 0.221, 0.225, 1)
-    readonly property color shade: Qt.rgba(0.079, 0.099, 0.117, 1)
+    readonly property real panelAlpha: 0.88
+    readonly property color highlight: Qt.rgba(0.215, 0.221, 0.225, panelAlpha)
+    readonly property color shade: Qt.rgba(0.079, 0.099, 0.117, panelAlpha)
 
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
