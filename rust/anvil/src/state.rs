@@ -785,7 +785,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
 
         use smithay::wayland::compositor::CompositorHandler;
 
-        let (xwayland, client) = XWayland::spawn(
+        // Minimal systems can start the seat before the X11 tmpfiles
+        // directory exists. Avoid probing every display slot in that case.
+        if !std::path::Path::new("/tmp/.X11-unix").is_dir() {
+            warn!("Missing /tmp/.X11-unix. Continuing with native Wayland clients only.");
+            return;
+        }
+        let (xwayland, client) = match XWayland::spawn(
             &self.display_handle,
             None,
             std::iter::empty::<(String, String)>(),
@@ -793,8 +799,13 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             Stdio::null(),
             Stdio::null(),
             |_| (),
-        )
-        .expect("failed to start XWayland");
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                warn!(%error, "Cannot start XWayland. Continuing with native Wayland clients only.");
+                return;
+            }
+        };
 
         let ret = self
             .handle
@@ -809,17 +820,23 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                         .unwrap_or(1.);
                     data.client_compositor_state(&client)
                         .set_client_scale(xwayland_scale);
-                    let mut wm = X11Wm::start_wm(data.handle.clone(), x11_socket, client.clone())
-                        .expect("Failed to attach X11 Window Manager");
+                    let mut wm = match X11Wm::start_wm(data.handle.clone(), x11_socket, client.clone()) {
+                        Ok(wm) => wm,
+                        Err(error) => {
+                            warn!(%error, "Cannot attach the X11 window manager. Continuing with native Wayland clients only.");
+                            return;
+                        }
+                    };
 
                     let mut cursor = Cursor::load();
                     let (_, image) = cursor.image(Default::default(), 1, Duration::ZERO);
-                    wm.set_cursor(
+                    if let Err(error) = wm.set_cursor(
                         &image.pixels_rgba,
                         Size::from((image.width as u16, image.height as u16)),
                         Point::from((image.xhot as u16, image.yhot as u16)),
-                    )
-                    .expect("Failed to set xwayland default cursor");
+                    ) {
+                        warn!(%error, "Could not set the XWayland cursor");
+                    }
                     data.xwm = Some(wm);
                     data.xdisplay = Some(display_number);
                     crate::steam::install(data, display_number);

@@ -11,7 +11,7 @@ def jobs(cpus, available):
     return max(1, min(8, cpus - 1, (available - 768 * MIB) // (1280 * MIB)))
 
 
-def headroom(proc=Path("/proc"), groups=Path("/sys/fs/cgroup")):
+def capacity(cpus, proc=Path("/proc"), groups=Path("/sys/fs/cgroup")):
     try:
         info = (proc / "meminfo").read_text().splitlines()
         available = next(int(line.split()[1]) * 1024 for line in info if line.startswith("MemAvailable:"))
@@ -22,7 +22,7 @@ def headroom(proc=Path("/proc"), groups=Path("/sys/fs/cgroup")):
                      if line.startswith("0::"))
         path = groups / entry.lstrip("/")
         if ".." in path.parts:
-            return available
+            return cpus, available
         while True:
             try:
                 limit = int((path / "memory.max").read_text())
@@ -30,13 +30,21 @@ def headroom(proc=Path("/proc"), groups=Path("/sys/fs/cgroup")):
                 available = min(available, limit - used)
             except (OSError, ValueError):
                 pass  # No limit here. A parent slice can still be constrained.
+            # Affinity can still expose all host CPUs under a CFS quota.
+            # Round up fractional CPUs here. jobs() reserves one afterwards.
+            try:
+                quota, period = map(int, (path / "cpu.max").read_text().split())
+                if quota > 0 and period > 0:
+                    cpus = min(cpus, (quota + period - 1) // period)
+            except (OSError, ValueError):
+                pass  # Includes "max PERIOD" and cgroups without a CPU controller.
             if path == groups:
                 break
             path = path.parent
     except (OSError, StopIteration):
         pass
-    return available
+    return cpus, available
 
 
 if __name__ == "__main__":
-    print(jobs(len(os.sched_getaffinity(0)), headroom()))
+    print(jobs(*capacity(len(os.sched_getaffinity(0)))))

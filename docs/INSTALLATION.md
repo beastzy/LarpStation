@@ -16,7 +16,7 @@ commit before registering it. `./start --version` shows the revision of the
 binary the login screen will run.
 
 The installer limits parallel Rust compilation using available memory, Linux
-cgroup v2 memory limits, and the CPUs available to the session. It uses
+cgroup v2 memory and CPU quotas, and the CPUs available to the session. It uses
 one to eight jobs. Set `CARGO_BUILD_JOBS=1 ./install.sh` to force a single job.
 
 ## Cursor and optional components
@@ -82,6 +82,12 @@ controls, and Foot for the terminal shortcut. Then run:
 ./install.sh --skip-deps
 ```
 
+See the [installation test results](INSTALLATION-TESTS.md) for the package
+plans, virtual graphics adapters and build limits tested. On Debian and
+Ubuntu, the installer checks APT candidates after updating the package lists.
+The stock Debian 12 and Ubuntu 24.04 repositories tested lacked SDL3 development
+packages. Disabling the login theme alone will not resolve that dependency.
+
 ## Session registration
 
 After installing, sign out and choose **LarpStation** from the session picker.
@@ -95,6 +101,12 @@ Updates reuse the checkout's registered session ID and remove duplicate entries 
 
 To run from an active local TTY, use `./start --tty`. To open in an existing
 desktop, use `./start --nested`.
+
+Some SDDM session wrappers split the launcher path at spaces. A checkout
+path without whitespace works with those wrappers. If XWayland or the
+system-managed `/tmp/.X11-unix` directory is missing, LarpStation logs a
+warning and keeps native Wayland clients available. X11 applications and
+Steam startup require a working XWayland setup.
 
 ## SDDM login theme
 

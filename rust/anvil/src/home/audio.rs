@@ -187,6 +187,9 @@ pub(super) fn pulse_session() -> bool {
 impl Device {
     fn open(prefer_pulse: bool) -> Option<Self> {
         unsafe {
+            // Audio can initialize SDL before the gamepad worker. In either
+            // order, leave SIGTERM with the session instead of queuing SDL_EVENT_QUIT.
+            SDL_SetHint(c"SDL_NO_SIGNAL_HANDLERS".as_ptr(), c"1".as_ptr());
             // Follow the same server as the volume controls. Keep the hint local
             // to SDL initialization and fall back to autodetection on failure.
             let key = c"SDL_AUDIO_DRIVER".as_ptr();

@@ -635,10 +635,10 @@ mod tests {
             assert_eq!(at(60, 44), 0xff00ff00);
             assert_eq!(at(60, 76), 0);
             // On this output, normal symbols extend 31 pixels from center.
-            // Recent artwork extends 43 pixels at rest and 54 on focus.
-            assert_eq!(at(60, 20), 0xff00ff00);
-            assert_eq!(at(60, 11), if selected { 0xff00ff00 } else { 0 });
-            assert_eq!(at(60, 3), 0);
+            // Recent artwork extends 46 pixels at rest and 57 on focus.
+            assert_eq!(at(60, 16), 0xff00ff00);
+            assert_eq!(at(60, 5), if selected { 0xff00ff00 } else { 0 });
+            assert_eq!(at(60, 0), 0);
         }
     }
 

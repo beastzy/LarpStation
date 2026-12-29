@@ -135,6 +135,7 @@ pub struct UdevData {
     dmabuf_state: Option<(DmabufState, DmabufGlobal)>,
     syncobj_state: Option<DrmSyncobjState>,
     primary_gpu: DrmNode,
+    software_primary: bool,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     backends: HashMap<DrmNode, BackendData>,
     pointer_images: HashMap<(CursorIcon, i32, usize), MemoryRenderBuffer>,
@@ -338,6 +339,7 @@ pub fn run_udev() -> Result<(), String> {
         syncobj_state: None,
         session,
         primary_gpu,
+        software_primary: false,
         gpus,
         backends: HashMap::new(),
         pointer_image: crate::cursor::Cursor::load(),
@@ -1016,14 +1018,23 @@ impl AnvilState<UdevData> {
             let primary = self.backend_data.primary_gpu;
             let is_primary = node == primary || primary.node_with_type(NodeType::Primary)
                 .and_then(Result::ok) == Some(node);
-            let render_node = if egl_device.is_software() {
-                if !is_primary {
-                    return Err(DeviceAddError::NoRenderNode);
-                }
+            let software = egl_device.is_software();
+            if is_primary {
+                self.backend_data.software_primary = software;
+            }
+            let render_node = if !software {
+                egl_device.try_get_render_node().ok().flatten().unwrap_or(node)
+            } else if is_primary {
                 info!(%node, "Using Mesa software rendering on the primary DRM device");
                 primary
+            } else if self.backend_data.software_primary {
+                // Separate virtual cards may reject each other's scanout buffers.
+                // Give software adapters with a render node a local GBM allocator.
+                node.node_with_type(NodeType::Render)
+                    .and_then(Result::ok)
+                    .ok_or(DeviceAddError::NoRenderNode)?
             } else {
-                egl_device.try_get_render_node().ok().flatten().unwrap_or(node)
+                return Err(DeviceAddError::NoRenderNode);
             };
             self.backend_data
                 .gpus

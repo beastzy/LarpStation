@@ -112,6 +112,19 @@ install_theme_search() {
     run sudo "$@" yt-dlp || printf '%s\n' 'Install yt-dlp separately to use online theme search.' >&2
 }
 
+# Probe the active repositories instead of assuming the same packages exist
+# on every Ubuntu derivative or blocking a machine with suitable backports.
+check_apt_candidates() {
+    if "$dry_run"; then return 0; fi
+    missing=
+    for package do
+        if ! LC_ALL=C apt-cache policy "$package" | grep -Eq '^[[:space:]]*Candidate: [0-9]'; then
+            missing="$missing $package"
+        fi
+    done
+    [ -z "$missing" ] || die "No APT candidate on ${PRETTY_NAME:-$ID} for$missing. Check enabled repositories or use a release with these packages such as Debian 13 or Ubuntu 26.04. See docs/INSTALLATION.md."
+}
+
 install_dependencies() {
     [ -r /etc/os-release ] || die 'Cannot detect your distribution. See README.md and use --skip-deps.'
     ID=
@@ -147,15 +160,24 @@ install_dependencies() {
                         qml6-module-qtquick-controls qml6-module-qtquick-templates \
                         qml6-module-qtquick-window qml6-module-qtqml-workerscript qt6-svg-plugins \
                         qt6-image-formats-plugins
+                    # A minimal Ubuntu system can install SDDM without its
+                    # default X11 server. Leave existing greeter setups alone.
+                    if [ -n "$sddm_package" ] && ! "$wayland_greeter"; then
+                        set -- "$@" xserver-xorg-core xserver-xorg-input-libinput xauth
+                    fi
                 fi
                 run sudo apt-get update
+                required=libsdl3-dev
+                if ! "$theme_only"; then required="$required libdisplay-info-dev"; fi
+                if [ "$theme" = yes ]; then required="$required qt6-svg-plugins"; fi
+                check_apt_candidates $required
                 if "$theme_only"; then
                     run sudo apt-get install -y build-essential pkg-config python3 libsdl3-dev libsndfile1-dev pulseaudio-utils "$@" ||
                         die 'APT could not install SDDM or a theme dependency. Check the APT error above.'
                     return
                 fi
                 run sudo apt-get install -y build-essential pkg-config curl ca-certificates xdg-utils libsecret-tools \
-                    libwayland-dev libxkbcommon-dev libudev-dev libdrm-dev libdisplay-info-dev libgbm-dev libegl-dev \
+                    libwayland-dev libxkbcommon-dev udev libudev-dev libdrm-dev libdisplay-info-dev libgbm-dev libegl-dev \
                     libgles-dev libinput-dev libseat-dev libevdev-dev libpixman-1-dev libsdl3-dev \
                     libsndfile1-dev libcairo2-dev libpango1.0-dev libglib2.0-dev libgtk-3-dev \
                     libgdk-pixbuf-2.0-dev \
@@ -176,15 +198,16 @@ install_dependencies() {
                     fi
                 fi
                 if "$theme_only"; then
-                    run sudo dnf install -y pkgconf-pkg-config python3 SDL3-devel libsndfile-devel pulseaudio-utils "$@"
+                    run sudo dnf install -y "$@" pkgconf-pkg-config python3 SDL3-devel libsndfile-devel pulseaudio-utils
                     return
                 fi
-                run sudo dnf install -y gcc pkgconf-pkg-config curl ca-certificates xdg-utils libsecret \
-                    wayland-devel libxkbcommon-devel systemd-devel libdrm-devel libdisplay-info-devel mesa-libgbm-devel \
+                # DNF5 requires options before the first package name.
+                run sudo dnf install -y "$@" gcc pkgconf-pkg-config curl ca-certificates xdg-utils libsecret \
+                    wayland-devel libxkbcommon-devel systemd-udev systemd-devel libdrm-devel libdisplay-info-devel mesa-libgbm-devel \
                     libglvnd-devel libinput-devel libseat-devel libevdev-devel pixman-devel \
                     SDL3-devel libsndfile-devel cairo-devel pango-devel glib2-devel gtk3-devel \
                     gdk-pixbuf2-devel librsvg2-devel xorg-x11-server-Xwayland python3 \
-                    pulseaudio-utils playerctl foot desktop-file-utils ffmpeg-free mpv git "$@"
+                    pulseaudio-utils playerctl foot desktop-file-utils ffmpeg-free mpv git
                 install_theme_search dnf install -y
                 return
                 ;;

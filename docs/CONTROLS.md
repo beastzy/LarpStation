@@ -377,7 +377,7 @@ to the dock. Press Options to save from either row, or Select on the dock.
 Back or closing the dock cancels unsaved changes.
 
 - **Switcher** uses the artwork of the game or app you most recently opened
-  or resumed in this session. The artwork is 40% larger than a standard
+  or resumed in this session. The artwork is 50% larger than a standard
   symbol and grows another 25% on focus. Browsing the panel
   leaves the icon unchanged. Before the first launch or when artwork is
   unavailable, the standard Switcher symbol appears.
