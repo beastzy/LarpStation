@@ -44,10 +44,15 @@ cd LarpStation-beta
 ./install.sh
 ```
 
-The installer checks dependencies, builds the compositor, and registers **LarpStation** in your login manager. Sign out and select it in GDM or SDDM. To keep your current login theme, use `./install.sh --no-sddm-theme` instead. Use `./install.sh --dry-run` to preview the changes.
+The installer checks for Steam, Spotify, SDDM, and the LarpStation greeter before offering missing components. You can accept each offer separately. It also includes the **Bibata Material Noir Light** cursor at size 24.
+
+After installation, sign out and choose **LarpStation** in GDM or SDDM. See the [installation guide](docs/INSTALLATION.md) for package sources and login options.
 
 | From the checkout | Command |
 | --- | --- |
+| Preview the installation | `./install.sh --dry-run` |
+| Include missing apps and the SDDM theme | `./install.sh --with-apps --sddm-theme` |
+| Keep your existing apps and login theme | `./install.sh --no-apps --no-sddm-theme` |
 | Preview inside your desktop | `./start --nested` |
 | Start from a Linux TTY | `./start --tty` |
 | Preview removal | `./uninstall.sh --dry-run` |

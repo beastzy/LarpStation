@@ -23,6 +23,70 @@ use smithay::reexports::{
     },
 };
 
+// Use the same Steam package for background startup, actions, library
+// discovery and IPC. A native install takes precedence over stale sandbox data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Package {
+    Native,
+    Flatpak,
+    Snap,
+}
+
+impl Package {
+    pub(crate) fn current() -> Self {
+        static PACKAGE: std::sync::OnceLock<Package> = std::sync::OnceLock::new();
+        *PACKAGE.get_or_init(|| {
+            if let Some(path) = gio::glib::find_program_in_path("steam") {
+                if path.ends_with("snap/bin/steam") {
+                    return Self::Snap;
+                }
+                return Self::Native;
+            }
+            if gio::glib::find_program_in_path("flatpak").is_some()
+                && gio::DesktopAppInfo::new("com.valvesoftware.Steam.desktop").is_some()
+            {
+                return Self::Flatpak;
+            }
+            if Path::new("/snap/bin/steam").exists() || Path::new("/var/lib/snapd/snap/bin/steam").exists() {
+                return Self::Snap;
+            }
+            Self::Native
+        })
+    }
+
+    pub(crate) fn launcher(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Self::Native => ("steam", &[]),
+            Self::Flatpak => ("flatpak", &["run", "com.valvesoftware.Steam"]),
+            Self::Snap => ("snap", &["run", "steam"]),
+        }
+    }
+
+    fn home(self, home: &Path) -> PathBuf {
+        match self {
+            Self::Native => home.to_owned(),
+            Self::Flatpak => home.join(".var/app/com.valvesoftware.Steam"),
+            Self::Snap => home.join("snap/steam/common"),
+        }
+    }
+
+    pub(crate) fn library(self, home: &Path, data: &Path) -> Option<PathBuf> {
+        let base = self.home(home);
+        let primary = match self {
+            Self::Native => data.join("Steam"),
+            Self::Flatpak | Self::Snap => base.join(".local/share/Steam"),
+        };
+        [
+            primary,
+            base.join(".steam/steam"),
+            base.join("data/Steam"),
+            home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
+        ]
+        .into_iter()
+        .find(|path| path.is_dir())
+    }
+}
+
 const BOOT_TIMEOUT: Duration = Duration::from_secs(40);
 const STOP_TIMEOUT: Duration = Duration::from_secs(12);
 
@@ -142,8 +206,10 @@ impl Session {
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new("steam");
+        let (program, prefix) = Package::current().launcher();
+        let mut command = Command::new(program);
         command
+            .args(prefix)
             .args(args)
             .env("DISPLAY", &self.display)
             .env("WAYLAND_DISPLAY", &self.wayland)
@@ -379,7 +445,7 @@ pub(crate) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, display: 
         token: format!("{}-{}", std::process::id(), chrono::Utc::now().timestamp_micros()),
         native,
         root: state.home.root.clone(),
-        fifo: gio::glib::home_dir().join(".steam/steam.pipe"),
+        fifo: Package::current().home(&gio::glib::home_dir()).join(".steam/steam.pipe"),
         uid: meta.uid(),
     };
     let (events, receiver) = channel::channel::<(Option<u64>, Result<(), String>)>();
@@ -415,4 +481,35 @@ fn native_session_starts_steam_immediately_and_nested_waits_for_play() {
     assert!(nested.try_recv().is_err());
     assert!(steam.play(1, "123".into()));
     assert!(matches!(nested.try_recv(), Ok(Request::Play { serial: 1, .. })));
+}
+
+#[test]
+fn steam_packages_keep_their_launch_and_ipc_paths_together() {
+    let home = Path::new("/home/player");
+    for (package, path, program, args) in [
+        (Package::Native, "/home/player", "steam", &[][..]),
+        (Package::Flatpak, "/home/player/.var/app/com.valvesoftware.Steam", "flatpak",
+            &["run", "com.valvesoftware.Steam"][..]),
+        (Package::Snap, "/home/player/snap/steam/common", "snap", &["run", "steam"][..]),
+    ] {
+        assert_eq!(package.home(home), Path::new(path));
+        assert_eq!(package.launcher(), (program, args));
+    }
+}
+
+#[test]
+fn steam_library_uses_the_selected_package_even_with_old_install_data() {
+    let root = std::env::temp_dir().join(format!("larpstation-steam-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let data = root.join("custom-data");
+    let native = data.join("Steam");
+    let flatpak = root.join(".var/app/com.valvesoftware.Steam/.local/share/Steam");
+    let snap = root.join("snap/steam/common/.local/share/Steam");
+    for dir in [&flatpak, &snap, &native] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    assert_eq!(Package::Native.library(&root, &data), Some(native));
+    assert_eq!(Package::Flatpak.library(&root, &data), Some(flatpak));
+    assert_eq!(Package::Snap.library(&root, &data), Some(snap));
+    fs::remove_dir_all(root).unwrap();
 }

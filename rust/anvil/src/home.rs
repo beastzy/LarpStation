@@ -2946,13 +2946,7 @@ fn steam_directory() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".local/share"));
-    [
-        data.join("Steam"),
-        home.join(".steam/steam"),
-        home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
-    ]
-    .into_iter()
-    .find(|path| path.is_dir())
+    crate::steam::Package::current().library(&home, &data)
 }
 
 fn steam_games(root: &Path) -> Vec<Entry> {

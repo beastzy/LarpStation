@@ -1,0 +1,93 @@
+# Sourced by install.sh. Never read an answer from a pipe or the in-app updater.
+offer_component() {
+    if "$dry_run"; then
+        printf '  Would ask: %s\n' "$1"
+        return 1
+    fi
+    [ -t 0 ] && [ -z "${PS5_WC_UPDATE_SOCKET:-}" ] || return 1
+    printf '%s [y/N] ' "$1"
+    IFS= read -r answer || return 1
+    case "$answer" in y|Y|yes|Yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+app_present() {
+    command -v "$1" >/dev/null 2>&1 || [ -x "/usr/games/$1" ] ||
+        [ -x "/snap/bin/$1" ] || [ -x "/var/lib/snapd/snap/bin/$1" ] ||
+        { command -v flatpak >/dev/null 2>&1 &&
+            { flatpak info --user "$2" >/dev/null 2>&1 ||
+              flatpak info --system "$2" >/dev/null 2>&1; }; } ||
+        { command -v snap >/dev/null 2>&1 && snap list "$1" >/dev/null 2>&1; }
+}
+
+choose_app() {
+    if app_present "$1" "$2"; then
+        printf '%s is already installed. Keeping it.\n' "$3"
+    elif [ "$apps" = yes ] || offer_component "Install $3 for this user from Flathub (including Flatpak if needed)?"; then
+        selected_apps="$selected_apps $2"
+    fi
+}
+
+choose_components() {
+    selected_apps=
+    if ! "$theme_only" && ! "$skip_deps" && [ "$apps" != no ] && [ -z "${PS5_WC_UPDATE_SOCKET:-}" ]; then
+        choose_app steam com.valvesoftware.Steam Steam
+        choose_app spotify com.spotify.Client Spotify
+    fi
+
+    sddm_package=sddm
+    if command -v sddm >/dev/null 2>&1; then sddm_package=; fi
+    [ "$theme" = auto ] || return 0
+    theme=no
+    dropin=/etc/sddm.conf.d/zz-ps5-wc-beta.conf
+    marker=/usr/share/sddm/themes/ps5-wc/.ps5-wc-install
+    if [ -f "$dropin" ] && [ "$(head -n 1 "$dropin")" = "# Installed by $root" ]; then
+        if [ -z "$sddm_package" ]; then
+            printf '%s\n' 'Refreshing the existing LarpStation SDDM theme.'
+            theme=yes
+        elif ! "$skip_deps" && offer_component 'Install SDDM for the existing LarpStation login theme?'; then
+            theme=yes
+        fi
+    elif [ -e "$dropin" ] || [ -e "$marker" ]; then
+        printf '%s\n' 'Keeping the LarpStation SDDM theme managed by another installation.'
+    elif [ -z "$sddm_package" ]; then
+        if offer_component 'SDDM is installed. Apply the LarpStation login theme for all users?'; then theme=yes; fi
+    elif ! "$skip_deps" && offer_component 'Install SDDM and the LarpStation login theme for all users?'; then
+        theme=yes
+    fi
+}
+
+install_apps() {
+    [ -n "$selected_apps" ] || return 0
+    if ! command -v flatpak >/dev/null 2>&1; then
+        case "$family" in
+            arch|cachyos|manjaro|endeavouros) run sudo pacman -S --needed --noconfirm flatpak ;;
+            debian|ubuntu|linuxmint|pop) run sudo apt-get install -y --no-install-recommends flatpak ;;
+            fedora|nobara) run sudo dnf install -y flatpak ;;
+            *) printf '%s\n' 'Install Flatpak to use the optional apps on this distribution.' >&2; return 1 ;;
+        esac || return 1
+    fi
+    if ! flatpak remotes --user --columns=name 2>/dev/null | grep -Fxq flathub; then
+        run flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || return 1
+    fi
+    failed=false
+    for app in $selected_apps; do
+        if ! run flatpak install --user --noninteractive -y flathub "$app"; then
+            printf 'Could not install %s from Flathub.\n' "$app" >&2
+            failed=true
+        fi
+    done
+    ! "$failed"
+}
+
+install_cursor() {
+    name=Bibata-Material-Noir-Light
+    for base in "$root/state/icons" "${XDG_DATA_HOME:-$HOME/.local/share}/icons" "$HOME/.icons" /usr/local/share/icons /usr/share/icons; do
+        if [ -r "$base/$name/cursors/default" ]; then
+            printf 'Using existing %s cursor from %s.\n' "$name" "$base"
+            return 0
+        fi
+    done
+    # The theme is private to this checkout. Never change GNOME's settings.
+    run mkdir -p "$root/state/icons"
+    run tar -xzf "$root/assets/cursors/$name.tar.gz" -C "$root/state/icons"
+}

@@ -20,7 +20,20 @@ if [ ! -x "$compositor" ] && [ -x "$project/rust/target/$profile/ps5-wc" ]; then
     compositor="$project/rust/target/$profile/ps5-wc"
 fi
 export CONSOLE_DE_WAYLAND_ROOT="$project" PATH="$project/bin:$PATH"
-export XDG_DATA_DIRS="${XDG_DATA_DIRS:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/exports/share:/var/lib/flatpak/exports/share:/usr/local/share:/usr/share}"
+if [ -x /usr/games/steam ]; then PATH="$PATH:/usr/games"; fi
+# Make desktop exports available even when the login manager set a minimal XDG path.
+data_home=${XDG_DATA_HOME:-$HOME/.local/share}
+XDG_DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+for dir in /var/lib/snapd/desktop /var/lib/flatpak/exports/share "$data_home/flatpak/exports/share"; do
+    case ":$XDG_DATA_DIRS:" in
+        *":$dir:"*) ;;
+        *) XDG_DATA_DIRS="$dir:$XDG_DATA_DIRS" ;;
+    esac
+done
+export XDG_DATA_DIRS
+# Scope the cursor to this compositor, Xwayland and its child applications.
+export XCURSOR_THEME=Bibata-Material-Noir-Light XCURSOR_SIZE=24
+export XCURSOR_PATH="$project/state/icons:$data_home/icons:$HOME/.icons:/usr/local/share/icons:/usr/share/icons:${XCURSOR_PATH:-/usr/share/pixmaps}"
 
 mode=${1:---nested}
 if [ "$#" -gt 0 ]; then shift; fi

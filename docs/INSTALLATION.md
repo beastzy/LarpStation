@@ -19,6 +19,34 @@ The installer limits parallel Rust compilation using available memory, Linux
 cgroup v2 memory limits, and the CPUs available to the session. It uses
 one to eight jobs. Set `CARGO_BUILD_JOBS=1 ./install.sh` to force a single job.
 
+## Cursor and optional components
+
+LarpStation uses [Bibata Material Noir Light](../assets/cursors/README.md)
+at size 24. The installer reuses an existing copy or extracts the bundled
+theme into `state/icons/` for this checkout. No download is needed for
+the cursor. The session sets its own cursor environment and leaves GNOME
+preferences unchanged. Applications and games can supply their own pointers.
+
+Run `./install.sh` in a terminal for individual prompts. The installer
+checks native commands, user and system Flatpaks, and Snaps before offering
+Steam or Spotify. Press Enter to skip an offer. For each app you accept,
+the installer uses a per-user Flathub package
+([Steam](https://github.com/flathub/com.valvesoftware.Steam) or
+[Spotify](https://github.com/flathub/com.spotify.Client)).
+The first download may include Flatpak and the app's runtime. Sign in
+through each app after installation. You can retry a failed download
+without removing a working desktop.
+
+- `./install.sh --with-apps` installs both missing apps without app prompts.
+- `./install.sh --no-apps` skips both. Updates from Settings, theme-only
+  installs and `--skip-deps` also skip optional apps.
+- `./install.sh --with-apps --sddm-theme --dry-run` previews the full plan.
+
+Without a terminal, the installer skips optional offers unless you request
+them with flags. It keeps the greeter up to date when this checkout owns
+the theme. Uninstalling the session leaves Steam, Spotify and system
+packages in place.
+
 ## Upgrading from PS5-WC
 
 Keep the existing checkout in place. Use **Settings → System → Updates** or run the following from your existing checkout if its origin is the official repository.
@@ -36,7 +64,7 @@ The launcher now runs `larpstation`. The previous session ID, settings, captures
 Automatic dependency installation supports Arch and CachyOS, Fedora, and
 Debian and Ubuntu releases with SDL3 development packages. A native session
 uses DRM/KMS and needs working graphics drivers plus a seat managed by
-logind or seatd. Steam is installed separately for the Games page.
+logind or seatd. Steam is optional and provides the Games library.
 
 On other distributions, the installer checks for existing tools and pkg-config
 modules and lists missing dependencies. It leaves package selection to you.
@@ -70,7 +98,16 @@ desktop, use `./start --nested`.
 
 ## SDDM login theme
 
-When SDDM is installed, the beta installer offers the LarpStation theme to everyone at the login screen. Use `./install.sh --no-sddm-theme` for the desktop session alone. Use `./install.sh --sddm-theme` to request SDDM and its theme dependencies explicitly. Choose GDM or SDDM through **Change Login Manager** when both are available. The desktop session is listed as **LarpStation** in either manager.
+If SDDM is missing, the installer offers SDDM and the bundled LarpStation
+greeter together. If SDDM is already installed, it offers just the missing
+theme and its dependencies. The theme applies to all users and includes
+the profile picker, controller plugin, startup animation, audio and login
+manager switcher. A theme owned by another checkout is left in place.
+
+Use `./install.sh --no-sddm-theme` to keep your current greeter or
+`./install.sh --sddm-theme` to request SDDM and the LarpStation theme.
+Choose GDM or SDDM through **Change Login Manager** when both are
+available. The desktop session is listed as **LarpStation** in either manager.
 
 Use `./install.sh --sddm-theme-only` to install the theme and SDDM without
 rebuilding LarpStation. On Debian, the theme requires Debian 13 or later for a

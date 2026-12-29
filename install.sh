@@ -17,6 +17,7 @@ sudo() {
 
 root=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
 theme=auto
+apps=auto
 theme_only=false
 wayland_greeter=false
 skip_deps=false
@@ -29,6 +30,8 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --with-apps) apps=yes ;;
+        --no-apps) apps=no ;;
         --sddm-theme) theme=yes ;;
         --sddm-theme-only) theme_only=true ;;
         --sddm-wayland) wayland_greeter=true ;;
@@ -44,7 +47,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --help|-h)
-            printf '%s\n' 'Usage: ./install.sh [--skip-deps] [--debug] [--dry-run] [--session-id ID] [--sddm-theme | --no-sddm-theme | --sddm-theme-only] [--sddm-wayland]'
+            printf '%s\n' 'Usage: ./install.sh [--with-apps | --no-apps] [--skip-deps] [--debug] [--dry-run] [--session-id ID] [--sddm-theme | --no-sddm-theme | --sddm-theme-only] [--sddm-wayland]'
             exit 0
             ;;
         *) die "Unknown option: $1" ;;
@@ -53,7 +56,7 @@ while [ "$#" -gt 0 ]; do
 done
 
 # Fail before installing packages if the checkout is missing its UI assets.
-for asset in assets/icons/ps-background.png assets/ui/settings_startup_gradient.png \
+for asset in assets/cursors/Bibata-Material-Noir-Light.tar.gz assets/icons/ps-background.png assets/ui/settings_startup_gradient.png \
     assets/ui/welcome-hub-wallpaper.png assets/ui/library-wave.png assets/sfx/PS5_Home_Menu.mp3 \
     assets/sfx/PS5_Home.mp3 assets/sfx/PS5_Peripherals.mp3 \
     assets/sfx/PS5_Change.mp3 assets/sfx/PS5_Select.mp3 assets/sfx/Cancel.mp3 \
@@ -92,9 +95,10 @@ if "$wayland_greeter"; then
     theme=yes
 fi
 
-if [ "$theme" = auto ]; then
-    if command -v sddm >/dev/null 2>&1; then theme=yes; else theme=no; fi
+if [ "$apps" = yes ] && { "$theme_only" || "$skip_deps"; }; then
+    die '--with-apps requires a full install with package dependencies enabled.'
 fi
+. "$root/bin/ps5-wc-components"
 
 progress() {
     if [ -n "${PS5_WC_UPDATE_SOCKET:-}" ]; then
@@ -118,7 +122,7 @@ install_dependencies() {
         case "$family" in
             arch|cachyos|manjaro|endeavouros)
                 set --
-                if [ "$theme" = yes ]; then set -- sddm qt6-declarative qt6-svg qt6-imageformats; fi
+                if [ "$theme" = yes ]; then set -- ${sddm_package:+"$sddm_package"} qt6-declarative qt6-svg qt6-imageformats; fi
                 if "$theme_only"; then
                     run sudo pacman -S --needed --noconfirm base-devel python sdl3 libsndfile libpulse "$@"
                     return
@@ -138,7 +142,7 @@ install_dependencies() {
                         die 'Debian 12 ships Qt 5 SDDM. The LarpStation theme requires the Qt 6 greeter and SDL3 provided by Debian 13 or later.'
                     fi
                     # Debian's recommended Breeze theme pulls in Plasma Workspace.
-                    set -- --no-install-recommends sddm libpam-systemd libgl1-mesa-dri \
+                    set -- --no-install-recommends ${sddm_package:+"$sddm_package"} libpam-systemd libgl1-mesa-dri \
                         qt6-base-dev qt6-declarative-dev qml6-module-qtquick \
                         qml6-module-qtquick-controls qml6-module-qtquick-templates \
                         qml6-module-qtquick-window qml6-module-qtqml-workerscript qt6-svg-plugins \
@@ -163,7 +167,7 @@ install_dependencies() {
             fedora|nobara)
                 set --
                 if [ "$theme" = yes ]; then
-                    set -- --setopt=install_weak_deps=False sddm gcc-c++ qt6-qtbase-devel \
+                    set -- --setopt=install_weak_deps=False ${sddm_package:+"$sddm_package"} gcc-c++ qt6-qtbase-devel \
                         qt6-qtdeclarative-devel qt6-qtsvg qt6-qtimageformats
                     # Fedora splits out the greeter's display server. Reuse an
                     # installed backend, or use Xorg without another desktop session.
@@ -223,6 +227,7 @@ if ! "$dry_run"; then
     [ -w "$root" ] || die 'Use a checkout that your login user can write to.'
     [ -n "$sudo_path" ] || die 'Install sudo to set up the system session entry.'
 fi
+choose_components
 progress 42
 if ! "$skip_deps"; then install_dependencies; fi
 
@@ -253,6 +258,11 @@ if "$theme_only"; then
         printf 'Theme installed. It appears when SDDM is the active login manager.\n'
     fi
     exit 0
+fi
+
+install_cursor
+if ! install_apps; then
+    printf '%s\n' 'Continuing without unavailable optional apps. Retry with ./install.sh --with-apps.' >&2
 fi
 
 export PATH="$HOME/.cargo/bin:$PATH"

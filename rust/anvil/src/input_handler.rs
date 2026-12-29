@@ -196,9 +196,12 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                     self.toggle_console_control();
                 }
                 self.steam_ui_requested = true;
+                let (program, prefix) = crate::steam::Package::current().launcher();
+                let mut arguments: Vec<String> = prefix.iter().map(|arg| (*arg).into()).collect();
+                arguments.push(uri);
                 self.apply_home_action(HomeAction::Command {
-                    program: "steam".into(),
-                    arguments: vec![uri],
+                    program: program.into(),
+                    arguments,
                     hide_home: true,
                 });
                 let existing = self

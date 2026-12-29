@@ -64,7 +64,7 @@ impl<B: Backend> AnvilState<B> {
             context.setenv("DISABLE_LSFGVK", "1");
         }
 
-        let steam = id == "steam.desktop";
+        let steam = matches!(id, "steam.desktop" | "com.valvesoftware.Steam.desktop" | "steam_steam.desktop");
         let wm_class = app.startup_wm_class();
         if steam {
             launch

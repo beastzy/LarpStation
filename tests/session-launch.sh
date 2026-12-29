@@ -12,12 +12,15 @@ for profile in debug release; do
     cat > "$binary" <<SCRIPT
 #!/bin/sh
 [ "\$1" = --build-revision ] || exit 2
+[ "\$XCURSOR_THEME" = Bibata-Material-Noir-Light ] && [ "\$XCURSOR_SIZE" = 24 ] || exit 3
+case "\$XCURSOR_PATH" in "$fixture/state/icons:"*) ;; *) exit 4 ;; esac
+case ":\$XDG_DATA_DIRS:" in *:/var/lib/flatpak/exports/share:*) ;; *) exit 5 ;; esac
 printf '%s\\n' '$profile'
 SCRIPT
     chmod +x "$binary"
 done
 
-test "$("$fixture/start" --build-revision)" = release
+test "$(XDG_DATA_DIRS=/usr/share "$fixture/start" --build-revision)" = release
 printf '%s\n' debug > "$fixture/state/installed-profile"
 test "$("$fixture/start" --build-revision)" = debug
 printf '%s\n' release > "$fixture/state/installed-profile"

@@ -63,7 +63,7 @@ use smithay::{
     },
     input::{
         keyboard::LedState,
-        pointer::{CursorImageAttributes, CursorImageStatus},
+        pointer::{CursorIcon, CursorImageAttributes, CursorImageStatus},
     },
     output::{Mode as WlMode, Output, PhysicalProperties},
     reexports::{
@@ -137,7 +137,7 @@ pub struct UdevData {
     primary_gpu: DrmNode,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     backends: HashMap<DrmNode, BackendData>,
-    pointer_images: Vec<(xcursor::parser::Image, MemoryRenderBuffer)>,
+    pointer_images: HashMap<(CursorIcon, i32, usize), MemoryRenderBuffer>,
     pointer_element: PointerElement,
     #[cfg(feature = "debug")]
     fps_texture: Option<MultiTexture>,
@@ -341,7 +341,7 @@ pub fn run_udev() -> Result<(), String> {
         gpus,
         backends: HashMap::new(),
         pointer_image: crate::cursor::Cursor::load(),
-        pointer_images: Vec::new(),
+        pointer_images: HashMap::new(),
         pointer_element: PointerElement::default(),
         #[cfg(feature = "debug")]
         fps_texture: None,
@@ -1751,30 +1751,29 @@ impl AnvilState<UdevData> {
         .unwrap();
 
         let pointer_image = pointer_visible.then(|| {
-            // TODO use the output scale for HiDPI cursors.
-            let frame = self.backend_data.pointer_image.get_image(1, self.clock.now().into());
-            let pointer_images = &mut self.backend_data.pointer_images;
-            pointer_images
-                .iter()
-                .find_map(|(image, texture)| {
-                    if image == &frame {
-                        Some(texture.clone())
-                    } else {
-                        None
-                    }
-                })
-                .unwrap_or_else(|| {
-                    let buffer = MemoryRenderBuffer::from_slice(
-                        &frame.pixels_rgba,
-                        Fourcc::Argb8888,
-                        (frame.width as i32, frame.height as i32),
-                        1,
-                        Transform::Normal,
-                        None,
-                    );
-                    pointer_images.push((frame, buffer.clone()));
-                    buffer
-                })
+            let shape = match self.cursor_status {
+                CursorImageStatus::Named(shape) => shape,
+                _ => CursorIcon::Default,
+            };
+            let scale = output.current_scale().integer_scale().max(1);
+            let (index, frame) = self.backend_data.pointer_image.image(
+                shape, scale as u32, self.clock.now().into(),
+            );
+            let buffer = self.backend_data.pointer_images.entry((shape, scale, index)).or_insert_with(|| {
+                MemoryRenderBuffer::from_slice(
+                    &frame.pixels_rgba,
+                    Fourcc::Argb8888,
+                    (frame.width as i32, frame.height as i32),
+                    scale,
+                    Transform::Normal,
+                    None,
+                )
+            });
+            let hotspot = Point::from((
+                f64::from(frame.xhot) / f64::from(scale),
+                f64::from(frame.yhot) / f64::from(scale),
+            ));
+            (buffer.clone(), hotspot)
         });
 
         let primary_output = self.space.outputs().next() == Some(&output);
@@ -1975,7 +1974,7 @@ fn render_surface<'a>(
     space: &Space<WindowElement>,
     output: &Output,
     pointer_location: Point<f64, Logical>,
-    pointer_image: Option<&MemoryRenderBuffer>,
+    pointer_image: Option<&(MemoryRenderBuffer, Point<f64, Logical>)>,
     pointer_element: &mut PointerElement,
     dnd_icon: &Option<DndIcon>,
     cursor_status: &mut CursorImageStatus,
@@ -2002,13 +2001,13 @@ fn render_surface<'a>(
                     .lock()
                     .unwrap()
                     .hotspot
-            })
+            }).to_f64()
         } else {
-            (0, 0).into()
+            pointer_image.map(|(_, hotspot)| *hotspot).unwrap_or_default()
         };
         let cursor_pos = pointer_location - output_geometry.loc.to_f64();
 
-        if let Some(image) = pointer_image {
+        if let Some((image, _)) = pointer_image {
             pointer_element.set_buffer(image.clone());
         }
 
@@ -2033,7 +2032,7 @@ fn render_surface<'a>(
         custom_elements.extend(
             pointer_element.render_elements(
                 renderer,
-                (cursor_pos - cursor_hotspot.to_f64())
+                (cursor_pos - cursor_hotspot)
                     .to_physical(scale)
                     .to_i32_round(),
                 scale,
