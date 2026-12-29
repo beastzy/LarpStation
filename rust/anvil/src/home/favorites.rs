@@ -95,7 +95,6 @@ impl Home {
         let page = self.page;
         let previous = self.favorites.clone();
         if !self.favorites.toggle(page, &id) {
-            self.cue(super::Cue::ErrorToast);
             self.notice = Some("Unpin a favorite to make room.".into());
             self.changed();
             return;
@@ -107,16 +106,10 @@ impl Home {
         if let Err(error) = result {
             let _ = fs::remove_file(&temporary);
             self.favorites = previous;
-            self.cue(super::Cue::ErrorToast);
             self.notice = Some(format!("Could not save favorites: {error}"));
             self.changed();
             return;
         }
-        self.cue(if self.favorites.contains(page, &id) {
-            super::Cue::CheckOn
-        } else {
-            super::Cue::CheckOff
-        });
         self.overlay = Overlay::None;
         if page == Page::Games {
             self.games = ordered(&self.root, "game_order", std::mem::take(&mut self.games));

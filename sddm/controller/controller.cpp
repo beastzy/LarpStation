@@ -258,7 +258,9 @@ public:
         if (!player || !player->normalizeMixer || sessionStarted)
             return;
         static QElapsedTimer lastProbe;
-        if (lastProbe.isValid() && lastProbe.elapsed() < 10000)
+        // Coalesce overlapping greeter views, but allow a refresh before
+        // the codec can autosuspend again during password entry.
+        if (lastProbe.isValid() && lastProbe.elapsed() < 1500)
             return;
         lastProbe.start();
         const auto helper = player->directory.resolved(QUrl("prepare.py")).toLocalFile();

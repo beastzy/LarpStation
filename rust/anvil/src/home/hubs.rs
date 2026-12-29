@@ -706,10 +706,6 @@ impl Home {
         }
         HomeAction::None
     }
-    pub(super) fn gallery_filter(&self) -> usize {
-        self.hubs.gallery_filter
-    }
-
     pub(super) fn open_gallery(&mut self) {
         self.open_hub(View::Gallery(None));
     }

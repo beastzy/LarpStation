@@ -46,10 +46,9 @@ intro, and optional user-supplied effects.
 ## Additional recordings
 
 The [recording credits](../assets/sfx/CREDITS.md) list the prompt responses,
-two trophy sounds, four classic navigation sets and four panel and keyboard
-recordings. The PS5 profile is the
+two trophy sounds, two keyboard sounds and four classic navigation sets. The PS5 profile is the
 default. Classic profiles affect only navigation, selection and Back.
-The SDL disk tests cover all 33 bundled effects, test muting, check each
+The SDL disk tests cover all 31 bundled effects, test muting, check each
 effect for clipping in isolation, and separately check the Home entrance mix.
 A matching waveform cannot establish that every event on a console uses the
 same recording, volume or timing.
@@ -64,8 +63,8 @@ loads them on its audio worker when the session starts.
 | --- | --- | --- |
 | Desktop alerts and trophies | `notification.wav`, `achievement.wav`, `platinum.wav` | Recorded alert and trophy cues |
 | Actionable alert | `interactive.wav` | Major notification |
-| Page and panel changes | `change-space.wav`, `change-panel.wav`, `change-panel-2.wav` | Change Panel on entry or tab change, Change Panel 2 on return |
-| Adjustments | `slider.wav`, `switch-on.wav`, `switch-off.wav`, `checkbox-on.wav`, `checkbox-off.wav` | Keyboard Move for sliders, the two panel sounds for on and off |
+| Page and panel changes | `change-space.wav`, `change-panel.wav`, `change-panel-2.wav` | Move, Select, Back |
+| Adjustments | `slider.wav`, `switch-on.wav`, `switch-off.wav`, `checkbox-on.wav`, `checkbox-off.wav` | Move or Select |
 | Keyboard | `keyboard-open.wav`, `keyboard-move.wav`, `backspace.wav` | Dialog, Keyboard Move, Backspace |
 | Errors | `error-dialog.wav`, `error-toast.wav`, `text-error.wav` | `error.wav` or general notification |
 | Logout | `logout.wav` | Select |

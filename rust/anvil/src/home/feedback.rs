@@ -2,7 +2,6 @@
 //! Routine redraws and background updates never enter this path.
 use super::{
     control::{Panel, SwitcherFocus},
-    spotify_library::View as MusicView,
     Cue, Home, HomeAction, Keysym, Overlay, Page, SearchTab,
 };
 
@@ -11,10 +10,6 @@ pub(super) struct Feedback {
     pub(super) overlay: Overlay,
     page: Page,
     tab: SearchTab,
-    library: Option<usize>,
-    gallery_filter: usize,
-    settings_options: bool,
-    music: Option<MusicView>,
     dialog: bool,
     keyboard: bool,
     confirming: bool,
@@ -27,17 +22,15 @@ pub(super) struct Feedback {
 
 impl Feedback {
     pub(super) fn read(home: &Home) -> Self {
-        let music = (home.control_panel == Some(Panel::Music)).then_some(home.spotify_library.view);
         Self {
             version: home.version,
             overlay: home.overlay,
             page: home.page,
             tab: home.search_page,
-            library: home.library_tab(),
-            gallery_filter: home.gallery_filter(),
-            settings_options: home.page == Page::Settings && home.settings_options,
-            music,
-            keyboard: home.text_keyboard_open() || home.password_keyboard_open() || music == Some(MusicView::Setup),
+            keyboard: home.text_keyboard_open()
+                || home.password_keyboard_open()
+                || (home.control_panel == Some(Panel::Music)
+                    && home.spotify_library.view == super::spotify_library::View::Setup),
             confirming: home.control_panel == Some(Panel::Switcher)
                 && home.switcher_focus == SwitcherFocus::Confirm,
             dialog: home.scale_menu.is_some()
@@ -52,7 +45,9 @@ impl Feedback {
             // a saved query must not play an extra character sound.
             text_len: match home.overlay {
                 Overlay::Search | Overlay::Hubs => Some(home.search.len()),
-                Overlay::Control if music == Some(MusicView::Setup) => Some(home.spotify_library.draft.len()),
+                Overlay::Control if home.control_panel == Some(Panel::Music)
+                    && home.spotify_library.view == super::spotify_library::View::Setup =>
+                    Some(home.spotify_library.draft.len()),
                 _ => None,
             },
             selection: home.selected(),
@@ -128,22 +123,21 @@ impl Feedback {
         if self.dialog != next.dialog {
             return if next.dialog { Some(Cue::Dialog) } else { default };
         }
-        if self.page != next.page && matches!((self.page, next.page),
-            (Page::Games, Page::Apps) | (Page::Apps, Page::Games))
-        {
-            return Some(Cue::Space);
+        if self.panel != next.panel {
+            return Some(if next.panel.is_none() || default == Some(Cue::Cancel) {
+                Cue::PanelBack
+            } else {
+                Cue::Panel
+            });
         }
-        if self.page != next.page || self.panel != next.panel || self.music != next.music
-            || self.library != next.library || self.settings_options != next.settings_options
-            || self.tab != next.tab || self.gallery_filter != next.gallery_filter
-        {
-            let closing = default == Some(Cue::Cancel)
-                || (self.panel.is_some() && next.panel.is_none())
-                || (self.library.is_some() && next.library.is_none())
-                || (self.settings_options && !next.settings_options)
-                || (self.page == Page::Settings && next.page != Page::Settings);
-            return Some(if closing { Cue::PanelBack } else { Cue::Panel });
+        if self.page != next.page {
+            return Some(if matches!((self.page, next.page), (Page::Games, Page::Apps) | (Page::Apps, Page::Games)) {
+                Cue::Space
+            } else {
+                Cue::Panel
+            });
         }
+        if self.tab != next.tab { return Some(Cue::Panel); }
         if let (Some(a), Some(b)) = (self.text_len, next.text_len) {
             if a != b { return Some(if b < a { Cue::Backspace } else { Cue::Typing }); }
         }

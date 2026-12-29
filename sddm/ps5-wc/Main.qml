@@ -57,9 +57,24 @@ Rectangle {
     }
 
     function prepareDesktop() {
-        if (sessions.currentText === "LarpStation" && controller.item
+        if (audioEnabled && sessions.currentText === "LarpStation" && controller.item
             && typeof controller.item.sound.prepareDesktop === "function")
             controller.item.sound.prepareDesktop()
+    }
+
+    // A sleeping HDMI codec can stall discovery of unrelated speakers.
+    // Cover normal password entry without polling on an idle profile picker.
+    Timer {
+        id: desktopWarmup
+        property int remaining: 0
+        interval: 2400
+        repeat: true
+        running: remaining > 0 && root.signing && !root.busy && !root.loginComplete
+                 && root.audioEnabled && sessions.currentText === "LarpStation"
+        onTriggered: {
+            remaining -= 1
+            root.prepareDesktop()
+        }
     }
 
     function choose(index, useKeyboard = false) {
@@ -71,6 +86,7 @@ Rectangle {
         displayName = profile ? profile.label : ""
         profilePortrait = profile ? profile.portrait : ""
         signing = true
+        desktopWarmup.remaining = 5
         prepareDesktop()
         error = ""
         password.clear()

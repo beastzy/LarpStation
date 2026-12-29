@@ -97,14 +97,17 @@ greeter is active. When its own PulseAudio-compatible sound server is
 available, the greeter resets its output and playback stream to 100%.
 The Wayland greeter starts PipeWire during loading to reduce the delay
 before the music starts after logout. When LarpStation is selected, the
-greeter can wake a sleeping NVIDIA HDMI audio controller during password
-entry by reading its codec information once. It does not change GPU
-power settings or select HDMI as the output.
+greeter reads the NVIDIA HDMI codec header at profile selection and submission.
+It can refresh the header every 2.4 seconds for up to 12 seconds during
+password entry. This helps prevent an idle controller from delaying speaker
+discovery. GPU power settings and the selected output stay unchanged.
 
 After successful authentication, the greeter fades out and releases its
 output. The desktop checks the selected speaker, buffers the first music
 and effects together, and waits for the microphone state to settle.
-It leaves the microphone mute setting unchanged.
+On a slow audio startup the wallpaper stays visible until the output
+opens, with a limit of 2.65 seconds from mixer startup. Navigation can
+skip the entrance immediately. The microphone mute setting stays unchanged.
 Set `AudioEnabled=false` in the theme’s `theme.conf.user` to mute it.
 The SDDM theme plays the Welcome animation once per boot before revealing
 the profile picker. The particle sweep follows the greeter's display refresh

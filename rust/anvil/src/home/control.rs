@@ -391,6 +391,9 @@ impl Home {
                 cr.scale(1.25, 1.25);
             }
             if let Some((art, cover)) = self.switcher_dock_art() {
+                // Give cover art more room than a monochrome symbol. Scale
+                // about the existing center, leaving the hit target unchanged.
+                cr.scale(1.4, 1.4);
                 if cover {
                     super::rounded(cr, -50., -50., 100., 100., 14.);
                     cr.clip();

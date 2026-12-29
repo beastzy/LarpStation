@@ -18,6 +18,7 @@ const END: f64 = 3.49;
 #[derive(Debug, Default)]
 pub(super) struct Intro {
     pub(super) started: Option<Instant>,
+    pub(super) audio_deadline: Option<Instant>,
     pub(super) greeter_entrance: bool,
     pub(super) home_cue: bool,
     pub(super) notices: bool,
@@ -39,8 +40,28 @@ pub(super) struct Phase {
 
 impl Intro {
     pub(super) fn elapsed(&self, now: Instant) -> Option<f64> {
+        if self.audio_deadline.is_some() {
+            return Some(0.);
+        }
         self.started
             .map(|start| now.saturating_duration_since(start).as_secs_f64())
+    }
+
+    // Only the wallpaper is visible until the first usable audio output.
+    // Preserve the ordinary timeline on warm starts. On slow starts align
+    // the first moving frame and its chime without compressing the animation.
+    pub(super) fn align_audio(&mut self, now: Instant, opened: Option<Instant>) -> bool {
+        let Some(deadline) = self.audio_deadline else { return true };
+        if opened.is_none() && now < deadline {
+            return false;
+        }
+        self.audio_deadline = None;
+        let release = opened.unwrap_or(deadline).min(deadline);
+        if let Some(origin) = release.checked_sub(Duration::from_secs_f64(self.entrance_start())) {
+            let start = self.started.get_or_insert(now);
+            *start = (*start).max(origin);
+        }
+        true
     }
 
     pub(super) fn entrance_start(&self) -> f64 {

@@ -55,15 +55,15 @@ def prepare_stream(server, pid):
 
 
 def wake_hdmi(cards=Path("/sys/class/sound"), codecs=Path("/proc/asound")):
-    """Overlap the first cold NVIDIA HDMI codec read with password entry."""
+    """Keep NVIDIA HDMI discovery warm during the short sign-in window."""
     for card in cards.glob("card[0-9]*"):
         device = card / "device"
         try:
             if ((device / "vendor").read_text().strip() != "0x10de"
-                    or (device / "power_state").read_text().strip() != "D3cold"):
+                    or (device / "power_state").read_text().strip() not in {"D0", "D3hot", "D3cold"}):
                 continue
-            # No PCM open, output switch or power policy change. Reading
-            # one codec header wakes this adapter for normal ALSA probing.
+            # D0 can be just about to autosuspend. Reading a single header
+            # refreshes the idle timer without opening a PCM or changing policy.
             codec = next((codecs / card.name).glob("codec#[0-9]*"), None)
             if codec:
                 with codec.open("rb") as header:

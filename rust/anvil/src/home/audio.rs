@@ -176,7 +176,7 @@ impl Drop for Track {
 
 struct Device(u32);
 
-fn pulse_session() -> bool {
+pub(super) fn pulse_session() -> bool {
     std::env::var_os("SDL_AUDIO_DRIVER").is_none()
         && std::env::var_os("SDL_AUDIODRIVER").is_none()
         && (std::env::var_os("PULSE_SERVER").is_some()
@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn everyday_panel_cues_follow_real_transitions_and_keep_overrides() {
+    fn dedicated_keyboard_sounds_stay_on_the_keyboard() {
         use crate::home::{Home, Page};
         use smithay::input::keyboard::Keysym;
         let (sender, receiver) = mpsc::channel();
@@ -857,7 +857,7 @@ mod tests {
         home.open_page(Page::Settings);
         home.press_gamepad(Keysym::Return);
         home.press_gamepad(Keysym::Left);
-        assert_eq!(cues(), [Cue::Panel, Cue::PanelBack]);
+        assert_eq!(cues(), [Cue::Select, Cue::Move]);
         home.category = 6;
         home.setting = 0;
         home.settings_options = true;
@@ -869,15 +869,19 @@ mod tests {
         home.open_library();
         home.press_gamepad(Keysym::Tab);
         home.press(Keysym::Escape);
-        assert_eq!(cues(), [Cue::Panel, Cue::PanelBack]);
-        assert_eq!(Cue::CheckOn.fallback(), Some(Cue::SwitchOn));
-        assert_eq!(Cue::CheckOff.fallback(), Some(Cue::SwitchOff));
-        assert_ne!(Cue::SwitchOn.fallback(), Cue::SwitchOff.fallback());
+        assert_eq!(cues(), [Cue::Move, Cue::Cancel]);
+        for cue in [Cue::Slider, Cue::Space] {
+            assert_eq!(cue.fallback(), Some(Cue::Move));
+        }
+        for cue in [Cue::CheckOn, Cue::CheckOff, Cue::SwitchOn, Cue::SwitchOff, Cue::Panel] {
+            assert_eq!(cue.fallback(), Some(Cue::Select));
+        }
+        assert_eq!(Cue::PanelBack.fallback(), Some(Cue::Cancel));
+        assert!(Cue::Panel.local_only() && Cue::PanelBack.local_only());
 
         let dir = std::env::temp_dir().join(format!("larp-cues-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("state/sfx")).unwrap();
         for (cue, name) in [
-            (Cue::Panel, "change-panel.wav"), (Cue::PanelBack, "change-panel-2.wav"),
             (Cue::KeyMove, "keyboard-move.wav"), (Cue::Backspace, "backspace.wav"),
         ] {
             let file = dir.join("state/sfx").join(name);
@@ -978,6 +982,76 @@ mod tests {
         assert!(home.status.opacity(frame(2800), true).is_some());
         home.advance_intro(frame(3600));
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn greeter_aligns_the_row_and_both_sounds_to_slow_speakers() {
+        let (sender, receiver) = mpsc::channel();
+        let mut home = crate::home::Home::new_before_catalog();
+        home.audio = Some(Audio::new(sender));
+        home.audio_active = true;
+        home.status.mic = Some(true);
+        home.intro = Default::default();
+        home.intro.greeter_entrance = true;
+        let start = Instant::now();
+        let frame = |ms| start + Duration::from_millis(ms);
+        home.intro.audio_deadline = Some(frame(2650));
+        home.begin_greeter_entrance(frame(256));
+        home.advance_intro(frame(2400));
+        assert_eq!(home.intro.phase(frame(2400)).unwrap().entrance, Some(0.));
+        assert!(receiver.try_recv().is_err());
+        home.audio.as_ref().unwrap().opened.set(frame(2468)).unwrap();
+        home.advance_intro(frame(2470));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Home, at)) if at == frame(2468)));
+        home.advance_intro(frame(3767));
+        assert!(receiver.try_recv().is_err());
+        home.advance_intro(frame(3770));
+        assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Peripherals, _))));
+        home.advance_intro(frame(6300));
+        assert!(home.intro.done && receiver.try_recv().is_err());
+    }
+
+    #[test]
+    fn greeter_preserves_warm_timing_and_limits_wait_for_a_missing_device() {
+        let start = Instant::now();
+        let frame = |ms| start + Duration::from_millis(ms);
+        for (opened, expected) in [(Some(frame(100)), 326), (None, 2650)] {
+            let (sender, receiver) = mpsc::channel();
+            let mut home = crate::home::Home::new_before_catalog();
+            home.audio = Some(Audio::new(sender));
+            home.audio_active = true;
+            home.intro = Default::default();
+            home.intro.greeter_entrance = true;
+            home.intro.audio_deadline = Some(frame(2650));
+            home.begin_greeter_entrance(frame(256));
+            if let Some(at) = opened {
+                home.audio.as_ref().unwrap().opened.set(at).unwrap();
+            }
+            home.advance_intro(frame(expected - 1));
+            assert!(receiver.try_recv().is_err());
+            home.advance_intro(frame(expected));
+            assert!(matches!(receiver.try_recv(), Ok(Message::Cue(Cue::Home, at)) if at == frame(expected)));
+            assert!(home.intro.audio_deadline.is_none());
+        }
+    }
+
+    #[test]
+    fn greeter_input_can_bypass_audio_discovery() {
+        let (sender, receiver) = mpsc::channel();
+        let mut home = crate::home::Home::new_before_catalog();
+        home.audio = Some(Audio::new(sender));
+        home.audio_active = true;
+        home.intro = Default::default();
+        home.intro.greeter_entrance = true;
+        let start = Instant::now();
+        home.intro.audio_deadline = Some(start + Duration::from_millis(2650));
+        home.begin_greeter_entrance(start);
+        home.advance_intro(start);
+        assert!(home.input_ready(false, start));
+        home.finish_intro();
+        home.advance_intro(start + Duration::from_secs(3));
+        assert!(matches!(receiver.try_recv(), Ok(Message::CancelEntrance)));
+        assert!(home.intro.audio_deadline.is_none() && receiver.try_recv().is_err());
     }
 
     #[test]

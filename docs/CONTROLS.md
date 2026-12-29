@@ -377,7 +377,8 @@ to the dock. Press Options to save from either row, or Select on the dock.
 Back or closing the dock cancels unsaved changes.
 
 - **Switcher** uses the artwork of the game or app you most recently opened
-  or resumed in this session. Focus enlarges it by 25%. Browsing the panel
+  or resumed in this session. The artwork is 40% larger than a standard
+  symbol and grows another 25% on focus. Browsing the panel
   leaves the icon unchanged. Before the first launch or when artwork is
   unavailable, the standard Switcher symbol appears.
   The panel shows up to four open games and apps at a time. Browse with
@@ -540,10 +541,6 @@ Sound Effects controls recorded navigation, selection, Back, text input,
 options, dialog, Control Center, screenshot and sign-in sounds. Set it to
 zero to keep music without interface sounds. Play and resume use the same
 confirmation as other selections.
-
-Settings, libraries and Control Center use different sounds for entering
-and leaving panels. The Gallery filters and library tabs also give feedback.
-Switching a setting on and off uses a different sound in each direction.
 
 The desktop keyboards in Search, collection names, Spotify setup, Wi-Fi
 and updates distinguish moving between keys, typing and deleting.

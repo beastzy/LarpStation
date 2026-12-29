@@ -1263,6 +1263,7 @@ impl Home {
 
     pub(crate) fn set_audio_active(&mut self, active: bool) {
         if !active && self.audio_active {
+            self.intro.audio_deadline = None;
             if let Some(audio) = &self.audio { audio.cancel_entrance(); }
         }
         self.audio_active = active;
@@ -1337,7 +1338,6 @@ impl Home {
     }
 
     fn advance_intro(&mut self, now: Instant) {
-        let start = *self.intro.started.get_or_insert(now);
         if self.intro.done {
             if !self.intro.notices {
                 self.intro.notices = true;
@@ -1345,6 +1345,13 @@ impl Home {
             }
             return;
         }
+        if self.intro.audio_deadline.is_some() {
+            let opened = self.audio.as_ref().and_then(|audio| audio.opened.get()).copied();
+            if !self.intro.align_audio(now, opened) {
+                return;
+            }
+        }
+        let start = *self.intro.started.get_or_insert(now);
         let elapsed = self.intro.elapsed(now).unwrap_or_default();
         if !self.intro.home_cue && elapsed >= self.intro.entrance_start() {
             self.intro.home_cue = true;
@@ -1366,6 +1373,7 @@ impl Home {
         if self.intro.done {
             return;
         }
+        self.intro.audio_deadline = None;
         // An interrupted entrance must not replay pending chimes over input.
         if let Some(audio) = &self.audio {
             audio.cancel_entrance();
@@ -2596,6 +2604,13 @@ fn search_tabs_preserve_query_and_home_page() {
 
 pub(crate) fn start_login_audio<B: Backend + 'static>(state: &mut AnvilState<B>, active: bool) {
     state.home.set_audio_active(active);
+    // Count discovery from mixer startup, including time spent initializing DRM.
+    // A missing sound server must never block input or hold Home indefinitely.
+    if active && state.home.greeter_entrance_active() && state.home.mix != [0, 0]
+        && state.home.audio.is_some() && audio::pulse_session()
+    {
+        state.home.intro.audio_deadline = Some(Instant::now() + Duration::from_millis(2650));
+    }
     services::install(state, true);
 }
 

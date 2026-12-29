@@ -5,6 +5,43 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
 theme="$root/sddm/ps5-wc"
+# The greeter should refresh an already awake NVIDIA codec as well as
+# sleeping ones. Exercise the real helper against a synthetic sound tree.
+python3 -B - "$theme/audio/prepare.py" "$stage" <<'PYTHON'
+from pathlib import Path
+from unittest.mock import patch
+import runpy
+import sys
+
+wake = runpy.run_path(sys.argv[1])["wake_hdmi"]
+stage = Path(sys.argv[2])
+cards, codecs = stage / "sound", stage / "asound"
+for i, (vendor, state) in enumerate([
+    ("0x10de", "D0"), ("0x10de", "D3hot"), ("0x10de", "D3cold"),
+    ("0x1022", "D0"), ("0x1002", "D3cold"), ("0x10de", "unknown"),
+    ("0x10de", "D0"),
+]):
+    device = cards / f"card{i}" / "device"
+    device.mkdir(parents=True)
+    (device / "vendor").write_text(vendor)
+    (device / "power_state").write_text(state)
+    if i < 6:
+        codec = codecs / f"card{i}" / "codec#0"
+        codec.parent.mkdir(parents=True)
+        codec.write_bytes(b"Codec: HDMI\n")
+
+reads = []
+original = Path.open
+def record(path, *args, **kwargs):
+    if path.name.startswith("codec#"):
+        assert args == ("rb",)
+        reads.append(path.parent.name)
+    return original(path, *args, **kwargs)
+
+with patch.object(Path, "open", record):
+    wake(cards, codecs)
+assert sorted(reads) == ["card0", "card1", "card2"], reads
+PYTHON
 sh "$root/sddm/controller/build" "$stage/controller"
 cp "$theme/controller/qmldir" "$stage/controller/"
 cp "$theme/StartupIntro.qml" "$theme/ParticleSweep.qml" "$theme/boot-playstation.svg" "$stage/"
