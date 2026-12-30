@@ -161,6 +161,11 @@ Rectangle {
         sddm.login(name, secret, sessions.currentIndex)
     }
 
+    function focusManager(index) {
+        const choice = managerChoices.itemAt(Math.max(0, Math.min(managerChoices.count - 1, index)))
+        if (choice && choice.enabled) choice.forceActiveFocus()
+    }
+
     function selectManager(manager) {
         if (!managerAvailable || changingManager) return
         requestedManager = manager
@@ -182,7 +187,7 @@ Rectangle {
         managerMessage = success ? qsTr("Login manager changed. Restart to use it.")
                                  : qsTr("Could not change the login manager.")
         requestedManager = ""
-        gdmChoice.forceActiveFocus()
+        focusManager(0)
         if (success && sddm.canReboot) sddm.reboot()
     }
 
@@ -229,10 +234,14 @@ Rectangle {
                 else if (action === "select") changeManager()
                 return
             }
-            if (action === "up" && gdmChoice.enabled) gdmChoice.forceActiveFocus()
-            if (action === "down" && sddmChoice.enabled) sddmChoice.forceActiveFocus()
-            if (action === "select" && gdmChoice.activeFocus) selectManager("GDM")
-            if (action === "select" && sddmChoice.activeFocus) selectManager("SDDM")
+            for (let i = 0; i < managerChoices.count; ++i) {
+                const choice = managerChoices.itemAt(i)
+                if (!choice || !choice.activeFocus) continue
+                if (action === "up") focusManager(i - 1)
+                if (action === "down") focusManager(i + 1)
+                if (action === "select") selectManager(choice.modelData)
+                break
+            }
             return
         }
         if (loginManager.activeFocus) {
@@ -636,7 +645,15 @@ Rectangle {
             font.pixelSize: 19 * root.u
             model: sessionModel
             textRole: "name"
-            currentIndex: sessionModel.lastIndex >= 0 && sessionModel.lastIndex < count ? sessionModel.lastIndex : (count ? 0 : -1)
+            currentIndex: {
+                if (count === 0) return -1
+                const last = sessionModel.lastIndex
+                if (last >= 0 && last < count && textAt(last) !== "Larp-In") return last
+                const home = find("LarpStation")
+                if (home >= 0) return home
+                for (let i = 0; i < count; ++i) if (textAt(i) !== "Larp-In") return i
+                return -1
+            }
             enabled: !root.busy
             onCurrentIndexChanged: if (activeFocus) root.cue("move")
             Accessible.name: qsTr("Desktop session")
@@ -709,7 +726,7 @@ Rectangle {
                 root.cue("dialog")
                 root.requestedManager = ""
                 root.managerMessage = ""
-                if (gdmChoice.enabled) gdmChoice.forceActiveFocus()
+                root.focusManager(0)
             }
             onClosed: {
                 root.cue(root.requestedManager ? "no" : "back")
@@ -725,29 +742,22 @@ Rectangle {
                     text: qsTr("Change Login Manager")
                     font.pixelSize: 23 * root.u
                 }
-                ActionButton {
-                    id: gdmChoice
-                    width: parent.width
-                    unit: root.u
-                    text: "GDM"
-                    visible: !root.requestedManager
-                    enabled: root.managerAvailable
-                    opacity: enabled ? 1.0 : 0.5
-                    KeyNavigation.down: sddmChoice
-                    Keys.onReturnPressed: root.selectManager(text)
-                    onClicked: root.selectManager(text)
-                }
-                ActionButton {
-                    id: sddmChoice
-                    width: parent.width
-                    unit: root.u
-                    text: "SDDM"
-                    visible: !root.requestedManager
-                    enabled: root.managerAvailable
-                    opacity: enabled ? 1.0 : 0.5
-                    KeyNavigation.up: gdmChoice
-                    Keys.onReturnPressed: root.selectManager(text)
-                    onClicked: root.selectManager(text)
+                Repeater {
+                    id: managerChoices
+                    model: root.managerAvailable ? controller.item.manager.choices : []
+                    delegate: ActionButton {
+                        required property string modelData
+                        required property int index
+                        width: parent.width
+                        unit: root.u
+                        text: modelData === "Default" ? qsTr("System login screen") : modelData
+                        visible: !root.requestedManager
+                        enabled: root.managerAvailable && !root.changingManager
+                        Keys.onUpPressed: root.focusManager(index - 1)
+                        Keys.onDownPressed: root.focusManager(index + 1)
+                        Keys.onReturnPressed: root.selectManager(modelData)
+                        onClicked: root.selectManager(modelData)
+                    }
                 }
                 Text {
                     width: parent.width
@@ -756,7 +766,7 @@ Rectangle {
                     wrapMode: Text.WordWrap
                     text: root.managerMessage ||
                           (root.requestedManager ? qsTr("Switch to %1 and restart?").arg(root.requestedManager) :
-                          (root.managerAvailable ? "" : qsTr("Switching requires both managers and the LarpStation greeter switch service.")))
+                          (root.managerAvailable ? "" : qsTr("The login manager switch service is unavailable.")))
                     font.pixelSize: 17 * root.u
                 }
                 ActionButton {

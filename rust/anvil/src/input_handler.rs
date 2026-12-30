@@ -134,7 +134,8 @@ impl<BackendData: Backend> AnvilState<BackendData> {
         match action {
             HomeAction::None => {}
             HomeAction::CheckUpdates => crate::home::updates::check(self),
-            HomeAction::InstallUpdate(revision) => crate::home::updates::apply(self, revision),
+            HomeAction::InstallUpdate(revision) => crate::home::updates::apply(self, revision, false),
+            HomeAction::InstallComponent(name) => crate::home::updates::apply(self, name.to_owned(), true),
             HomeAction::OpenDisplays => {
                 let displays = self.console_displays();
                 self.home.display_page(displays);

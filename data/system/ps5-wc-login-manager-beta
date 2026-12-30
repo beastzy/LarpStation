@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 ALIAS = Path("/etc/systemd/system/display-manager.service")
-DEBIAN_DEFAULT = Path("/etc/X11/default-display-manager")
+CHOICE = Path("/etc/larp-in/selected")
 UNITS = {"GDM": ("gdm3", "gdm"), "SDDM": ("sddm",)}
 VENDOR_DIRECTORIES = (Path("/usr/lib/systemd/system"), Path("/lib/systemd/system"))
 DAEMON_DIRECTORIES = (Path("/usr/sbin"), Path("/usr/bin"))
@@ -48,53 +48,13 @@ def available_units():
 
 
 def configuration():
+    if not ALIAS.is_symlink() or not ALIAS.is_file():
+        raise ValueError("A systemd display-manager.service alias is required.")
     units = available_units()
-    missing = sorted(UNITS.keys() - units.keys())
-    if missing:
-        raise ValueError(f"No usable systemd service for {', '.join(missing)}.")
-    if not ALIAS.is_symlink():
-        raise ValueError("The systemd display-manager.service alias is absent or customized.")
-    current = next((label for label, (_, unit) in units.items() if ALIAS.resolve() == unit), None)
-    if current is None:
-        raise ValueError("The configured login manager is managed separately.")
-    return units, current
-
-
-def replace_default(contents):
-    with tempfile.NamedTemporaryFile(dir=DEBIAN_DEFAULT.parent, delete=False) as temp:
-        path = Path(temp.name)
-        try:
-            temp.write(contents)
-            temp.flush()
-            os.fchmod(temp.fileno(), 0o644)
-            os.replace(path, DEBIAN_DEFAULT)
-        finally:
-            path.unlink(missing_ok=True)
-
-
-def switch(label, name, unit):
-    previous = None
-    if DEBIAN_DEFAULT.exists() or DEBIAN_DEFAULT.is_symlink():
-        if DEBIAN_DEFAULT.is_symlink() or not DEBIAN_DEFAULT.is_file():
-            raise ValueError("The distribution's default display manager file is managed separately.")
-        previous = DEBIAN_DEFAULT.read_bytes()
-        # Debian's package scripts derive the service name from this file.
-        executables = (directory / name for directory in DAEMON_DIRECTORIES)
-        daemon = next((path for path in executables if path.is_file() and os.access(path, os.X_OK)), None)
-        if daemon is None:
-            raise ValueError(f"The {label} executable is missing.")
-
-    with tempfile.TemporaryDirectory(dir=ALIAS.parent) as temporary:
-        pending = Path(temporary) / ALIAS.name
-        pending.symlink_to(unit)
-        if previous is not None:
-            replace_default(f"{daemon}\n".encode())
-        try:
-            os.replace(pending, ALIAS)
-        except OSError:
-            if previous is not None:
-                replace_default(previous)
-            raise
+    default = next((label for label, (_, unit) in units.items() if ALIAS.resolve() == unit), "Default")
+    if "SDDM" not in units:
+        raise ValueError("SDDM is missing or masked.")
+    return list(dict.fromkeys((default, *units, "Larp-In"))), default
 
 
 def switch_as_root(label):
@@ -103,9 +63,26 @@ def switch_as_root(label):
     lock = Path("/run/ps5-wc-login-manager-beta.lock")
     with lock.open("a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        units, current = configuration()
-        if current != label:
-            switch(label, *units[label])
+        if label == "Default":
+            CHOICE.unlink(missing_ok=True)
+            return
+        choices, default = configuration()
+        if label not in choices:
+            raise ValueError("This login screen is unavailable.")
+        if label == default:
+            CHOICE.unlink(missing_ok=True)
+            return
+        # Never rewrite the distribution alias, SDDM configuration or Debian
+        # selection file. Only the boot generator reads this exact choice.
+        with tempfile.NamedTemporaryFile(dir=CHOICE.parent, delete=False) as temp:
+            path = Path(temp.name)
+            try:
+                temp.write(f"{label}\n".encode("ascii"))
+                temp.flush()
+                os.fchmod(temp.fileno(), 0o644)
+                os.replace(path, CHOICE)
+            finally:
+                path.unlink(missing_ok=True)
 
 
 def run_loginctl(*args):
@@ -150,7 +127,7 @@ def serve(connection):
     try:
         with connection.makefile("rb") as stream:
             target = stream.readline(16)
-        if target not in (b"GDM\n", b"SDDM\n"):
+        if target not in (b"GDM\n", b"SDDM\n", b"Larp-In\n", b"Default\n"):
             raise ValueError("Invalid login manager.")
         if not active_greeter(uid):
             raise ValueError("Switching is available only at the active local login screen.")
@@ -177,16 +154,21 @@ def request(label):
 
 
 def main(args):
-    if args in (["next"], ["current"]):
-        _, current = configuration()
-        print(current if args == ["current"] else ("GDM" if current == "SDDM" else "SDDM"))
+    if args in (["list"], ["current"]):
+        choices, default = configuration()
+        if args == ["list"]:
+            print(*choices, sep="\n")
+        else:
+            print(CHOICE.read_text().strip() if CHOICE.exists() else default)
+    elif len(args) == 2 and args[0] == "select":
+        switch_as_root(args[1])
     elif args == ["serve"] and os.geteuid() == 0:
         with socket.socket(fileno=0) as connection:
             serve(connection)
-    elif len(args) == 2 and args[0] == "request" and args[1] in UNITS:
+    elif len(args) == 2 and args[0] == "request" and args[1] in (*UNITS, "Default", "Larp-In"):
         request(args[1])
     else:
-        raise ValueError("Usage: ps5-wc-login-manager-beta current | next | request GDM | request SDDM")
+        raise ValueError("Usage: ps5-wc-login-manager-beta current | list | request MANAGER | select MANAGER")
 
 
 if __name__ == "__main__":

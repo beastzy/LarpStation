@@ -38,8 +38,8 @@ through each app after installation. You can retry a failed download
 without removing a working desktop.
 
 - `./install.sh --with-apps` installs both missing apps without app prompts.
-- `./install.sh --no-apps` skips both. Updates from Settings, theme-only
-  installs and `--skip-deps` also skip optional apps.
+- `./install.sh --no-apps` skips both. Routine updates, theme-only installs and
+  `--skip-deps` leave apps alone. You can add them from **Updates**.
 - `./install.sh --with-apps --sddm-theme --dry-run` previews the full plan.
 
 Without a terminal, the installer skips optional offers unless you request
@@ -108,27 +108,30 @@ system-managed `/tmp/.X11-unix` directory is missing, LarpStation logs a
 warning and keeps native Wayland clients available. X11 applications and
 Steam startup require a working XWayland setup.
 
-## SDDM login theme
+## Larp-In login screen
 
-If SDDM is missing, the installer offers SDDM and the bundled LarpStation
-greeter together. If SDDM is already installed, it offers just the missing
-theme and its dependencies. The theme applies to all users and includes
-the profile picker, controller plugin, startup animation, audio and login
-manager switcher. A theme owned by another checkout is left in place.
+Larp-In uses SDDM with a separate configuration and theme. It includes the
+profile picker, controller plugin, startup animation and audio. The installer
+offers SDDM if it is missing. An existing SDDM keeps its theme and settings.
 
-Use `./install.sh --no-sddm-theme` to keep your current greeter or
-`./install.sh --sddm-theme` to request SDDM and the LarpStation theme.
-Choose GDM or SDDM through **Change Login Manager** when both are
-available. The desktop session is listed as **LarpStation** in either manager.
+To add optional components later, open **Settings → System → Updates**.
+If you're upgrading from an older build, install the update first, sign back
+in and reopen Updates. The screen offers **Install Larp-In**, **Install Steam**
+and **Install Spotify** for components it cannot find. Select one and confirm.
+Applications install for your user via Flathub. You can return to Updates
+to add another component without rebuilding the desktop.
 
-Use `./install.sh --sddm-theme-only` to install the theme and SDDM without
-rebuilding LarpStation. On Debian, the theme requires Debian 13 or later for a
-Qt 6 SDDM greeter and SDL3.
+After Larp-In installs, choose **Switch** to use it after reboot or **Cancel**
+to keep your current login screen. In Updates, **Use Larp-In** and
+**Restore original login screen** let you change this later.
+Choose **LarpStation** in the desktop session picker for normal use.
 
-After installing the theme on Debian,
-run `sudo dpkg-reconfigure sddm` in the guest and select **sddm**.
-Reboot the guest when ready. At the SDDM screen, select **LarpStation**
-from the session picker.
+On the command line, use `./install.sh --sddm-theme` to include Larp-In or
+`./install.sh --no-sddm-theme` to skip it. For an existing checkout,
+`./install.sh --component larp-in` installs the login screen only.
+This requires systemd with a working `display-manager.service` alias, Qt 6
+SDDM and SDL3. Debian users need Debian 13 or later. Keep the current
+distribution manager selected if the package manager asks for a default.
 
 In the SDDM profile picker, use the D-pad to choose a profile and Cross/A
 to select it. Press Down to focus the desktop session picker, then Left or
@@ -186,20 +189,24 @@ display server overrides are respected. Run `./bin/ps5-wc-sddm-theme disable-way
 from the installed checkout to restore the prior setting and keep it on
 future updates.
 
-### Switch between GDM and SDDM
+### Switching at sign-in
 
-On systemd installations with both managers present, the beta installer
-enables **Change Login Manager** on the LarpStation SDDM screen and adds a
-labeled **Change Login Manager** button to GDM's top bar on supported GNOME Shell versions.
-Choose **GDM** or **SDDM**, then confirm **Switch and Restart** at the
-login screen. The switch is available to the active local greeter on
-seat0. Restart still follows the system's usual power permissions.
+* On Larp-In and supported GDM greeters, open **Change Login Manager**.
+  Choose **Larp-In** or your original manager and confirm **Switch and Restart**.
+  This control is restricted to the active local greeter on seat0.
+  GDM needs GNOME Shell 45–51 and a supported greeter dconf profile.
+* Stock SDDM and other greeters that read standard desktop sessions show
+  **Larp-In** in the session list. These greeters start the selection after
+  authentication. Confirm the change inside LarpStation, then restart.
+  A display manager with its own session allowlist may hide the entry.
+  Use **Updates** instead if the login screen lacks a session picker.
 
-Re-run the beta installer if you add a second manager later. The GDM
-button requires GNOME Shell 45–51 and a supported greeter dconf profile.
-The switch supports both fixed greeter accounts and GDM accounts allocated when the login screen starts.
-Uninstalling removes the controls and keeps the currently configured
-login manager.
+The boot selector leaves the distribution's display-manager alias intact.
+Only the Larp-In service sees the custom SDDM configuration. Its settings
+are in `/etc/larp-in/conf.d` and its theme in
+`/usr/share/larp-in/themes/larp-in`. If needed, add `larp-in.disable=1` to
+the kernel command line for one boot to use the distribution default.
+Uninstalling removes the selector and restores the original login path.
 
 ## Update or remove
 

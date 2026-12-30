@@ -14,7 +14,7 @@ for distro in arch cachyos debian ubuntu linuxmint fedora nobara; do
     cp "$source/bin/ps5-wc-build-jobs" "$root/bin/"
     sed -e 's|/etc/os-release|"$root/os-release"|g' \
         -e 's|/etc/udev/rules.d|$root/rules|g' "$source/install.sh" > "$root/install.sh"
-    sed -e 's|/etc/sddm.conf.d/|$root/|g; s|/usr/share/sddm/themes/|$root/themes/|g' \
+    sed -e 's|/usr/sbin/sddm|$root/sbin/sddm|g' -e 's|/etc/larp-in/|$root/larp-in/|g' -e 's|/etc/sddm.conf.d/|$root/|g; s|/usr/share/sddm/themes/|$root/themes/|g' \
         -e 's|/usr/local/share/icons|"$root/local/icons"|g; s|/usr/share/icons|"$root/icons"|g' \
         -e 's|/usr/games/|$root/games/|g; s|/snap/bin/|$root/snap/|g' \
         "$source/bin/ps5-wc-components" > "$root/bin/ps5-wc-components"
@@ -33,6 +33,8 @@ echo "$name $*" >> "$FIX/commands"
 case "$name" in
     id) echo 1000 ;;
     sudo)
+        if [ "$1" = -A ]; then shift; fi
+        if [ "$1" = env ]; then shift 2; fi
         case "$1" in
             install)
                 case "$5" in "$FIX"/sessions/*.desktop|"$FIX"/rules/*.rules) ;; *) exit 2 ;; esac
@@ -102,5 +104,14 @@ STUB
         debian|ubuntu|linuxmint) grep -q '^sudo apt-get install .* udev .* sddm .* xserver-xorg-core ' "$root/commands" ;;
         *) grep -q '^sudo pacman .* sddm ' "$root/commands" ;;
     esac
+    # The updater selects one component at a time and never runs Cargo.
+    rm "$root/com.spotify.Client"
+    : > "$root/commands"
+    isolated /usr/bin/env PS5_WC_UPDATE_SOCKET=test /bin/sh "$root/install.sh" --component spotify
+    test -f "$root/com.spotify.Client"
+    test "$(grep -c '^flatpak install ' "$root/commands")" = 1
+    isolated /usr/bin/env PS5_WC_UPDATE_SOCKET=test /bin/sh "$root/install.sh" --component larp-in >> "$root/output"
+    grep -q '^ps5-wc-greeter-switch install' "$root/commands"
+    if grep -q '^cargo ' "$root/commands"; then exit 1; fi
     printf '%s install, repeat and launch checks passed.\n' "$distro"
 done

@@ -917,6 +917,31 @@ enum DeviceAddError {
     PrimaryGpuMissing,
 }
 
+// Software-rendered QXL exposes a card, but no render node. The first
+// allocator must belong to that card. Only secondary displays can borrow it.
+fn software_node<T>(
+    primary: T,
+    is_primary: bool,
+    software_primary: bool,
+    secondary: impl FnOnce() -> Option<T>,
+) -> Result<T, DeviceAddError> {
+    if is_primary {
+        Ok(primary)
+    } else if software_primary {
+        secondary().ok_or(DeviceAddError::NoRenderNode)
+    } else {
+        Err(DeviceAddError::NoRenderNode)
+    }
+}
+
+#[test]
+fn qxl_primary_needs_no_render_node() {
+    assert_eq!(software_node(0, true, true, || panic!("no QXL render node")).unwrap(), 0);
+    assert_eq!(software_node(0, false, true, || Some(1)).unwrap(), 1);
+    assert!(software_node(0, false, true, || None).is_err());
+    assert!(software_node(0, false, false, || Some(1)).is_err());
+}
+
 fn get_surface_dmabuf_feedback(
     primary_gpu: DrmNode,
     render_node: Option<DrmNode>,
@@ -1011,30 +1036,26 @@ impl AnvilState<UdevData> {
             .map_err(DeviceAddError::DrmDevice)?;
         let gbm = GbmDevice::new(fd).map_err(DeviceAddError::GbmDevice)?;
 
+        let primary = self.backend_data.primary_gpu;
+        let is_primary = node == primary || primary.node_with_type(NodeType::Primary)
+            .and_then(Result::ok) == Some(node);
         let mut try_initialize_gpu = || {
             let display = unsafe { EGLDisplay::new(gbm.clone()).map_err(DeviceAddError::AddNode)? };
             let egl_device = EGLDevice::device_for_display(&display).map_err(DeviceAddError::AddNode)?;
 
-            let primary = self.backend_data.primary_gpu;
-            let is_primary = node == primary || primary.node_with_type(NodeType::Primary)
-                .and_then(Result::ok) == Some(node);
             let software = egl_device.is_software();
             if is_primary {
                 self.backend_data.software_primary = software;
             }
             let render_node = if !software {
                 egl_device.try_get_render_node().ok().flatten().unwrap_or(node)
-            } else if is_primary {
-                info!(%node, "Using Mesa software rendering on the primary DRM device");
-                primary
-            } else if self.backend_data.software_primary {
-                // Separate virtual cards may reject each other's scanout buffers.
-                // Give software adapters with a render node a local GBM allocator.
-                node.node_with_type(NodeType::Render)
-                    .and_then(Result::ok)
-                    .ok_or(DeviceAddError::NoRenderNode)?
             } else {
-                return Err(DeviceAddError::NoRenderNode);
+                if is_primary {
+                    info!(%node, "Using Mesa software rendering on the primary DRM device");
+                }
+                software_node(primary, is_primary, self.backend_data.software_primary, || {
+                    node.node_with_type(NodeType::Render).and_then(Result::ok)
+                })?
             };
             self.backend_data
                 .gpus
@@ -1045,11 +1066,14 @@ impl AnvilState<UdevData> {
             std::result::Result::<DrmNode, DeviceAddError>::Ok(render_node)
         };
 
-        let render_node = try_initialize_gpu()
-            .inspect_err(|err| {
-                warn!(?err, "failed to initialize gpu");
-            })
-            .ok();
+        let render_node = match try_initialize_gpu() {
+            Ok(render_node) => Some(render_node),
+            Err(err) if is_primary => return Err(err),
+            Err(err) => {
+                warn!(%node, %err, "Using the primary renderer for this display");
+                None
+            }
+        };
 
         let mut allocator = render_node
             .is_some()

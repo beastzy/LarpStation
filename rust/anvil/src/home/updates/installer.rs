@@ -49,10 +49,10 @@ fn socket_dir() -> io::Result<SocketDir> {
     Ok(SocketDir(path))
 }
 
-pub(super) fn run(root: PathBuf, revision: String, send: Sender<Event>) {
+pub(super) fn run(root: PathBuf, revision: String, component: bool, send: Sender<Event>) {
     thread::spawn(move || {
         let canceled = Arc::new(AtomicBool::new(false));
-        let result = apply(&root, &revision, &send, &canceled);
+        let result = apply(&root, &revision, component, &send, &canceled);
         if let Err(error) = &result {
             tracing::warn!(%error, "Could not run the updater");
         }
@@ -63,7 +63,7 @@ pub(super) fn run(root: PathBuf, revision: String, send: Sender<Event>) {
     });
 }
 
-fn apply(root: &Path, revision: &str, send: &Sender<Event>, canceled: &Arc<AtomicBool>) -> io::Result<bool> {
+fn apply(root: &Path, revision: &str, component: bool, send: &Sender<Event>, canceled: &Arc<AtomicBool>) -> io::Result<bool> {
     let directory = socket_dir()?;
     let path = directory.0.join("askpass");
     let listener = UnixListener::bind(&path)?;
@@ -76,7 +76,7 @@ fn apply(root: &Path, revision: &str, send: &Sender<Event>, canceled: &Arc<Atomi
         .open(root.join("state/update.log"))?;
     let mut command = Command::new(root.join("bin/ps5-wc-updates"));
     command
-        .args(["apply", revision])
+        .args([if component { "component" } else { "apply" }, revision])
         .current_dir(root)
         .env("PS5_WC_UPDATE_SOCKET", &path)
         .stdin(Stdio::null())
@@ -156,7 +156,7 @@ mod tests {
         fs::set_permissions(&updater, fs::Permissions::from_mode(0o700)).unwrap();
 
         let (send, receive) = smithay::reexports::calloop::channel::channel();
-        run(root.0.clone(), "fixture".into(), send);
+        run(root.0.clone(), "fixture".into(), false, send);
         let end = std::time::Instant::now() + Duration::from_secs(5);
         let mut progress = false;
         let mut password = false;

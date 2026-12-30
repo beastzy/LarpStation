@@ -21,8 +21,11 @@ export default class LoginManagerSwitch extends Extension {
         this._button.add_child(label);
         this._button.set_label_actor(label);
         this._button.menu.box.set_style(PANEL_STYLE);
-        for (const manager of ['GDM', 'SDDM'])
-            this._button.menu.addAction(manager, () => this._confirm(manager));
+        const [, bytes] = GLib.file_get_contents('/etc/larp-in/managers');
+        for (const manager of new TextDecoder().decode(bytes).trim().split('\n')) {
+            const name = manager === 'Default' ? 'System login screen' : manager;
+            this._button.menu.addAction(name, () => this._confirm(manager));
+        }
         Main.panel.addToStatusArea('ps5-wc-login-manager', this._button);
     }
 

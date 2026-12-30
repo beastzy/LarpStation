@@ -1,0 +1,26 @@
+#!/bin/sh
+# Select the greeter for this boot without rewriting a distribution's default.
+set -eu
+early=$2
+test -f /etc/larp-in/selected || exit 0
+test -L /etc/systemd/system/display-manager.service || exit 0
+test -f /etc/systemd/system/display-manager.service || exit 0
+case " $(cat /proc/cmdline) " in *" larp-in.disable=1 "*) exit 0 ;; esac
+case "$(cat /etc/larp-in/selected)" in
+    Larp-In)
+        test -f /usr/share/larp-in/themes/larp-in/Main.qml || exit 0
+        test -f /etc/larp-in/conf.d/larp-in.conf || exit 0
+        test -x /usr/bin/sddm || test -x /usr/sbin/sddm || exit 0
+        unit=/etc/systemd/system/larp-in.service ;;
+    GDM|SDDM)
+        case "$(cat /etc/larp-in/selected)" in GDM) names="gdm3 gdm" ;; *) names=sddm ;; esac
+        for name in $names; do
+            if [ -f "/usr/lib/systemd/system/$name.service" ]; then
+                unit=$(readlink -f "/usr/lib/systemd/system/$name.service")
+                break
+            fi
+        done ;;
+    *) exit 0 ;;
+esac
+test -f "${unit:-}" || exit 0
+ln -s "$unit" "$early/display-manager.service"

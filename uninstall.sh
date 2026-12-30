@@ -53,16 +53,16 @@ fi
 
 if "$dry_run"; then
     "$root/install-session" --clean-switch-sessions --dry-run
-    "$root/bin/ps5-wc-sddm-theme" uninstall --dry-run
     "$root/bin/ps5-wc-greeter-switch" uninstall --dry-run
+    "$root/bin/ps5-wc-sddm-theme" uninstall --dry-run
     "$root/bin/ps5-wc-boot" uninstall --dry-run
     if [ -f "$root/state/update-source.json" ]; then
         printf 'Would remove update source: %s\n' "$root/state/update-source.json"
     fi
 else
     "$root/install-session" --clean-switch-sessions
-    "$root/bin/ps5-wc-sddm-theme" uninstall
     "$root/bin/ps5-wc-greeter-switch" uninstall
+    "$root/bin/ps5-wc-sddm-theme" uninstall
     "$root/bin/ps5-wc-boot" uninstall
     rm -f -- "$root/state/update-source.json" "$root/state/installed-cyclone-rule" "$root/state/installed-profile"
 fi

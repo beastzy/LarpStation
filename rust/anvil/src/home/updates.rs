@@ -58,23 +58,61 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>) {
 pub(super) enum Screen {
     Checking(u64),
     Current,
+    Options { items: Vec<Component>, cursor: usize, online: bool },
+    Confirm { item: Component, install: bool },
+    Complete(&'static str),
     Available {
         revision: String,
         install: bool,
     },
     Running {
+        component: Option<Component>,
         progress: u8,
         password: Option<password::Password>,
     },
     Installed {
+        login_screen: bool,
         reboot: bool,
     },
     Failed(&'static str),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Component { LarpIn, Steam, Spotify, Enable, Restore }
+
+impl Component {
+    fn details(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::LarpIn => ("larp-in", "Install Larp-In", "Add a separate SDDM login screen and keep the current default."),
+            Self::Steam => ("steam", "Install Steam", "Install Steam from Flathub for this user."),
+            Self::Spotify => ("spotify", "Install Spotify", "Install Spotify from Flathub for this user."),
+            Self::Enable => ("enable", "Use Larp-In", "Use Larp-In at the next boot. You can switch back at sign-in."),
+            Self::Restore => ("restore", "Restore original login screen", "Use the system login manager at the next boot."),
+        }
+    }
+}
+
 impl Screen {
+    pub(super) fn optional(status: &str, online: bool) -> Self {
+        let installed = |value| status.lines().any(|s| s == value);
+        let mut items = vec![if !installed("larp-in") {
+            Component::LarpIn
+        } else if installed("selected") {
+            Component::Restore
+        } else {
+            Component::Enable
+        }];
+        if !installed("steam") { items.push(Component::Steam); }
+        if !installed("spotify") { items.push(Component::Spotify); }
+        Self::Options { items, cursor: 0, online }
+    }
+
+    pub(super) fn login_choice() -> Self {
+        Self::Confirm { item: Component::Enable, install: false }
+    }
+
     pub(super) fn content_half_height(&self) -> f64 {
-        if matches!(self, Self::Running { password: Some(_), .. }) {
+        if matches!(self, Self::Options { .. } | Self::Running { password: Some(_), .. }) {
             420.
         } else {
             170.
@@ -86,7 +124,7 @@ impl Home {
     fn report_update(&mut self, screen: Screen) {
         if self.update_screen_visible() {
             match &screen {
-                Screen::Available { .. } | Screen::Installed { .. } => self.cue(Cue::Dialog),
+                Screen::Confirm { .. } | Screen::Available { .. } | Screen::Installed { .. } => self.cue(Cue::Dialog),
                 Screen::Failed(_) => self.cue(Cue::ErrorDialog),
                 _ => {}
             }
@@ -125,12 +163,18 @@ pub(crate) fn check<B: Backend + 'static>(state: &mut AnvilState<B>) {
     }
 
     thread::spawn(move || {
-        let result = Command::new(helper).args(["check", "--revision-only"]).output();
+        let result = Command::new(&helper).args(["check", "--revision-only"]).output();
+        // Discovery can spawn Flatpak and Snap. Keep it off the frame thread.
+        let options = |online| {
+            let script = helper.parent()?.parent()?.join("install.sh");
+            let status = Command::new(script).args(["--component", "status"]).output().ok()?;
+            status.status.success().then(|| Screen::optional(&String::from_utf8_lossy(&status.stdout), online))
+        };
         let dialog = match result {
             Ok(output) if output.status.success() => {
                 let revision = String::from_utf8_lossy(&output.stdout).trim().to_owned();
                 if revision.is_empty() {
-                    Screen::Current
+                    options(true).unwrap_or(Screen::Current)
                 } else if matches!(revision.len(), 40 | 64) && revision.bytes().all(|c| c.is_ascii_hexdigit())
                 {
                     Screen::Available {
@@ -141,19 +185,19 @@ pub(crate) fn check<B: Backend + 'static>(state: &mut AnvilState<B>) {
                     Screen::Failed("The update server returned an invalid response.")
                 }
             }
-            _ => Screen::Failed("Could not check for updates. Try again."),
+            _ => options(false).unwrap_or(Screen::Failed("Could not check for updates. Try again.")),
         };
         let _ = send.send(dialog);
     });
 }
 
-pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: String) {
+pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: String, component: bool) {
     let (send, receive) = channel();
     if state
         .handle
         .insert_source(receive, |event, _, state| {
             let Event::Msg(message) = event else { return };
-            let Some(Screen::Running { progress, password }) = &mut state.home.update_screen else {
+            let Some(Screen::Running { progress, password, component: task }) = &mut state.home.update_screen else {
                 return;
             };
             match message {
@@ -163,7 +207,13 @@ pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: S
                     if state.home.update_screen_visible() { state.home.cue(Cue::Keyboard); }
                 }
                 installer::Event::Finished(true, _) => {
-                    return state.home.report_update(Screen::Installed { reboot: false });
+                    let finished = match task {
+                        Some(Component::LarpIn) => Screen::Confirm { item: Component::Enable, install: false },
+                        Some(Component::Steam) => Screen::Complete("Steam installed"),
+                        Some(Component::Spotify) => Screen::Complete("Spotify installed"),
+                        _ => Screen::Installed { login_screen: task.is_some(), reboot: false },
+                    };
+                    return state.home.report_update(finished);
                 }
                 installer::Event::Finished(false, true) => {
                     state.home.update_screen = Some(Screen::Failed("Update canceled."));
@@ -179,7 +229,7 @@ pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: S
         state.home.report_update(Screen::Failed("Could not start the updater."));
         return;
     }
-    installer::run(state.home.root.clone(), revision, send);
+    installer::run(state.home.root.clone(), revision, component, send);
 }
 
 fn buttons(layout: Layout, dialog: &Screen) -> Vec<(Rect, &'static str)> {
@@ -190,7 +240,17 @@ fn buttons(layout: Layout, dialog: &Screen) -> Vec<(Rect, &'static str)> {
     if matches!(dialog, Screen::Running { .. }) {
         return Vec::new();
     }
+    if let Screen::Options { items, .. } = dialog {
+        return items.iter().map(|item| item.details().1).chain(["Done"])
+            .enumerate().map(|(i, name)| {
+                (Rect(center - 410., layout.height / 2. + layout.y(-112. + 104. * i as f64), 820., h), name)
+            }).collect();
+    }
     let pair = match dialog {
+        Screen::Confirm { item, .. } => Some(("Cancel", match item {
+            Component::Enable | Component::Restore => "Switch",
+            _ => "Install",
+        })),
         Screen::Available { .. } => Some(("Cancel", "Update")),
         Screen::Installed { .. } => Some(("No", "Reboot")),
         _ => None,
@@ -242,7 +302,7 @@ impl Home {
             return None;
         }
         match self.update_screen.as_ref()? {
-            Screen::Running { progress, password: None } if *progress > 0 => Some(*progress),
+            Screen::Running { progress, password: None, .. } if *progress > 0 => Some(*progress),
             _ => None,
         }
     }
@@ -293,17 +353,31 @@ impl Home {
         if matches!(self.update_screen, Some(Screen::Running { .. })) {
             return HomeAction::None;
         }
+        if let Some(Screen::Options { cursor, items, .. }) = &mut self.update_screen {
+            match sym {
+                Keysym::Up => *cursor = cursor.saturating_sub(1),
+                Keysym::Down => *cursor = (*cursor + 1).min(items.len()),
+                Keysym::Return | Keysym::KP_Enter | Keysym::space => {
+                    let index = *cursor;
+                    return self.choose_component(index);
+                }
+                Keysym::Escape => return self.dismiss_update(false),
+                _ => return HomeAction::None,
+            }
+            self.changed();
+            return HomeAction::None;
+        }
         match sym {
             Keysym::Escape => self.dismiss_update(false),
             Keysym::Return | Keysym::KP_Enter | Keysym::space => {
                 let confirmed = matches!(
                     self.update_screen,
-                    Some(Screen::Available { install: true, .. } | Screen::Installed { reboot: true })
+                    Some(Screen::Confirm { install: true, .. } | Screen::Available { install: true, .. } | Screen::Installed { reboot: true, .. })
                 );
                 self.dismiss_update(confirmed)
             }
             Keysym::Left | Keysym::Right => {
-                if let Some(Screen::Available { install, .. } | Screen::Installed { reboot: install }) =
+                if let Some(Screen::Confirm { install, .. } | Screen::Available { install, .. } | Screen::Installed { reboot: install, .. }) =
                     &mut self.update_screen
                 {
                     *install = sym == Keysym::Right;
@@ -336,20 +410,33 @@ impl Home {
             .iter()
             .position(|(rect, _)| rect.contains(x, y));
         match selected {
+            Some(index) if matches!(dialog, Screen::Options { .. }) => self.choose_component(index),
             Some(index) => self.dismiss_update(index == 1),
             None => HomeAction::None,
         }
     }
 
+    fn choose_component(&mut self, index: usize) -> HomeAction {
+        let Some(Screen::Options { items, .. }) = &self.update_screen else { return HomeAction::None };
+        let Some(&item) = items.get(index) else { return self.dismiss_update(false) };
+        self.report_update(Screen::Confirm { item, install: false });
+        HomeAction::None
+    }
+
     fn dismiss_update(&mut self, confirm: bool) -> HomeAction {
         let dialog = self.update_screen.take();
-        if matches!(dialog, Some(Screen::Available { .. } | Screen::Installed { .. })) {
+        if matches!(dialog, Some(Screen::Available { .. } | Screen::Confirm { .. } | Screen::Installed { .. })) {
             self.cue(if confirm { Cue::Yes } else { Cue::No });
         }
         self.changed();
         match dialog.filter(|_| confirm) {
+            Some(Screen::Confirm { item, .. }) => {
+                self.update_screen = Some(Screen::Running { component: Some(item), progress: 0, password: None });
+                HomeAction::InstallComponent(item.details().0)
+            }
             Some(Screen::Available { revision, .. }) => {
                 self.update_screen = Some(Screen::Running {
+                    component: None,
                     progress: 0,
                     password: None,
                 });
@@ -367,6 +454,13 @@ impl Home {
         let center = DESIGN_WIDTH / 2.;
         let mid = layout.height / 2.;
         let (title, subtitle) = match dialog {
+            Screen::Options { online, .. } => (
+                if *online { "Your system is up to date" } else { "Could not check for updates" },
+                Some("Optional components"),
+            ),
+            Screen::Confirm { item, .. } => (item.details().1, Some(item.details().2)),
+            Screen::Complete(message) => (*message, None),
+            Screen::Running { component: Some(item), .. } => (item.details().1, Some("Applying changes…")),
             Screen::Checking(_) => ("Checking for updates…", None),
             Screen::Current => ("Your system is up to date", None),
             Screen::Available { .. } => ("Update available", Some("Do you want to install the update?")),
@@ -380,6 +474,7 @@ impl Home {
                 };
                 ("Updating", Some(status))
             }
+            Screen::Installed { login_screen: true, .. } => ("Login screen changed", Some("Reboot now?")),
             Screen::Installed { .. } => ("Update installed", Some("Reboot now?")),
             Screen::Failed(message) => (*message, None),
         };
@@ -390,10 +485,11 @@ impl Home {
         {
             return password.keyboard.paint(cr, layout, None);
         }
+        let heading_y = if matches!(dialog, Screen::Options { .. }) { mid - layout.y(220.) } else { mid };
         label(
             cr,
             title,
-            (center, mid - layout.y(46.)),
+            (center, heading_y - layout.y(46.)),
             48.,
             600,
             (1., 1., 1.),
@@ -403,7 +499,7 @@ impl Home {
             label(
                 cr,
                 subtitle,
-                (center, mid + layout.y(13.)),
+                (center, heading_y + layout.y(13.)),
                 34.,
                 400,
                 (0.81, 0.84, 0.9),
@@ -434,8 +530,9 @@ impl Home {
         }
         let selection = usize::from(matches!(
             dialog,
-            Screen::Available { install: true, .. } | Screen::Installed { reboot: true }
+            Screen::Confirm { install: true, .. } | Screen::Available { install: true, .. } | Screen::Installed { reboot: true, .. }
         ));
+        let selection = if let Screen::Options { cursor, .. } = dialog { *cursor } else { selection };
         for (index, (Rect(x, y, w, h), caption)) in buttons(layout, dialog).into_iter().enumerate() {
             rounded(cr, x, y, w, h, h / 2.);
             let (fill, ink) = if index == selection {
@@ -465,9 +562,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn optional_installs_are_individual_and_require_confirmation() {
+        let mut home = Home::new();
+        home.page = Page::Settings;
+        home.update_screen = Some(Screen::optional("steam\n", true));
+        let rows = buttons(Layout { height: 1800. }, home.update_screen.as_ref().unwrap());
+        assert_eq!(rows.iter().map(|row| row.1).collect::<Vec<_>>(),
+                   ["Install Larp-In", "Install Spotify", "Done"]);
+        home.press_update(Keysym::Down);
+        home.press_update(Keysym::Return);
+        assert!(matches!(home.press_update(Keysym::Return), HomeAction::None));
+        home.update_screen = Some(Screen::optional("steam\n", true));
+        home.press_update(Keysym::Down);
+        home.press_update(Keysym::Return);
+        home.press_update(Keysym::Right);
+        assert!(matches!(home.press_update(Keysym::Return), HomeAction::InstallComponent("spotify")));
+        for (state, expected) in [("", "larp-in"), ("larp-in", "enable"), ("larp-in\nselected", "restore")] {
+            home.update_screen = Some(Screen::optional(state, false));
+            home.press_update(Keysym::Return);
+            home.press_update(Keysym::Right);
+            assert!(matches!(home.press_update(Keysym::Return), HomeAction::InstallComponent(id) if id == expected));
+        }
+    }
+
+    #[test]
     fn progress_is_a_thin_white_line_over_a_transparent_screen() {
         let mut home = Home::new();
-        home.update_screen = Some(Screen::Running { progress: 65, password: None });
+        home.update_screen = Some(Screen::Running { component: None, progress: 65, password: None });
         home.reduced_motion = true;
         let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, 2880, 1800).unwrap();
         let layout = Layout { height: 1800. };

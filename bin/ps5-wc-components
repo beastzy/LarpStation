@@ -29,14 +29,39 @@ choose_app() {
 
 choose_components() {
     selected_apps=
-    if ! "$theme_only" && ! "$skip_deps" && [ "$apps" != no ] && [ -z "${PS5_WC_UPDATE_SOCKET:-}" ]; then
-        choose_app steam com.valvesoftware.Steam Steam
-        choose_app spotify com.spotify.Client Spotify
+    if ! "$theme_only" && ! "$skip_deps" && [ "$apps" != no ] &&
+       { [ -z "${PS5_WC_UPDATE_SOCKET:-}" ] || [ -n "${component:-}" ]; }; then
+        case "$apps" in
+            spotify) apps=yes; choose_app spotify com.spotify.Client Spotify ;;
+            steam) apps=yes; choose_app steam com.valvesoftware.Steam Steam ;;
+            *)
+                choose_app steam com.valvesoftware.Steam Steam
+                choose_app spotify com.spotify.Client Spotify ;;
+        esac
     fi
 
     sddm_package=sddm
-    if command -v sddm >/dev/null 2>&1; then sddm_package=; fi
+    if command -v sddm >/dev/null 2>&1 || [ -x /usr/sbin/sddm ]; then sddm_package=; fi
+    if [ "${component:-}" = status ]; then
+        if app_present steam com.valvesoftware.Steam; then echo steam; fi
+        if app_present spotify com.spotify.Client; then echo spotify; fi
+        if [ -r /etc/larp-in/owner ] && [ "$(head -n 1 /etc/larp-in/owner)" = "# Installed by $root" ] &&
+            [ -z "$sddm_package" ] && [ -x /usr/libexec/ps5-wc-login-manager-beta ] &&
+            [ -f /usr/share/wayland-sessions/larp-in.desktop ] && [ -x /etc/systemd/system-generators/larp-in ] &&
+            [ -r /etc/systemd/system/larp-in.service ] && [ -r /etc/larp-in/conf.d/larp-in.conf ] &&
+            [ -r /usr/share/larp-in/themes/larp-in/Main.qml ] &&
+            [ -r /usr/share/larp-in/themes/larp-in/controller/libps5wccontroller.so ]; then
+            echo larp-in
+            if [ -r /etc/larp-in/selected ] && [ "$(head -n 1 /etc/larp-in/selected)" = Larp-In ]; then echo selected; fi
+        fi
+        return 0
+    fi
     [ "$theme" = auto ] || return 0
+    if [ -f /etc/larp-in/owner ]; then
+        theme=no
+        if [ "$(head -n 1 /etc/larp-in/owner)" = "# Installed by $root" ]; then theme=yes; fi
+        return 0
+    fi
     theme=no
     dropin=/etc/sddm.conf.d/zz-ps5-wc-beta.conf
     marker=/usr/share/sddm/themes/ps5-wc/.ps5-wc-install
@@ -50,8 +75,8 @@ choose_components() {
     elif [ -e "$dropin" ] || [ -e "$marker" ]; then
         printf '%s\n' 'Keeping the LarpStation SDDM theme managed by another installation.'
     elif [ -z "$sddm_package" ]; then
-        if offer_component 'SDDM is installed. Apply the LarpStation login theme for all users?'; then theme=yes; fi
-    elif ! "$skip_deps" && offer_component 'Install SDDM and the LarpStation login theme for all users?'; then
+        if offer_component 'SDDM is installed. Add Larp-In as a separate login choice?'; then theme=yes; fi
+    elif ! "$skip_deps" && offer_component 'Install SDDM and add Larp-In as a separate login choice?'; then
         theme=yes
     fi
 }

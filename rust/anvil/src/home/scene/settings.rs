@@ -184,7 +184,7 @@ mod tests {
         assert!(settings.len() > 2);
         let background = settings.last().unwrap().id().clone();
 
-        home.update_screen = Some(Screen::Running { progress: 65, password: None });
+        home.update_screen = Some(Screen::Running { component: None, progress: 65, password: None });
         home.changed();
         let updates = scene.render(&mut home, &mut renderer, (1280, 800), 1., Instant::now(), "18:48", 0);
         assert_eq!(updates.len(), 2);
@@ -197,7 +197,7 @@ mod tests {
         home.page = Page::Settings;
         home.intro.done = true;
         home.reduced_motion = false;
-        home.update_screen = Some(Screen::Running { progress: 65, password: None });
+        home.update_screen = Some(Screen::Running { component: None, progress: 65, password: None });
         assert!(home.animating());
 
         let mut scene = Scene::default();

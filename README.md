@@ -12,7 +12,7 @@
 
 **LarpStation** is a controller-first Wayland desktop for Linux. Launch a Steam game, bring up Control Center, save a replay, and switch back to your apps without leaving the couch. The shell, window manager, and input handling run together in one Rust compositor built on Smithay.
 
-**Beta** includes the optional SDDM profile picker, controller setup, Wi-Fi, Bluetooth, game theme music, and a customizable Welcome Hub. [See the beta controls](docs/CONTROLS.md).
+**Beta** includes the optional Larp-In login screen, controller setup, Wi-Fi, Bluetooth, game theme music, and a customizable Welcome Hub. [See the beta controls](docs/CONTROLS.md).
 
 ## Tour
 
@@ -44,14 +44,14 @@ cd LarpStation-beta
 ./install.sh
 ```
 
-The installer checks for Steam, Spotify, SDDM, and the LarpStation greeter before offering missing components. You can accept each offer separately. It also includes the **Bibata Material Noir Light** cursor at size 24.
+The installer checks for Steam, Spotify and SDDM. **Larp-In** is a separate SDDM login screen that preserves your original login theme. You can accept each offer separately. It also includes the **Bibata Material Noir Light** cursor at size 24.
 
-After installation, sign out and choose **LarpStation** in GDM or SDDM. See the [installation guide](docs/INSTALLATION.md) for package sources and login options.
+To add missing components later, open **Settings → System → Updates**. Confirm **Use Larp-In** to switch login screens at the next boot. Choose **LarpStation** in your session picker to start the desktop. See the [installation guide](docs/INSTALLATION.md) for package sources and login options.
 
 | From the checkout | Command |
 | --- | --- |
 | Preview the installation | `./install.sh --dry-run` |
-| Include missing apps and the SDDM theme | `./install.sh --with-apps --sddm-theme` |
+| Include missing apps and Larp-In | `./install.sh --with-apps --sddm-theme` |
 | Keep your existing apps and login theme | `./install.sh --no-apps --no-sddm-theme` |
 | Preview inside your desktop | `./start --nested` |
 | Start from a Linux TTY | `./start --tty` |

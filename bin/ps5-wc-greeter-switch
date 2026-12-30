@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install LarpStation's local, greeter-only GDM and SDDM switch."""
+"""Register Larp-In alongside the distribution login screen."""
 import argparse
 import ast
 import configparser
@@ -21,6 +21,11 @@ SERVICE = "ps5-wc-login-manager-request@.service"
 SOCKETS = {name: f"ps5-wc-login-manager-{name}.socket" for name in ("gdm", "sddm")}
 SERVICES = {name: socket.removesuffix(".socket") + "@.service" for name, socket in SOCKETS.items()}
 OWNER = HELPER.with_name(".ps5-wc-greeter-switch")
+PROFILE = Path("/etc/larp-in")
+GENERATOR = Path("/etc/systemd/system-generators/larp-in")
+UNITS = ("larp-in.service", "larp-in-recover.service")
+SESSION = Path("/usr/share/wayland-sessions/larp-in.desktop")
+XSESSION = Path("/usr/share/xsessions/larp-in.desktop")
 UUID = "ps5-wc-login-manager@ps5-wc.local"
 EXTENSION_DIR = Path("/usr/share/gnome-shell/extensions") / UUID
 EXTENSIONS = ROOT / "gdm/login-manager"
@@ -75,12 +80,23 @@ def main():
         run("install", f"-Dm{mode}", "--", source, destination)
 
     if OWNER.is_symlink() or (OWNER.exists() and OWNER.read_text() != OWNERSHIP):
+        if args.action == "install":
+            parser.exit(1, "A different checkout owns the login manager switch. Preserved it.\n")
         print(f"Preserved the login manager switch owned by {OWNER}.")
         return
 
+    marker = PROFILE / "owner"
+    if marker.is_symlink() or (marker.exists() and marker.read_text() != OWNERSHIP):
+        parser.exit(1, "A different checkout owns Larp-In.\n")
+    managed = [GENERATOR, SESSION, XSESSION, *(UNIT_DIR / name for name in UNITS)]
     if args.action == "uninstall":
         if not OWNER.is_file():
             return
+        if marker.is_file():
+            # Deactivate the boot override before removing the greeter.
+            run("rm", "-f", "--", PROFILE / "selected", GENERATOR)
+            run("systemctl", "daemon-reload")
+            run("rm", "-f", "--", marker, PROFILE / "managers", *(path for path in managed if path.is_file() and not path.is_symlink()))
         sockets = [unit for unit in SOCKETS.values() if (UNIT_DIR / unit).is_file()]
         if sockets:
             run("systemctl", "disable", "--now", *sockets)
@@ -94,33 +110,76 @@ def main():
         run("systemctl", "daemon-reload")
         return
 
-    check = subprocess.run([DATA / HELPER_NAME, "current"], capture_output=True, text=True)
-    if check.returncode:
-        print(f"Greeter switch unavailable: {check.stderr.strip()}")
-        return
-    gdm_socket = gdm_socket_permissions()
-    if gdm_socket is None or not account_exists("sddm"):
-        print("Greeter switch requires the GDM greeter group or account and the SDDM account.")
-        return
+    check = subprocess.run([DATA / HELPER_NAME, "list"], capture_output=True, text=True)
+    if check.returncode and not args.dry_run:
+        parser.exit(1, f"Larp-In unavailable: {check.stderr.strip()}\n")
+    choices = check.stdout.splitlines() or ["Default", "Larp-In"]
+    gdm_socket = gdm_socket_permissions() if "GDM" in choices else None
+    if not account_exists("sddm") and not args.dry_run:
+        parser.exit(1, "SDDM did not create a greeter account.\n")
+    if not marker.exists() and any(path.exists() or path.is_symlink() for path in managed):
+        parser.exit(1, "Larp-In paths already exist. Preserved them.\n")
 
     with tempfile.TemporaryDirectory(prefix="ps5wc-greeter-switch-") as temporary:
         tmp = Path(temporary)
         marker = tmp / "owner"
         marker.write_text(OWNERSHIP)
         install(marker, OWNER)
+        install(marker, PROFILE / "owner")
+        daemon = next((p for p in ("/usr/bin/sddm", "/usr/sbin/sddm") if os.access(p, os.X_OK)), "/usr/bin/sddm")
+        for unit in UNITS:
+            staged = tmp / unit
+            staged.write_text((DATA / unit).read_text().replace("@SDDM@", daemon))
+            install(staged, UNIT_DIR / unit)
+        # The launcher validates the checkout path and quotes it for Desktop Exec.
+        desktop = subprocess.check_output([ROOT / "install-session", "--print"], text=True)
+        desktop = desktop.replace("Name=LarpStation", "Name=Larp-In").replace(
+            "Comment=Console-style Wayland compositor", "Comment=Choose Larp-In for the next startup")
+        entry = tmp / "larp-in.desktop"
+        entry.write_text(desktop.replace(" --session-picker", " --larp-in"))
+        install(entry, SESSION)
+        if XSESSION.parent.is_dir() and choices[0] == "Default":
+            entry.write_text(desktop.replace(" --session-picker", " --larp-in-x11"))
+            install(entry, XSESSION)
+        managers = tmp / "managers"
+        managers.write_text("\n".join(choices) + "\n")
+        install(managers, PROFILE / "managers")
+        install(DATA / "larp-in-generator", GENERATOR, "755")
         install(DATA / HELPER_NAME, HELPER, "755")
         template = (DATA / "ps5-wc-login-manager.socket.in").read_text()
-        for greeter, (user, group, mode) in (("gdm", gdm_socket), ("sddm", ("sddm", "root", "0600"))):
+        greeters = {"sddm": ("sddm", "root", "0600")}
+        if gdm_socket:
+            greeters["gdm"] = gdm_socket
+        for greeter, (user, group, mode) in greeters.items():
             install(DATA / SERVICE, UNIT_DIR / SERVICES[greeter])
             path = tmp / SOCKETS[greeter]
             path.write_text(template.replace("@GREETER@", greeter).replace("@USER@", user)
                             .replace("@GROUP@", group).replace("@MODE@", mode))
             install(path, UNIT_DIR / path.name)
-        if install_gdm_ui(tmp, install) == SYSTEM_DCONF:
+        if gdm_socket and install_gdm_ui(tmp, install) == SYSTEM_DCONF:
             run("dconf", "update")
         run("systemctl", "daemon-reload")
-        run("systemctl", "enable", *SOCKETS.values())
-        run("systemctl", "restart", *SOCKETS.values())
+        sockets = [SOCKETS[name] for name in greeters]
+        run("systemctl", "enable", *sockets)
+        run("systemctl", "restart", *sockets)
+        migrate_theme(run, choices[0])
+
+
+def migrate_theme(run, default):
+    # Remove only exact overrides created by this checkout. Never write
+    # the original SDDM theme, login service, or distribution defaults.
+    old = Path("/etc/sddm.conf.d/zz-ps5-wc-beta.conf")
+    if old.is_symlink() or not old.is_file() or old.read_text() != OWNERSHIP + "[Theme]\nCurrent=ps5-wc\n":
+        return
+    if default == "SDDM" and not (PROFILE / "selected").exists():
+        run(HELPER, "select", "Larp-In")
+    wayland = old.with_name("zz-ps5-wc-wayland.conf")
+    if wayland.is_file() and not wayland.is_symlink() and wayland.read_text() in (
+        OWNERSHIP + "# Keep the previous SDDM display server.\n",
+        OWNERSHIP + "[General]\nDisplayServer=wayland\n\n[Wayland]\nCompositorCommand=/usr/bin/labwc -C /usr/share/sddm/themes/ps5-wc/labwc\n",
+    ):
+        run("rm", "--", wayland)
+    run("rm", "--", old)
 
 
 def install_gdm_ui(tmp, install):

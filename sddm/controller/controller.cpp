@@ -774,6 +774,7 @@ public:
 class GreeterLoginManager : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool available READ available CONSTANT)
+    Q_PROPERTY(QStringList choices READ choices CONSTANT)
 public:
     using QObject::QObject;
 
@@ -782,8 +783,15 @@ public:
             && QFileInfo::exists("/run/ps5-wc-login-manager-sddm.sock");
     }
 
+    QStringList choices() const {
+        QFile choicesFile("/etc/larp-in/managers");
+        if (!choicesFile.open(QIODevice::ReadOnly))
+            return {};
+        return QString::fromUtf8(choicesFile.read(128)).split('\n', Qt::SkipEmptyParts);
+    }
+
     Q_INVOKABLE void request(const QString &manager) {
-        if (pending || (manager != "GDM" && manager != "SDDM"))
+        if (pending || !choices().contains(manager))
             return;
 
         auto *process = new QProcess(this);

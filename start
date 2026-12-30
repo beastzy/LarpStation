@@ -37,9 +37,13 @@ export XCURSOR_PATH="$project/state/icons:$data_home/icons:$HOME/.icons:/usr/loc
 
 mode=${1:---nested}
 if [ "$#" -gt 0 ]; then shift; fi
+unset LARPSTATION_LOGIN_CHOICE
 case "$mode" in
+    --larp-in|--larp-in-x11)
+        export LARPSTATION_LOGIN_CHOICE=1
+        if [ "$mode" = --larp-in-x11 ]; then mode=--nested; else mode=--session-picker; fi ;;
     --help|-h)
-        printf '%s\n' 'Usage: start [--nested | --tty | --session-picker | --render-home PATH [welcome|games|apps|apps-header|header|library|app-library|library-tile|app-library-tile|search|keyboard|settings|sound|themes|wifi|controller-test|bluetooth|audio-output|storage|control|control-live|create|hub|collections|gallery|gallery-image|wallpaper-preview|settings-search|welcome-quiet|welcome-hub|welcome-open|welcome-edit|showcase|displays] | --version | --build-revision]'
+        printf '%s\n' 'Usage: start [--nested | --tty | --session-picker | --render-home PATH [welcome|games|apps|apps-header|header|library|app-library|library-tile|app-library-tile|search|keyboard|settings|updates|larp-in|sound|themes|wifi|controller-test|bluetooth|audio-output|storage|control|control-live|create|hub|collections|gallery|gallery-image|wallpaper-preview|settings-search|welcome-quiet|welcome-hub|welcome-open|welcome-edit|showcase|displays] | --version | --build-revision]'
         exit 0 ;;
     --render-home|--version|--build-revision)
         [ -x "$compositor" ] || die 'Build LarpStation first with ./build-rust --locked.'

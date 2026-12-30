@@ -1,0 +1,16 @@
+[Unit]
+Description=Larp-In login screen
+Conflicts=getty@tty1.service
+After=systemd-user-sessions.service getty@tty1.service plymouth-quit.service systemd-logind.service
+PartOf=graphical.target
+StartLimitIntervalSec=30
+StartLimitBurst=2
+OnFailure=larp-in-recover.service
+
+[Service]
+ExecStart=@SDDM@
+RuntimeDirectory=larp-in
+BindReadOnlyPaths=/etc/larp-in/conf.d:/etc/sddm.conf.d
+InaccessiblePaths=-/etc/sddm.conf
+Restart=always
+RestartSec=2s

@@ -89,8 +89,7 @@ def progress(percent):
         print(f"PS5WC_PROGRESS {percent}", flush=True)
 
 
-def run_installer(option, env):
-    command = [ROOT / "install.sh", option, "--no-apps"]
+def run_installer(command, env):
     if "PS5_WC_UPDATE_SOCKET" not in env:
         return subprocess.run(command, cwd=ROOT, env=env).returncode
 
@@ -150,8 +149,25 @@ def apply_update(expected):
     subprocess.run(["git", "merge", "--ff-only", expected], cwd=ROOT, check=True)
     theme = Path("/etc/sddm.conf.d/zz-ps5-wc-beta.conf")
     own_theme = theme.is_file() and theme.read_text().splitlines()[:1] == [f"# Installed by {ROOT}"]
-    option = "--sddm-theme" if own_theme else "--no-sddm-theme"
-    return run_installer(option, dict(os.environ))
+    owner = Path("/etc/larp-in/owner")
+    own_theme |= owner.is_file() and owner.read_text().splitlines()[:1] == [f"# Installed by {ROOT}"]
+    command = [ROOT / "install.sh", "--sddm-theme" if own_theme else "--no-sddm-theme", "--no-apps"]
+    return run_installer(command, dict(os.environ))
+
+
+def install_component(name):
+    progress(10)
+    if name in ("steam", "spotify", "larp-in"):
+        command = [ROOT / "install.sh", "--component", name]
+    elif name in ("enable", "restore"):
+        command = ["sudo"]
+        if os.environ.get("PS5_WC_UPDATE_SOCKET"):
+            command.append("-A")
+        command += ["/usr/libexec/ps5-wc-login-manager-beta", "select",
+                    "Larp-In" if name == "enable" else "Default"]
+    else:
+        raise ValueError("Unknown optional component.")
+    return run_installer(command, dict(os.environ))
 
 
 def answer(prompt):
@@ -179,7 +195,7 @@ def finish_interactive(status):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("configure", "check", "apply"))
+    parser.add_argument("action", choices=("configure", "check", "apply", "component"))
     parser.add_argument("revision", nargs="?")
     parser.add_argument("--quiet", action="store_true", help="only print when an update is available")
     parser.add_argument("--revision-only", action="store_true", help="print only the available revision")
@@ -188,12 +204,14 @@ if __name__ == "__main__":
     try:
         if args.action == "configure":
             sys.exit(configure())
-        if args.action == "apply":
+        if args.action in ("apply", "component"):
             with SOURCE.with_name("update.lock").open("a") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise ValueError("An update is already running.") from None
+                if args.action == "component":
+                    sys.exit(install_component(args.revision))
                 installed = apply_update(args.revision)
             sys.exit(finish_interactive(installed) if args.interactive else installed)
         sys.exit(check(args.quiet, args.revision_only))

@@ -7,7 +7,9 @@ trap 'rm -r -- "$root"' EXIT
 mkdir -p "$root/bin" "$root/home"
 ln -s "$project/assets" "$root/assets"
 for tool in head tar mkdir gzip grep; do ln -s "$(command -v "$tool")" "$root/bin/$tool"; done
-sed -e "s|/etc/sddm.conf.d/zz-ps5-wc-beta.conf|$root/dropin|g" \
+sed -e "s|/usr/sbin/sddm|$root/sbin/sddm|g; s|/usr/libexec/|$root/libexec/|g" \
+    -e "s|/usr/share/wayland-sessions/|$root/sessions/|g; s|/usr/share/larp-in/themes/|$root/themes/|g" \
+    -e "s|/etc/systemd/|$root/systemd/|g" -e "s|/etc/larp-in/|$root/larp-in/|g" -e "s|/etc/sddm.conf.d/zz-ps5-wc-beta.conf|$root/dropin|g" \
     -e "s|/usr/share/sddm/themes/ps5-wc/.ps5-wc-install|$root/marker|g" \
     -e "s|/usr/local/share/icons|$root/local/icons|g;s|/usr/share/icons|$root/icons|g" \
     -e "s|/snap/bin/|$root/snap/bin/|g;s|/usr/games/|$root/games/|g" \
@@ -72,6 +74,29 @@ for mode in 'update' 'skip' 'theme'; do
     case "$out" in *Steam*|*Spotify*|*'flatpak install'*) exit 1;; esac
 done
 
+# The graphical updater may explicitly install one component even with no terminal.
+for choice in steam spotify; do
+    out=$(PS5_WC_UPDATE_SOCKET=fixture component=$choice apps=$choice plan)
+    case "$choice" in
+        steam) printf '%s' "$out" | grep -q 'flathub com.valvesoftware.Steam'
+            case "$out" in *com.spotify*) exit 1;; esac ;;
+        spotify) printf '%s' "$out" | grep -q 'flathub com.spotify.Client'
+            case "$out" in *com.valvesoftware*) exit 1;; esac ;;
+    esac
+done
+# A disconnected or incomplete greeter install should offer repair, not activation.
+mkdir -p "$root/larp-in/conf.d" "$root/sessions" "$root/libexec" "$root/systemd/system-generators" \
+    "$root/systemd/system" "$root/themes/larp-in/controller"
+printf '# Installed by %s\n' "$root" > "$root/larp-in/owner"
+printf 'Larp-In\n' > "$root/larp-in/selected"
+touch "$root/larp-in/conf.d/larp-in.conf" "$root/systemd/system/larp-in.service" \
+    "$root/sessions/larp-in.desktop" "$root/themes/larp-in/Main.qml"
+ln -s /bin/true "$root/libexec/ps5-wc-login-manager-beta"
+ln -s /bin/true "$root/systemd/system-generators/larp-in"
+status() ( PATH=$root/bin; component=status; apps=no; choose_components; )
+test -z "$(status)"
+touch "$root/themes/larp-in/controller/libps5wccontroller.so"
+test "$(status)" = "$(printf 'larp-in\nselected')"
 # Offline cursor installation and a second run with the theme already available.
 run() { "$@"; }
 dry_run=false

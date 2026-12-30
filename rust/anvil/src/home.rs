@@ -179,6 +179,7 @@ pub enum HomeAction {
     Suspend,
     CheckUpdates,
     InstallUpdate(String),
+    InstallComponent(&'static str),
     ResumeControl,
     ShowHome,
     RefreshSwitcher,
@@ -352,7 +353,8 @@ impl Home {
                 .filter(|level| *level <= 100).unwrap_or(100)
         });
         let mut intro = Intro::default();
-        intro.done = reduced_motion;
+        let login_choice = std::env::var_os("LARPSTATION_LOGIN_CHOICE").is_some();
+        intro.done = reduced_motion || login_choice;
         intro.greeter_entrance = std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
         intro.notices = reduced_motion;
         let dock = fs::read_to_string(root.join("control_order")).ok()
@@ -373,7 +375,7 @@ impl Home {
             root,
             visible: true,
             scale,
-            page: Page::Games,
+            page: if login_choice { Page::Settings } else { Page::Games },
             overlay: Overlay::None,
             game: 0,
             app: 0,
@@ -382,7 +384,7 @@ impl Home {
             settings_rows: [0; SETTINGS.len()],
             settings_options: false,
             devices: Default::default(),
-            update_screen: None,
+            update_screen: login_choice.then(updates::Screen::login_choice),
             scale_menu: None,
             return_page: Page::Games,
             return_library: false,
@@ -2022,10 +2024,10 @@ impl Home {
             | "welcome-hub" | "welcome-open" | "welcome-edit" | "showcase" | "collections" | "displays"
             | "search" | "keyboard" | "library" | "library-tile" | "header" => Page::Games,
             "apps" | "apps-header" | "app-library" | "app-library-tile" => Page::Apps,
-            "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
+            "updates" | "larp-in" | "settings" | "sound" | "themes" | "controller-test" | "wifi" | "bluetooth" | "audio-output" | "storage" => Page::Settings,
             _ => {
                 return Err(format!(
-                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-sound, control-mic, control-profile, control-power, control-notifications, control-gallery, control-bluetooth, control-empty, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, gallery-image, wallpaper-preview, settings-search, welcome-quiet, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
+                    "Unknown view {view:?}. Choose welcome, games, launch, apps, apps-header, header, library, app-library, library-tile, app-library-tile, search, keyboard, settings, updates, larp-in, sound, themes, wifi, controller-test, bluetooth, audio-output, storage, control, switcher, switcher-app, switcher-empty, switcher-close, music, music-app, music-stream, music-idle, music-library, music-tracks, music-setup, music-connect, control-sound, control-mic, control-profile, control-power, control-notifications, control-gallery, control-bluetooth, control-empty, control-controller, control-live, control-goal, create, share-shortcuts, dock-edit, play, activities, hub, achievements, collections, gallery, gallery-image, wallpaper-preview, settings-search, welcome-quiet, welcome-hub, welcome-open, welcome-edit, showcase, or displays."
                 )
                 .into())
             }
@@ -2170,7 +2172,15 @@ impl Home {
         let scale = f64::from(width) / DESIGN_WIDTH;
         cr.scale(scale, scale);
         let layout = Layout { height: f64::from(height) / scale };
-        if view == "launch" {
+        if matches!(view, "updates" | "larp-in") {
+            self.update_screen = Some(if view == "updates" {
+                updates::Screen::optional("", true)
+            } else {
+                updates::Screen::login_choice()
+            });
+            self.paint_warm_gradient(&cr, layout)?;
+            self.paint_update_screen(&cr, layout)?;
+        } else if view == "launch" {
             self.preview_launch(&cr, layout)?;
         } else if view == "welcome" {
             self.paint_warm_gradient(&cr, layout)?;

@@ -17,6 +17,7 @@ sudo() {
 
 root=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
 theme=auto
+component=
 apps=auto
 theme_only=false
 wayland_greeter=false
@@ -30,6 +31,17 @@ die() { printf '%s\n' "$*" >&2; exit 1; }
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        --component)
+            [ "$#" -ge 2 ] || die 'Missing component.'
+            component=$2
+            shift
+            apps=no
+            case "$component" in
+                steam|spotify) apps=$component; theme=no ;;
+                status) theme=no ;;
+                larp-in) theme=yes; theme_only=true ;;
+                *) die 'Unknown component.' ;;
+            esac ;;
         --with-apps) apps=yes ;;
         --no-apps) apps=no ;;
         --sddm-theme) theme=yes ;;
@@ -47,7 +59,7 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --help|-h)
-            printf '%s\n' 'Usage: ./install.sh [--with-apps | --no-apps] [--skip-deps] [--debug] [--dry-run] [--session-id ID] [--sddm-theme | --no-sddm-theme | --sddm-theme-only] [--sddm-wayland]'
+            printf '%s\n' 'Usage: ./install.sh [--with-apps | --no-apps] [--component steam|spotify|larp-in|status] [--skip-deps] [--debug] [--dry-run] [--session-id ID] [--sddm-theme | --no-sddm-theme | --sddm-theme-only] [--sddm-wayland]'
             exit 0
             ;;
         *) die "Unknown option: $1" ;;
@@ -135,7 +147,12 @@ install_dependencies() {
         case "$family" in
             arch|cachyos|manjaro|endeavouros)
                 set --
-                if [ "$theme" = yes ]; then set -- ${sddm_package:+"$sddm_package"} qt6-declarative qt6-svg qt6-imageformats; fi
+                if [ "$theme" = yes ]; then
+                    set -- ${sddm_package:+"$sddm_package"} qt6-declarative qt6-svg qt6-imageformats
+                    if [ -n "$sddm_package" ] && ! "$wayland_greeter"; then
+                        set -- "$@" xorg-server xorg-xauth
+                    fi
+                fi
                 if "$theme_only"; then
                     run sudo pacman -S --needed --noconfirm base-devel python sdl3 libsndfile libpulse "$@"
                     return
@@ -246,20 +263,50 @@ rust_available() (
     '
 )
 
+if [ "$component" = status ]; then choose_components; exit 0; fi
+
 if ! "$dry_run"; then
     [ -w "$root" ] || die 'Use a checkout that your login user can write to.'
     [ -n "$sudo_path" ] || die 'Install sudo to set up the system session entry.'
 fi
 choose_components
+case "$component" in
+    steam|spotify)
+        progress 42
+        if [ -r /etc/os-release ]; then
+            ID_LIKE=
+            . /etc/os-release
+            for family in "$ID" $ID_LIKE; do
+                case "$family" in
+                    arch|cachyos|manjaro|endeavouros|debian|ubuntu|linuxmint|pop|fedora|nobara) break ;;
+                esac
+            done
+        else
+            family=other
+        fi
+        progress 55
+        install_apps || die 'Flatpak installation failed. Check network access and available disk space.'
+        progress 98
+        exit 0 ;;
+esac
 progress 42
 if ! "$skip_deps"; then install_dependencies; fi
 
-if [ "$theme" = yes ] && ! "$dry_run" && ! command -v sddm-greeter-qt6 >/dev/null 2>&1; then
+# Some Qt 6-only packages omit the version suffix on the greeter.
+qt6_greeter_available() {
+    command -v sddm-greeter-qt6 >/dev/null 2>&1 && return 0
+    greeter=$(command -v sddm-greeter) || return 1
+    ldd "$greeter" 2>/dev/null | grep -Fq 'libQt6Core.so'
+}
+
+if [ "$theme" = yes ] && ! "$dry_run" && ! qt6_greeter_available; then
     die 'The login theme requires the Qt 6 SDDM greeter (SDDM 0.21+). Install it, or use --no-sddm-theme.'
 fi
 
 install_theme() {
+    progress 67
     run "$root/bin/ps5-wc-sddm-theme" install
+    progress 88
     run "$root/bin/ps5-wc-greeter-switch" install
     if "$wayland_greeter"; then
         run "$root/bin/ps5-wc-sddm-theme" enable-wayland
@@ -278,7 +325,7 @@ if "$theme_only"; then
         "$root/bin/ps5-wc-boot" uninstall
     fi
     if ! "$dry_run"; then
-        printf 'Theme installed. It appears when SDDM is the active login manager.\n'
+        printf 'Larp-In installed. Select it from Updates or your session picker.\n'
     fi
     exit 0
 fi
@@ -358,6 +405,6 @@ run "$root/bin/ps5-wc-updates" configure
 if ! "$dry_run"; then
     printf '\nSign out and select LarpStation in your session picker.\n'
     if [ "$theme" = yes ]; then
-        printf 'The theme appears when SDDM is the active login manager. See docs/INSTALLATION.md for Debian setup.\n'
+        printf 'Select Larp-In from Updates or your session picker. Your original greeter remains available.\n'
     fi
 fi
