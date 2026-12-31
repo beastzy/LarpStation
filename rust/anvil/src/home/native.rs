@@ -271,6 +271,12 @@ pub(super) fn wrapped_label(
 pub(super) fn bounded_label(
     cr: &Context, value: &str, (x, y): (f64, f64), width: f64, size: f64, lines: i32,
 ) -> f64 {
+    aligned_label(cr, value, (x - width / 2., y), width, size, lines, Align::Center)
+}
+
+pub(super) fn aligned_label(
+    cr: &Context, value: &str, (left, y): (f64, f64), width: f64, size: f64, lines: i32, align: Align,
+) -> f64 {
     let layout = text_layout(cr, value, size, 500);
     unsafe {
         if lines > 0 {
@@ -279,12 +285,14 @@ pub(super) fn bounded_label(
         }
         pango_layout_set_width(layout.as_ptr(), (width * PANGO_SCALE) as i32);
         pango_layout_set_wrap(layout.as_ptr(), 2); // PANGO_WRAP_WORD_CHAR
-        pango_layout_set_alignment(layout.as_ptr(), 1); // PANGO_ALIGN_CENTER
+        pango_layout_set_alignment(layout.as_ptr(), match align {
+            Align::Left => 0, Align::Center => 1, Align::Right => 2,
+        });
         let mut height = 0;
         pango_layout_get_size(layout.as_ptr(), ptr::null_mut(), &mut height);
         let top = y - f64::from(height) / PANGO_SCALE / 2.0;
         cr.set_source_rgb(1.0, 1.0, 1.0);
-        cr.move_to(x - width / 2.0, top);
+        cr.move_to(left, top);
         pango_cairo_show_layout(cr.to_raw_none(), layout.as_ptr());
         top
     }

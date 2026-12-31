@@ -1275,7 +1275,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
             return;
         }
         let steps = vertical_amount_discrete.map_or(vertical_amount / 15.0, |value| value / 120.0);
-        if self.home.scroll_activities(steps) || self.home.scroll_library(steps) {
+        if self.home.scroll_changelog(steps) || self.home.scroll_activities(steps) || self.home.scroll_library(steps) {
             return;
         }
 

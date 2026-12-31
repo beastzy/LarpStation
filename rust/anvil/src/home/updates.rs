@@ -1,6 +1,8 @@
 //! Check and install updates outside the compositor event loop.
 mod installer;
 pub(super) mod password;
+mod review;
+use review::Review;
 use std::{process::Command, thread, time::Duration};
 
 use cairo::{Context, LinearGradient};
@@ -62,7 +64,7 @@ pub(super) enum Screen {
     Confirm { item: Component, install: bool },
     Complete(&'static str),
     Available {
-        revision: String,
+        review: Review,
         install: bool,
     },
     Running {
@@ -72,13 +74,46 @@ pub(super) enum Screen {
     },
     Installed {
         login_screen: bool,
-        reboot: bool,
+        cursor: usize,
     },
     Failed(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Component { LarpIn, Steam, Spotify, Enable, Restore }
+
+#[derive(Clone, Copy)]
+enum Finish {
+    Later,
+    LogOut,
+    Restart,
+}
+
+impl Finish {
+    fn choices(login_screen: bool) -> &'static [Self] {
+        if login_screen {
+            &[Self::Later, Self::Restart]
+        } else {
+            &[Self::Later, Self::LogOut, Self::Restart]
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Later => "Later",
+            Self::LogOut => "Log Out",
+            Self::Restart => "Restart",
+        }
+    }
+
+    fn action(self) -> HomeAction {
+        match self {
+            Self::Later => HomeAction::None,
+            Self::LogOut => HomeAction::Quit,
+            Self::Restart => HomeAction::run("systemctl", &["reboot"]),
+        }
+    }
+}
 
 impl Component {
     fn details(self) -> (&'static str, &'static str, &'static str) {
@@ -112,10 +147,18 @@ impl Screen {
     }
 
     pub(super) fn content_half_height(&self) -> f64 {
-        if matches!(self, Self::Options { .. } | Self::Running { password: Some(_), .. }) {
-            420.
-        } else {
-            170.
+        match self {
+            Self::Options { .. } | Self::Running { password: Some(_), .. } => 420.,
+            Self::Available { review, .. } => review.half_height(),
+            _ => 170.,
+        }
+    }
+
+    fn selection(&self) -> usize {
+        match self {
+            Self::Options { cursor, .. } | Self::Installed { cursor, .. } => *cursor,
+            Self::Confirm { install, .. } | Self::Available { install, .. } => usize::from(*install),
+            _ => 0,
         }
     }
 }
@@ -163,7 +206,7 @@ pub(crate) fn check<B: Backend + 'static>(state: &mut AnvilState<B>) {
     }
 
     thread::spawn(move || {
-        let result = Command::new(&helper).args(["check", "--revision-only"]).output();
+        let result = Command::new(&helper).args(["check", "--review"]).output();
         // Discovery can spawn Flatpak and Snap. Keep it off the frame thread.
         let options = |online| {
             let script = helper.parent()?.parent()?.join("install.sh");
@@ -172,18 +215,16 @@ pub(crate) fn check<B: Backend + 'static>(state: &mut AnvilState<B>) {
         };
         let dialog = match result {
             Ok(output) if output.status.success() => {
-                let revision = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-                if revision.is_empty() {
+                if output.stdout.is_empty() {
                     options(true).unwrap_or(Screen::Current)
-                } else if matches!(revision.len(), 40 | 64) && revision.bytes().all(|c| c.is_ascii_hexdigit())
-                {
-                    Screen::Available {
-                        revision,
-                        install: false,
-                    }
+                } else if let Some(review) = Review::parse(&output.stdout) {
+                    Screen::Available { review, install: false }
                 } else {
-                    Screen::Failed("The update server returned an invalid response.")
+                    Screen::Failed("Could not read the changelog. Check for updates again.")
                 }
+            }
+            Ok(output) if output.status.code() == Some(3) => {
+                Screen::Failed("Could not load the changelog. Check for updates again.")
             }
             _ => options(false).unwrap_or(Screen::Failed("Could not check for updates. Try again.")),
         };
@@ -211,7 +252,7 @@ pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: S
                         Some(Component::LarpIn) => Screen::Confirm { item: Component::Enable, install: false },
                         Some(Component::Steam) => Screen::Complete("Steam installed"),
                         Some(Component::Spotify) => Screen::Complete("Spotify installed"),
-                        _ => Screen::Installed { login_screen: task.is_some(), reboot: false },
+                        _ => Screen::Installed { login_screen: task.is_some(), cursor: 0 },
                     };
                     return state.home.report_update(finished);
                 }
@@ -234,7 +275,11 @@ pub(crate) fn apply<B: Backend + 'static>(state: &mut AnvilState<B>, revision: S
 
 fn buttons(layout: Layout, dialog: &Screen) -> Vec<(Rect, &'static str)> {
     let center = DESIGN_WIDTH / 2.0;
-    let y = layout.height / 2.0 + layout.y(52.);
+    let offset = match dialog {
+        Screen::Available { review, .. } => review.half_height() - 80.,
+        _ => 52.,
+    };
+    let y = layout.height / 2.0 + layout.y(offset);
     let w = 252.;
     let h = layout.y(80.);
     if matches!(dialog, Screen::Running { .. }) {
@@ -246,28 +291,17 @@ fn buttons(layout: Layout, dialog: &Screen) -> Vec<(Rect, &'static str)> {
                 (Rect(center - 410., layout.height / 2. + layout.y(-112. + 104. * i as f64), 820., h), name)
             }).collect();
     }
-    let pair = match dialog {
-        Screen::Confirm { item, .. } => Some(("Cancel", match item {
-            Component::Enable | Component::Restore => "Switch",
-            _ => "Install",
-        })),
-        Screen::Available { .. } => Some(("Cancel", "Update")),
-        Screen::Installed { .. } => Some(("No", "Reboot")),
-        _ => None,
+    let actions = match dialog {
+        Screen::Confirm { item: Component::Enable | Component::Restore, .. } => vec!["Cancel", "Switch"],
+        Screen::Confirm { .. } => vec!["Cancel", "Install"],
+        Screen::Available { .. } => vec!["Cancel", "Update"],
+        Screen::Installed { login_screen, .. } => Finish::choices(*login_screen).iter().map(|item| item.label()).collect(),
+        Screen::Checking(_) => vec!["Cancel"],
+        _ => vec!["OK"],
     };
-    if let Some((left, right)) = pair {
-        vec![
-            (Rect(center - w - 12., y, w, h), left),
-            (Rect(center + 12., y, w, h), right),
-        ]
-    } else {
-        let label = if matches!(dialog, Screen::Checking(_)) {
-            "Cancel"
-        } else {
-            "OK"
-        };
-        vec![(Rect(center - w / 2., y, w, h), label)]
-    }
+    let step = w + 24.;
+    let left = center - (actions.len() as f64 * step - 24.) / 2.;
+    actions.into_iter().enumerate().map(|(i, name)| (Rect(left + step * i as f64, y, w, h), name)).collect()
 }
 
 pub(super) fn progress_bar(layout: Layout) -> Rect {
@@ -346,6 +380,33 @@ impl Home {
         }
     }
 
+    fn turn_changelog(&mut self, forward: bool) {
+        if let Some(Screen::Available { review, install }) = &mut self.update_screen {
+            review.scroll = 0.;
+            if review.turn(forward) {
+                *install = false;
+                self.changed();
+            }
+        }
+    }
+
+    pub(crate) fn scroll_changelog(&mut self, steps: f64) -> bool {
+        if !self.update_screen_visible() {
+            return false;
+        }
+        let Some(Screen::Available { review, .. }) = &mut self.update_screen else {
+            return false;
+        };
+        if steps.signum() != review.scroll.signum() {
+            review.scroll = 0.;
+        }
+        review.scroll += steps;
+        if review.scroll.abs() >= 1. {
+            self.turn_changelog(steps > 0.);
+        }
+        true
+    }
+
     pub(super) fn press_update(&mut self, sym: Keysym) -> HomeAction {
         if let Some(action) = self.press_update_password(sym, false) {
             return action;
@@ -361,28 +422,33 @@ impl Home {
                     let index = *cursor;
                     return self.choose_component(index);
                 }
-                Keysym::Escape => return self.dismiss_update(false),
+                Keysym::Escape => return self.dismiss_update(0),
                 _ => return HomeAction::None,
             }
             self.changed();
             return HomeAction::None;
         }
         match sym {
-            Keysym::Escape => self.dismiss_update(false),
+            Keysym::Escape => self.dismiss_update(0),
             Keysym::Return | Keysym::KP_Enter | Keysym::space => {
-                let confirmed = matches!(
-                    self.update_screen,
-                    Some(Screen::Confirm { install: true, .. } | Screen::Available { install: true, .. } | Screen::Installed { reboot: true, .. })
-                );
-                self.dismiss_update(confirmed)
+                self.dismiss_update(self.update_screen.as_ref().map_or(0, Screen::selection))
+            }
+            Keysym::Up | Keysym::Down | Keysym::Page_Up | Keysym::Page_Down => {
+                self.turn_changelog(matches!(sym, Keysym::Down | Keysym::Page_Down));
+                HomeAction::None
             }
             Keysym::Left | Keysym::Right => {
-                if let Some(Screen::Confirm { install, .. } | Screen::Available { install, .. } | Screen::Installed { reboot: install, .. }) =
-                    &mut self.update_screen
-                {
-                    *install = sym == Keysym::Right;
-                    self.changed();
+                match &mut self.update_screen {
+                    Some(Screen::Confirm { install, .. } | Screen::Available { install, .. }) => {
+                        *install = sym == Keysym::Right;
+                    }
+                    Some(Screen::Installed { cursor, login_screen }) => {
+                        let last = Finish::choices(*login_screen).len() - 1;
+                        *cursor = if sym == Keysym::Left { cursor.saturating_sub(1) } else { (*cursor + 1).min(last) };
+                    }
+                    _ => return HomeAction::None,
                 }
+                self.changed();
                 HomeAction::None
             }
             _ => HomeAction::None,
@@ -406,43 +472,53 @@ impl Home {
         let Some(dialog) = &self.update_screen else {
             return HomeAction::None;
         };
+        if let Screen::Available { review, .. } = dialog {
+            for (index, (rect, enabled)) in review.arrows(layout).into_iter().enumerate() {
+                if enabled && rect.contains(x, y) {
+                    self.turn_changelog(index == 1);
+                    return HomeAction::None;
+                }
+            }
+        }
         let selected = buttons(layout, dialog)
             .iter()
             .position(|(rect, _)| rect.contains(x, y));
         match selected {
             Some(index) if matches!(dialog, Screen::Options { .. }) => self.choose_component(index),
-            Some(index) => self.dismiss_update(index == 1),
+            Some(index) => self.dismiss_update(index),
             None => HomeAction::None,
         }
     }
 
     fn choose_component(&mut self, index: usize) -> HomeAction {
         let Some(Screen::Options { items, .. }) = &self.update_screen else { return HomeAction::None };
-        let Some(&item) = items.get(index) else { return self.dismiss_update(false) };
+        let Some(&item) = items.get(index) else { return self.dismiss_update(0) };
         self.report_update(Screen::Confirm { item, install: false });
         HomeAction::None
     }
 
-    fn dismiss_update(&mut self, confirm: bool) -> HomeAction {
+    fn dismiss_update(&mut self, choice: usize) -> HomeAction {
         let dialog = self.update_screen.take();
         if matches!(dialog, Some(Screen::Available { .. } | Screen::Confirm { .. } | Screen::Installed { .. })) {
-            self.cue(if confirm { Cue::Yes } else { Cue::No });
+            self.cue(if choice != 0 { Cue::Yes } else { Cue::No });
         }
         self.changed();
-        match dialog.filter(|_| confirm) {
+        match dialog.filter(|_| choice != 0) {
             Some(Screen::Confirm { item, .. }) => {
                 self.update_screen = Some(Screen::Running { component: Some(item), progress: 0, password: None });
                 HomeAction::InstallComponent(item.details().0)
             }
-            Some(Screen::Available { revision, .. }) => {
+            Some(Screen::Available { review, .. }) => {
                 self.update_screen = Some(Screen::Running {
                     component: None,
                     progress: 0,
                     password: None,
                 });
-                HomeAction::InstallUpdate(revision)
+                HomeAction::InstallUpdate(review.revision)
             }
-            Some(Screen::Installed { .. }) => HomeAction::run("systemctl", &["reboot"]),
+            Some(Screen::Installed { login_screen, .. }) => {
+                Finish::choices(login_screen).get(choice).copied().unwrap_or(Finish::Later).action()
+            }
             _ => HomeAction::None,
         }
     }
@@ -463,7 +539,7 @@ impl Home {
             Screen::Running { component: Some(item), .. } => (item.details().1, Some("Applying changes…")),
             Screen::Checking(_) => ("Checking for updates…", None),
             Screen::Current => ("Your system is up to date", None),
-            Screen::Available { .. } => ("Update available", Some("Do you want to install the update?")),
+            Screen::Available { .. } => ("What’s new in LarpStation", None),
             Screen::Running { progress, .. } => {
                 let status = match progress {
                     0..=21 => "Checking the installed branch",
@@ -474,8 +550,8 @@ impl Home {
                 };
                 ("Updating", Some(status))
             }
-            Screen::Installed { login_screen: true, .. } => ("Login screen changed", Some("Reboot now?")),
-            Screen::Installed { .. } => ("Update installed", Some("Reboot now?")),
+            Screen::Installed { login_screen: true, .. } => ("Login screen changed", Some("Restart to use the new login screen.")),
+            Screen::Installed { .. } => ("Update installed", Some("Log out or restart to use the new version.")),
             Screen::Failed(message) => (*message, None),
         };
         if let Screen::Running {
@@ -485,12 +561,20 @@ impl Home {
         {
             return password.keyboard.paint(cr, layout, None);
         }
-        let heading_y = if matches!(dialog, Screen::Options { .. }) { mid - layout.y(220.) } else { mid };
+        let heading_y = match dialog {
+            Screen::Options { .. } => mid - layout.y(220.),
+            Screen::Available { review, .. } => {
+                review.paint(cr, layout)?;
+                mid - layout.y(review.half_height() - 92.)
+            }
+            _ => mid,
+        };
+        let scale = (layout.height / 1620.).min(1.);
         label(
             cr,
             title,
             (center, heading_y - layout.y(46.)),
-            48.,
+            48. * scale,
             600,
             (1., 1., 1.),
             Align::Center,
@@ -500,7 +584,7 @@ impl Home {
                 cr,
                 subtitle,
                 (center, heading_y + layout.y(13.)),
-                34.,
+                34. * scale,
                 400,
                 (0.81, 0.84, 0.9),
                 Align::Center,
@@ -528,11 +612,7 @@ impl Home {
                 Align::Right,
             );
         }
-        let selection = usize::from(matches!(
-            dialog,
-            Screen::Confirm { install: true, .. } | Screen::Available { install: true, .. } | Screen::Installed { reboot: true, .. }
-        ));
-        let selection = if let Screen::Options { cursor, .. } = dialog { *cursor } else { selection };
+        let selection = dialog.selection();
         for (index, (Rect(x, y, w, h), caption)) in buttons(layout, dialog).into_iter().enumerate() {
             rounded(cr, x, y, w, h, h / 2.);
             let (fill, ink) = if index == selection {
@@ -546,8 +626,8 @@ impl Home {
             label(
                 cr,
                 caption,
-                (x + w / 2., y + h / 2. + 12.),
-                34.,
+                (x + w / 2., y + h / 2. + 12. * scale),
+                34. * scale,
                 600,
                 ink,
                 Align::Center,
@@ -560,6 +640,102 @@ impl Home {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_review() -> Review {
+        let data = serde_json::json!({
+            "revision": "55afb3e12ecc7a2de4481868aa4bf3d752d4d7af", "branch": "beta", "truncated": false,
+            "changes": ["Allow amplified output up to GNOME’s 153% limit across Sound and volume keys",
+                        "Add the controller-first LarpStation AppImage installer for Linux",
+                        "Offer Larp-In, Steam and Spotify through Updates and preserve the system login screen",
+                        "Enlarge recent Switcher artwork and harden installation and native startup across Linux configurations",
+                        "Bundle the Bibata cursor and offer missing Steam, Spotify and LarpStation greeter components"]
+        });
+        Review::parse(&serde_json::to_vec(&data).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn changelog_pages_keep_update_opt_in_and_reject_invalid_responses() {
+        for data in [
+            serde_json::json!({"revision": "z".repeat(40), "branch": "beta", "truncated": false, "changes": ["New"]}),
+            serde_json::json!({"revision": "a".repeat(40), "branch": "beta", "truncated": false, "changes": []}),
+        ] {
+            assert!(Review::parse(&serde_json::to_vec(&data).unwrap()).is_none());
+        }
+        let mut home = Home::new();
+        home.page = Page::Settings;
+        let layout = Layout { height: home.view_height };
+        let review = test_review();
+        let Rect(x, y, w, h) = review.arrows(layout)[1].0;
+        home.update_screen = Some(Screen::Available { review, install: true });
+        home.click_update((x + w / 2.) / DESIGN_WIDTH, (y + h / 2.) / layout.height);
+        assert_eq!(home.update_screen.as_ref().unwrap().selection(), 0);
+        home.press_update(Keysym::Right);
+        home.press_update(Keysym::Down); // No wrap past the last page.
+        assert_eq!(home.update_screen.as_ref().unwrap().selection(), 1);
+        home.press_update(Keysym::Up);
+        assert_eq!(home.update_screen.as_ref().unwrap().selection(), 0);
+        home.press_update(Keysym::Right);
+        assert!(home.scroll_changelog(0.5));
+        assert_eq!(home.update_screen.as_ref().unwrap().selection(), 1);
+        assert!(home.scroll_changelog(0.5));
+        assert!(matches!(home.press_update(Keysym::Return), HomeAction::None));
+    }
+
+    #[test]
+    fn finishing_an_update_offers_later_logout_and_restart() {
+        let mut home = Home::new();
+        home.page = Page::Settings;
+        let installed = || Screen::Installed { login_screen: false, cursor: 0 };
+        let layout = Layout { height: home.view_height };
+        let row = buttons(layout, &installed());
+        assert_eq!(row.iter().map(|b| b.1).collect::<Vec<_>>(), ["Later", "Log Out", "Restart"]);
+        home.update_screen = Some(installed());
+        assert!(matches!(home.press_update(Keysym::Return), HomeAction::None));
+        assert!(home.update_screen.is_none());
+        home.update_screen = Some(installed());
+        home.press_update(Keysym::Right);
+        assert!(matches!(home.press_update(Keysym::Escape), HomeAction::None));
+        home.update_screen = Some(installed());
+        home.press_update(Keysym::Right);
+        assert!(matches!(home.press_update(Keysym::Return), HomeAction::Quit));
+        home.update_screen = Some(installed());
+        let Rect(x, y, w, h) = row[1].0;
+        assert!(matches!(home.click_update((x + w / 2.) / DESIGN_WIDTH, (y + h / 2.) / layout.height), HomeAction::Quit));
+        for login_screen in [false, true] {
+            home.update_screen = Some(Screen::Installed { login_screen, cursor: 0 });
+            home.press_update(Keysym::Right);
+            if !login_screen { home.press_update(Keysym::Right); }
+            assert!(matches!(home.press_update(Keysym::Return), HomeAction::Command { program, arguments, .. }
+                if program == "systemctl" && arguments == ["reboot"]));
+        }
+    }
+
+    #[test]
+    fn render_update_screens() {
+        let mut home = Home::new();
+        for (name, screen) in [
+            ("review", Screen::Available { review: test_review(), install: false }),
+            ("complete", Screen::Installed { login_screen: false, cursor: 1 }),
+        ] {
+            home.update_screen = Some(screen);
+            for height in [360, 720, 800] {
+                let scale = 1280. / DESIGN_WIDTH;
+                let layout = Layout { height: f64::from(height) / scale };
+                let image = cairo::ImageSurface::create(cairo::Format::ARgb32, 1280, height).unwrap();
+                let cr = Context::new(&image).unwrap();
+                cr.scale(scale, scale);
+                let bounds = home.update_screen.as_ref().unwrap().content_half_height();
+                let Rect(x, y, w, h) = buttons(layout, home.update_screen.as_ref().unwrap())[0].0;
+                assert!(x > DESIGN_WIDTH / 2. - 720. && x + w < DESIGN_WIDTH / 2. + 720.);
+                assert!(y + h <= layout.height / 2. + layout.y(bounds) + 1.);
+                home.paint_warm_gradient(&cr, layout).unwrap();
+                home.paint_update_screen(&cr, layout).unwrap();
+                if let Ok(dir) = std::env::var("LARP_TEST_PREVIEWS") {
+                    image.write_to_png(&mut std::fs::File::create(format!("{dir}/{name}-{height}.png")).unwrap()).unwrap();
+                }
+            }
+        }
+    }
 
     #[test]
     fn optional_installs_are_individual_and_require_confirmation() {
@@ -645,7 +821,7 @@ mod tests {
         assert!(home.update_screen.is_none());
 
         let available = || Screen::Available {
-            revision: "a".repeat(40),
+            review: test_review(),
             install: false,
         };
         home.update_screen = Some(available());
@@ -657,7 +833,7 @@ mod tests {
         let HomeAction::InstallUpdate(revision) = home.press_update(Keysym::Return) else {
             panic!("confirming Update should launch the installer");
         };
-        assert_eq!(revision, "a".repeat(40));
+        assert_eq!(revision, test_review().revision);
 
         home.update_screen = Some(Screen::Current);
         assert!(matches!(home.press_update(Keysym::Return), HomeAction::None));

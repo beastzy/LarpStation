@@ -15,11 +15,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "state/update-source.json"
 
 
-def git(*args, check=True):
+def git(*args, check=True, cwd=ROOT):
     env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false",
                SSH_ASKPASS="/bin/false", GCM_INTERACTIVE="never",
                GIT_SSH_COMMAND="ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=8")
-    return subprocess.run(["git", "-C", ROOT, *args], stdin=subprocess.DEVNULL,
+    return subprocess.run(["git", "-C", cwd, *args], stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
                           timeout=20, check=check, env=env)
 
@@ -69,14 +69,46 @@ def remote_tip(source):
     return tip
 
 
-def check(quiet, revision_only):
+def review_update(source, tip):
+    """Read commit subjects without changing the checkout, refs or FETCH_HEAD."""
+    installed = source["commit"]
+    branch = source["ref"].removeprefix("refs/heads/")
+    with tempfile.TemporaryDirectory(prefix="larpstation-review-") as repo:
+        # Fetch just the commit graph. This also works for shallow installations.
+        fmt = ["--object-format=sha256"] if len(tip) == 64 else []
+        git("init", "--bare", "--quiet", *fmt, cwd=repo)
+        git("fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--filter=tree:0",
+            "--", source["url"], source["ref"], cwd=repo)
+        if git("rev-parse", "--verify", "FETCH_HEAD", cwd=repo).stdout.strip() != tip:
+            raise ValueError("The available update changed. Check for updates again.")
+        if git("merge-base", "--is-ancestor", installed, tip, check=False, cwd=repo).returncode:
+            raise ValueError("The installed revision is no longer on the update branch.")
+        subjects = git("log", "-z", "--no-show-signature", "--format=%s", "--topo-order",
+                       "--max-count=101", f"{installed}..{tip}", "--", cwd=repo).stdout
+    entries = subjects.removesuffix("\0").split("\0")
+    changes = []
+    for subject in entries[:100]:
+        text = " ".join("".join(c if c.isprintable() else " " for c in subject).split())
+        changes.append((text[:255] + "…" if len(text) > 256 else text) or "Untitled change")
+    return dict(revision=tip, branch=branch, changes=changes, truncated=len(entries) > 100)
+
+
+def check(quiet, revision_only, review=False):
     source = json.loads(SOURCE.read_text())
     tip = remote_tip(source)
     installed = source["commit"]
     branch = source["ref"].removeprefix("refs/heads/")
     if tip == installed or git("merge-base", "--is-ancestor", tip, installed, check=False).returncode == 0:
-        if not quiet and not revision_only:
+        if not quiet and not revision_only and not review:
             print(f"LarpStation is up to date on {branch}.")
+    elif review:
+        try:
+            print(json.dumps(review_update(source, tip)))
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            # The branch was reachable. Keep this distinct from an offline check.
+            reason = str(error) if isinstance(error, ValueError) else "Could not load the changelog."
+            print(f"LarpStation update: {reason}", file=sys.stderr)
+            return 3
     elif revision_only:
         print(tip)
     else:
@@ -182,11 +214,18 @@ def finish_interactive(status):
         answer("Update failed. Press Enter to return to LarpStation.")
         return status
 
+    session = os.environ.get("XDG_SESSION_ID")
+    prompt = "Update installed. [R]estart, " + ("[L]og out, " if session else "") + "or Enter for later: "
     while True:
-        choice = answer("Update installed. Reboot now? [y/N] ")
+        choice = answer(prompt)
         if choice in ("", "n", "no"):
             return 0
-        if choice in ("y", "yes"):
+        if session and choice in ("l", "logout"):
+            result = subprocess.run(["loginctl", "terminate-session", "--", session], check=False)
+            if result.returncode:
+                answer("Could not log out. Press Enter to return to LarpStation.")
+            return result.returncode
+        if choice in ("r", "restart", "y", "yes"):
             reboot = subprocess.run(["systemctl", "reboot"], check=False)
             if reboot.returncode:
                 answer("Could not reboot. Press Enter to return to LarpStation.")
@@ -199,7 +238,8 @@ if __name__ == "__main__":
     parser.add_argument("revision", nargs="?")
     parser.add_argument("--quiet", action="store_true", help="only print when an update is available")
     parser.add_argument("--revision-only", action="store_true", help="print only the available revision")
-    parser.add_argument("--interactive", action="store_true", help="offer to reboot after installing")
+    parser.add_argument("--review", action="store_true", help="print the pending changelog as JSON")
+    parser.add_argument("--interactive", action="store_true", help="review before installing and choose how to finish")
     args = parser.parse_args()
     try:
         if args.action == "configure":
@@ -212,9 +252,22 @@ if __name__ == "__main__":
                     raise ValueError("An update is already running.") from None
                 if args.action == "component":
                     sys.exit(install_component(args.revision))
+                if args.interactive:
+                    source = json.loads(SOURCE.read_text())
+                    tip = remote_tip(source)
+                    if tip != args.revision or tip == source["commit"]:
+                        raise ValueError("Check for updates again.")
+                    review = review_update(source, tip)
+                    print(f"LarpStation {review['branch']} ({tip[:8]})")
+                    if review["truncated"]:
+                        print("Most recent 100 changes")
+                    for change in review["changes"]:
+                        print(f"  • {change}")
+                    if answer("Install this update? [y/N] ") not in ("y", "yes"):
+                        sys.exit(0)
                 installed = apply_update(args.revision)
             sys.exit(finish_interactive(installed) if args.interactive else installed)
-        sys.exit(check(args.quiet, args.revision_only))
+        sys.exit(check(args.quiet, args.revision_only, args.review))
     except ValueError as error:
         print(f"LarpStation update: {error}", file=sys.stderr)
         sys.exit(finish_interactive(1) if args.interactive else 1)

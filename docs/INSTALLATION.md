@@ -213,14 +213,21 @@ Uninstalling removes the selector and restores the original login path.
 The installer records the upstream repository, branch and installed commit. In a native LarpStation session the first check runs after 30 seconds, then every six hours. An available update appears in **Control Center → Notifications**. Offline checks retry after 15 minutes. You can also run `./bin/ps5-wc-updates check` from the checkout. Detached-commit installations have no branch to follow.
 
 To check immediately from the desktop, open **Settings → System → Updates**.
-If an update is available, choose **Update** to watch installation progress
-on the dedicated update screen. When administrator authentication is needed, type your password
+If an update is available, **What’s new in LarpStation** shows the branch,
+revision and pending commit summaries, newest first (up to 100). Use **Up**
+and **Down** on the D-pad or keyboard, scroll, or click the arrows to turn
+pages. Choose **Update** to install the reviewed version. If the branch
+changes before installation, check again to review the new changes.
+
+When administrator authentication is needed, type your password
 or use the outlined on-screen keyboard. Use the D-pad or arrow keys to move,
 Cross/A or Enter to select a key, and **Unlock** to submit. The updater uses
 the recorded upstream branch and requires a checkout that can fast-forward.
-After installation, choose whether to reboot. Choosing **No** closes the
-dialog. The next sign-in loads the new build. Failed updates leave a log in
-`state/update.log`.
+After installation, **Later** keeps the current session open, **Log Out**
+returns to sign-in, and **Restart** reboots the computer. Save your work
+before leaving the session. The next sign-in loads the new build. Changing
+the login manager separately still requires a restart. Failed updates leave
+a log in `state/update.log`.
 
 From the installed branch, run `git pull --ff-only` and then `./install.sh --skip-deps`. Run the installer
 without that option when the update requires new packages.
