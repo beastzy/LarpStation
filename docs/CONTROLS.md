@@ -396,6 +396,10 @@ Back or closing the dock cancels unsaved changes.
 - **Sound** and **Mic** show the default device with a green dot. Use Left
   and Right to change the level, Select to set the default and Options to
   toggle mute. With a pointer, click the level bar or the minus and plus buttons.
+  Speakers and headphones go up to 153% using either the volume keys or
+  **Sound**. The white tick marks 100%. The amber section shows additional
+  gain, which can distort louder audio. Each login starts at 100%.
+  Microphone and individual app controls still stop at 100%.
 - **Accessories** shows controller status. Open Bluetooth Accessories to
   search, pair or reconnect without leaving Control Center.
 - **Power** presents Log Out, Shut Down, Suspend and Cancel in a row.

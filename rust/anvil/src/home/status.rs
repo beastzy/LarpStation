@@ -10,6 +10,7 @@ use smithay::reexports::calloop::channel::{channel, Event};
 use crate::{state::Backend, AnvilState};
 
 use super::{
+    services::Audio,
     visual::{carousel_easing, hub_panel_gradient, paint_hub_panel, Layout, Rect},
     Home,
 };
@@ -85,8 +86,34 @@ impl CaptureNotice {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct VolumeNotice {
-    pub(super) percent: u8,
+    pub(super) percent: u16,
     pub(super) muted: bool,
+}
+
+// Both the flyout and the device slider use the same normal-volume tick.
+// Return the fill endpoint for the slider thumb.
+pub(super) fn volume_bar(
+    cr: &Context,
+    Rect(x, y, width, height): Rect,
+    kind: Audio,
+    level: u16,
+    muted: bool,
+) -> Result<f64, cairo::Error> {
+    let r = height / 2.;
+    let normal = width * kind.fraction(100);
+    let fill = if muted { 0. } else { width * kind.fraction(level) };
+    Rect(x, y, width, height).fill(cr, r, (1., 1., 1., 0.23))?;
+    if fill > 0. {
+        Rect(x, y, fill, height).fill(cr, r.min(fill / 2.), (0.95, 0.96, 0.99, 1.))?;
+    }
+    if kind == Audio::Output {
+        if fill > normal {
+            let extra = fill - normal;
+            Rect(x + normal, y, extra, height).fill(cr, r.min(extra / 2.), (1., 0.73, 0.36, 1.))?;
+        }
+        Rect(x + normal - 1., y - 4., 2., height + 8.).fill(cr, 1., (1., 1., 1., 0.88))?;
+    }
+    Ok(x + fill)
 }
 
 impl VolumeNotice {
@@ -121,17 +148,8 @@ impl VolumeNotice {
         }
         cr.stroke()?;
 
-        let bar_x = x + 68.;
-        let bar_width = 187.;
-        super::rounded(cr, bar_x, icon_y - 2.5, bar_width, 5., 2.5);
-        cr.set_source_rgba(1., 1., 1., 0.23);
-        cr.fill()?;
-        if !self.muted && self.percent > 0 {
-            let fill = bar_width * f64::from(self.percent) / 100.;
-            super::rounded(cr, bar_x, icon_y - 2.5, fill, 5., (fill / 2.).min(2.5));
-            cr.set_source_rgb(0.95, 0.96, 0.99);
-            cr.fill()?;
-        }
+        let bar = Rect(x + 68., icon_y - 2.5, 187., 5.);
+        volume_bar(cr, bar, Audio::Output, self.percent, self.muted)?;
         let value = if self.muted { "Muted".into() } else { format!("{}%", self.percent) };
         label(cr, &value, (x + Self::WIDTH - 24., icon_y + 8.), 24., 550, (0.96, 0.97, 0.99), Align::Right);
         Ok(())

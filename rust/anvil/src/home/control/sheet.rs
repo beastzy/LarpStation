@@ -74,11 +74,11 @@ pub(super) fn create_rect(index: usize) -> Rect {
 }
 const TRACK_X: f64 = 489.;
 const TRACK_WIDTH: f64 = 225.;
-pub(super) fn volume_at(x: f64, rect: Rect) -> Option<u8> {
+pub(super) fn volume_at(kind: Audio, x: f64, rect: Rect) -> Option<u16> {
     let offset = x - rect.0 - TRACK_X;
     (-9. ..=TRACK_WIDTH + 9.)
         .contains(&offset)
-        .then(|| (offset * 100. / TRACK_WIDTH).clamp(0., 100.).round() as u8)
+        .then(|| ((offset / TRACK_WIDTH).clamp(0., 1.) * f64::from(kind.limit())).round() as u16)
 }
 pub(super) fn levels(x: f64, y: f64, rect: Rect) -> Keysym {
     if stepper(true, rect).contains(x, y) {
@@ -90,7 +90,7 @@ pub(super) fn levels(x: f64, y: f64, rect: Rect) -> Keysym {
     }
 }
 
-fn audio_row(cr: &Context, rect: Rect, d: &crate::home::services::Device) -> Result<(), Error> {
+fn audio_row(cr: &Context, rect: Rect, kind: Audio, d: &crate::home::services::Device) -> Result<(), Error> {
     let Rect(x, y, _, _) = rect;
     let cy = y + 40.;
     if d.default {
@@ -118,13 +118,11 @@ fn audio_row(cr: &Context, rect: Rect, d: &crate::home::services::Device) -> Res
         if d.muted { RED } else { WHITE },
         Align::Right,
     );
-    let progress = f64::from(d.volume.min(100)) * TRACK_WIDTH / 100.;
-    Rect(x + TRACK_X, cy - 3., TRACK_WIDTH, 6.).fill(cr, 3., (1., 1., 1., 0.22))?;
+    let thumb = crate::home::status::volume_bar(
+        cr, Rect(x + TRACK_X, cy - 3., TRACK_WIDTH, 6.), kind, d.volume, d.muted,
+    )?;
     if !d.muted {
-        if progress > 0. {
-            Rect(x + TRACK_X, cy - 3., progress, 6.).fill(cr, 3., (1., 1., 1., 0.93))?;
-        }
-        cr.arc(x + TRACK_X + progress, cy, 8., 0., TAU);
+        cr.arc(thumb, cy, 8., 0., TAU);
         cr.set_source_rgb(1., 1., 1.);
         cr.fill()?;
     }
@@ -279,7 +277,7 @@ impl Home {
             tile(cr, self, rect, i == selected, 19.)?;
             let baseline = y + 50.;
             match panel {
-                Panel::Audio(kind) => audio_row(cr, rect, &self.services.devices(kind)[i])?,
+                Panel::Audio(kind) => audio_row(cr, rect, kind, &self.services.devices(kind)[i])?,
                 Panel::Notifications if i == 0 => {
                     short_label(cr, "Do Not Disturb", (x + 29., baseline), 695., 28., 590);
                     label(
@@ -607,7 +605,7 @@ impl Home {
                         devices.push(crate::home::services::Device {
                             id: i.to_string(),
                             name: name.into(),
-                            volume: if i == 0 { 72 } else { 45 },
+                            volume: if i == 0 { 72 } else if input { 45 } else { 125 },
                             default: i == 0,
                             muted: input && i == 1,
                         });
@@ -652,6 +650,52 @@ mod tests {
     }
 
     #[test]
+    fn sound_and_mic_sliders_match_their_displayed_ranges() {
+        let rect = row(0);
+        let left = rect.0 + TRACK_X;
+        for kind in [Audio::Input, Audio::Output] {
+            for level in 0..=kind.limit() {
+                let x = left + kind.fraction(level) * TRACK_WIDTH;
+                assert_eq!(volume_at(kind, x, rect), Some(level));
+            }
+            assert_eq!(volume_at(kind, left - 8., rect), Some(0));
+            assert_eq!(volume_at(kind, left + TRACK_WIDTH + 8., rect), Some(kind.limit()));
+            assert_eq!(volume_at(kind, left + TRACK_WIDTH + 10., rect), None);
+            assert_eq!(kind.fraction(u16::MAX), 1.);
+        }
+    }
+
+    #[test]
+    fn control_center_amplifies_only_output_and_accepts_full_range_clicks() {
+        let layout = Layout { height: 1080. };
+        let mut home = Home::new_before_catalog();
+        home.toggle_control();
+        home.preview_sheet("control-sound");
+        let (send, recv) = std::sync::mpsc::channel();
+        home.service_requests = Some(send);
+        home.services.output[0].volume = 100;
+        home.press_control(Keysym::Right);
+        assert!(matches!(recv.try_recv(), Ok(Request::Volume(Audio::Output, _, VolumeChange::Up))));
+        let Rect(x, y, _, h) = row(0);
+        for (start, end) in [(0, 153), (153, 0)] {
+            home.services.output[0].volume = start;
+            let target = x + TRACK_X + Audio::Output.fraction(end) * TRACK_WIDTH;
+            click(&mut home, layout, Rect(target - 1., y, 2., h));
+            assert!(matches!(
+                recv.try_recv(),
+                Ok(Request::Volume(Audio::Output, _, VolumeChange::Set(n))) if n == end
+            ));
+        }
+        home.press_control(Keysym::Right);
+        assert!(recv.try_recv().is_err());
+        home.press_control(Keysym::Escape);
+        home.preview_sheet("control-mic");
+        home.services.input[0].volume = 100;
+        home.press_control(Keysym::Right);
+        assert!(recv.try_recv().is_err());
+    }
+
+    #[test]
     fn panel_targets_track_the_rail_across_output_shapes() {
         for height in [810., 1200., 1620., 1800., 2160.] {
             let layout = Layout { height };
@@ -666,13 +710,14 @@ mod tests {
                     panic!("unexpected device change")
                 };
                 assert_eq!(id, "0");
-                assert_eq!(step, if right { 5 } else { -5 });
+                assert_eq!(step, if right { VolumeChange::Up } else { VolumeChange::Down });
             }
             let Rect(x, y, _, h) = row(0);
-            click(&mut home, layout, Rect(x + TRACK_X, y, TRACK_WIDTH, h));
+            let tick = x + TRACK_X + TRACK_WIDTH * Audio::Output.fraction(100);
+            click(&mut home, layout, Rect(tick - 1., y, 2., h));
             assert!(matches!(
                 recv.try_recv(),
-                Ok(Request::Volume(Audio::Output, _, -22))
+                Ok(Request::Volume(Audio::Output, _, VolumeChange::Set(100)))
             ));
             click(&mut home, layout, Rect(x, row(1).1, 230., h));
             assert!(matches!(recv.try_recv(),Ok(Request::Select(Audio::Output,id)) if id=="1"));

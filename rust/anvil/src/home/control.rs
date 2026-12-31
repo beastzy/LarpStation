@@ -18,7 +18,7 @@ use smithay::input::keyboard::Keysym;
 use super::{
     bounded,
     native::{label, Align},
-    services::{Audio, Request},
+    services::{Audio, Request, VolumeChange},
     visual::{hub_panel_gradient, orbit, paint_hub_panel, Layout, Rect, DESIGN_WIDTH},
     Home, HomeAction,
 };
@@ -678,12 +678,11 @@ impl Home {
             self.changed();
             let rect = sheet::row(slot);
             if let Panel::Audio(kind) = panel {
-                if let Some(target) = sheet::volume_at(x, rect) {
+                if let Some(target) = sheet::volume_at(kind, x, rect) {
                     let device = &self.services.devices(kind)[self.control_row];
-                    let delta = i32::from(target) - i32::from(device.volume);
-                    if delta != 0 {
+                    if target != device.volume {
                         self.cue(super::Cue::Slider);
-                        self.send_service(Request::Volume(kind, device.id.clone(), delta.max(-127) as i8));
+                        self.send_service(Request::Volume(kind, device.id.clone(), VolumeChange::Set(target)));
                     }
                     return HomeAction::None;
                 }
@@ -735,13 +734,11 @@ impl Home {
                         let id = device.id.clone();
                         let request = match sym {
                             Keysym::Left if device.volume != 0 => {
-                                Some(Request::Volume(kind, id, -5))
+                                Some(Request::Volume(kind, id, VolumeChange::Down))
                             }
-                            Keysym::Right if device.volume < 100 => Some(Request::Volume(
-                                kind,
-                                id,
-                                (100 - device.volume).min(5) as i8,
-                            )),
+                            Keysym::Right if device.volume < kind.limit() => {
+                                Some(Request::Volume(kind, id, VolumeChange::Up))
+                            }
                             Keysym::Menu => Some(Request::Mute(kind, id)),
                             _ if confirm => Some(Request::Select(kind, id)),
                             _ => None,

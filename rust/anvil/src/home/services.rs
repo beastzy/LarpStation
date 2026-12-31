@@ -42,7 +42,42 @@ pub(super) enum Audio {
     Input,
 }
 
+// GNOME's amplified limit is PulseAudio's +11 dB UI maximum. Its native
+// value is 99957/65536, which rounds to 153% on the mixer and in pactl.
+const AMPLIFIED_PERCENT: u16 = 153;
+const AMPLIFIED_PULSE: &str = "99957";
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) enum VolumeChange {
+    Up,
+    Down,
+    Set(u16),
+}
+
 impl Audio {
+    pub(super) fn limit(self) -> u16 {
+        match self {
+            Self::Output => AMPLIFIED_PERCENT,
+            Self::Input => 100,
+        }
+    }
+
+    pub(super) fn fraction(self, level: u16) -> f64 {
+        f64::from(level.min(self.limit())) / f64::from(self.limit())
+    }
+
+    fn next_level(self, level: u16, change: VolumeChange) -> u16 {
+        // Land on normal volume before crossing it in either direction.
+        match change {
+            VolumeChange::Up if level >= self.limit() => level,
+            VolumeChange::Up if level < 100 => (level + 5).min(100),
+            VolumeChange::Up => (level + 5).min(self.limit()),
+            VolumeChange::Down if level > 100 => (level - 5).max(100).min(self.limit()),
+            VolumeChange::Down => level.saturating_sub(5),
+            VolumeChange::Set(target) => target.min(self.limit()),
+        }
+    }
+
     fn devices(self) -> &'static str {
         match self {
             Self::Output => "sinks",
@@ -130,7 +165,7 @@ pub(super) enum Request {
     CancelPlaylist,
     Spotify(spotify::Action),
     Select(Audio, String),
-    Volume(Audio, String, i8),
+    Volume(Audio, String, VolumeChange),
     Mute(Audio, String),
     OutputKey(VolumeKey),
     Stream(u32,i8),
@@ -153,10 +188,27 @@ fn command(program: &str, args: &[&str]) -> Option<String> {
 
 const DEFAULT_SINK: &str = "@DEFAULT_SINK@";
 
-fn set_output_level(sink: &str, percent: u16) -> Option<()> {
-    command("pactl", &["set-sink-volume", sink, &format!("{percent}%")])?;
-    command("pactl", &["set-sink-mute", sink, "0"])?;
-    Some(())
+fn read_level(kind: Audio, id: &str) -> Option<u16> {
+    average_level(&command("pactl", &[&format!("get-{}-volume", kind.device()), id])?)
+}
+
+fn change_level(kind: Audio, id: &str, change: VolumeChange) -> Option<u16> {
+    // Resolve each key repeat on the worker against the mixer. The panel's
+    // previous snapshot can lag several presses behind the actual volume.
+    let current = match change {
+        VolumeChange::Set(_) => None,
+        _ => Some(read_level(kind, id)?),
+    };
+    let target = kind.next_level(current.unwrap_or_default(), change);
+    if current != Some(target) {
+        let value = if target == AMPLIFIED_PERCENT {
+            AMPLIFIED_PULSE.to_owned()
+        } else {
+            format!("{target}%")
+        };
+        command("pactl", &[&format!("set-{}-volume", kind.device()), id, &value])?;
+    }
+    Some(target)
 }
 
 pub(super) fn has_pactl() -> bool {
@@ -192,23 +244,21 @@ fn average_level(text: &str) -> Option<u16> {
 }
 
 fn adjust_output(key: VolumeKey) -> Option<VolumeNotice> {
-    let level = average_level(&command("pactl", &["get-sink-volume", DEFAULT_SINK])?)?;
     let (percent, muted) = match key {
         VolumeKey::Mute => {
+            let level = read_level(Audio::Output, DEFAULT_SINK)?;
             command("pactl", &["set-sink-mute", DEFAULT_SINK, "toggle"])?;
             let muted = command("pactl", &["get-sink-mute", DEFAULT_SINK])? == "Mute: yes";
-            (level.min(100), muted)
+            (level, muted)
         }
         VolumeKey::Up | VolumeKey::Down => {
-            let percent = match key {
-                VolumeKey::Up => (level.min(100) + 5).min(100),
-                _ => level.min(100).saturating_sub(5),
-            };
-            set_output_level(DEFAULT_SINK, percent)?;
+            let change = if matches!(key, VolumeKey::Up) { VolumeChange::Up } else { VolumeChange::Down };
+            let percent = change_level(Audio::Output, DEFAULT_SINK, change)?;
+            command("pactl", &["set-sink-mute", DEFAULT_SINK, "0"])?;
             (percent, false)
         }
     };
-    Some(VolumeNotice { percent: percent as u8, muted })
+    Some(VolumeNotice { percent, muted })
 }
 
 pub(super) fn audio_devices(audio: Audio) -> Vec<Device> {
@@ -339,14 +389,9 @@ fn perform(request: Request, watch: &mut bool, bus: Option<&gio::DBusConnection>
         Request::Spotify(action) => return bus.and_then(|b| spotify::perform(b, action))
             .map(|_| None).ok_or("Spotify could not perform this action."),
         Request::Select(kind, id) => select_device(kind, &id),
-        Request::Volume(kind, id, step) => command(
-            "pactl",
-            &[
-                &format!("set-{}-volume", kind.device()),
-                &id,
-                &format!("{step:+}%"),
-            ],
-        ),
+        Request::Volume(kind, id, change) => {
+            return change_level(kind, &id, change).map(|_| None).ok_or(UNAVAILABLE);
+        }
         Request::Mute(kind, id) => command(
             "pactl",
             &[&format!("set-{}-mute", kind.device()), &id, "toggle"],
@@ -599,6 +644,27 @@ pub(super) fn install<B: Backend + 'static>(state: &mut AnvilState<B>, reset_vol
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_steps_stop_at_normal_and_at_the_amplified_limit() {
+        use VolumeChange::*;
+        let out = Audio::Output;
+        assert_eq!(out.next_level(0, Down), 0);
+        assert_eq!(out.next_level(97, Up), 100);
+        assert_eq!(out.next_level(100, Up), 105);
+        assert_eq!(out.next_level(150, Up), 153);
+        assert_eq!(out.next_level(153, Up), 153);
+        assert_eq!(out.next_level(153, Down), 148);
+        assert_eq!(out.next_level(103, Down), 100);
+        assert_eq!(out.next_level(100, Down), 95);
+        assert_eq!(out.next_level(0, Set(153)), 153);
+        assert_eq!(out.next_level(153, Set(0)), 0);
+        assert_eq!(out.next_level(0, Set(u16::MAX)), 153);
+        assert_eq!(out.next_level(170, Up), 170);
+        assert_eq!(Audio::Input.next_level(100, Up), 100);
+        assert_eq!(Audio::Input.next_level(0, Set(153)), 100);
+        assert_eq!(average_level("L: 99957 / 153% / 11.00 dB, R: 99957 / 153% / 11.00 dB"), Some(153));
+    }
 
     #[test]
     fn playing_media_prefers_a_local_cover_and_never_fetches_remote_art() {
