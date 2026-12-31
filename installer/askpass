@@ -1,0 +1,9 @@
+#!/bin/sh
+# sudo reads the answer on its own anonymous pipe, never the setup log.
+set -eu
+for program in /usr/lib/gcr4-ssh-askpass /usr/lib/gcr-ssh-askpass /usr/lib/openssh/gnome-ssh-askpass /usr/bin/ssh-askpass; do
+    if [ -x "$program" ]; then exec "$program" "LarpStation Setup • ${1:-Authenticate}"; fi
+done
+if command -v zenity >/dev/null; then exec zenity --password --title="LarpStation Setup • ${1:-Authenticate}"; fi
+if command -v kdialog >/dev/null; then exec kdialog --title "LarpStation Setup" --password "${1:-Authenticate}"; fi
+exec "$(dirname "$0")/AppRun" --askpass

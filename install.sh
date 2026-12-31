@@ -335,29 +335,53 @@ if ! install_apps; then
     printf '%s\n' 'Continuing without unavailable optional apps. Retry with ./install.sh --with-apps.' >&2
 fi
 
-export PATH="$HOME/.cargo/bin:$PATH"
-if ! rust_available; then
-    if "$dry_run"; then
-        printf '  Install stable Rust in %s/.cargo-local with rustup.\n' "$root"
-    else
-        command -v curl >/dev/null 2>&1 || die 'Install curl or provide Rust and Cargo before continuing.'
-        bootstrap=$(mktemp)
-        trap 'rm -f -- "$bootstrap"' 0
-        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$bootstrap"
-        CARGO_HOME="$root/.cargo-local" RUSTUP_HOME="$root/.rustup-local" \
-            sh "$bootstrap" -y --no-modify-path --profile minimal --default-toolchain stable
-        rust_available || die "Rust $rust_min or later with Cargo is required."
+build_compositor() (
+    export PATH="$HOME/.cargo/bin:$PATH"
+    if ! rust_available; then
+        if "$dry_run"; then
+            printf '  Install stable Rust in %s/.cargo-local with rustup.\n' "$root"
+        else
+            command -v curl >/dev/null 2>&1 || die 'Install curl or provide Rust and Cargo before continuing.'
+            bootstrap=$(mktemp)
+            trap 'rm -f -- "$bootstrap"' 0
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$bootstrap"
+            CARGO_HOME="$root/.cargo-local" RUSTUP_HOME="$root/.rustup-local" \
+                sh "$bootstrap" -y --no-modify-path --profile minimal --default-toolchain stable
+            rust_available || die "Rust $rust_min or later with Cargo is required."
+        fi
     fi
-fi
 
-set -- --locked --target-dir "$root/rust/target"
-if [ -n "$profile" ]; then set -- "$@" "$profile"; fi
-if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
-    jobs=$(python3 "$root/bin/ps5-wc-build-jobs" 2>/dev/null) || jobs=2
-    set -- "$@" --jobs "$jobs"
+    set -- --locked --target-dir "$root/rust/target"
+    if [ -n "$profile" ]; then set -- "$@" "$profile"; fi
+    if [ -z "${CARGO_BUILD_JOBS:-}" ]; then
+        jobs=$(python3 "$root/bin/ps5-wc-build-jobs" 2>/dev/null) || jobs=2
+        set -- "$@" --jobs "$jobs"
+    fi
+    progress 65
+    run "$root/build-rust" "$@"
+)
+
+# The graphical installer can supply a binary for its exact Git snapshot.
+# Probe it after installing dependencies, before downloading Rust.
+use_prebuilt() {
+    [ "$profile" = --release ] && [ -n "${LARPSTATION_SETUP_BINARY:-}" ] || return 1
+    [ -x "$LARPSTATION_SETUP_BINARY" ] || return 1
+    revision=$(git -C "$root" rev-parse --verify HEAD) || return 1
+    installed=$("$LARPSTATION_SETUP_BINARY" --build-revision 2>/dev/null) || return 1
+    [ "$installed" = "$revision" ]
+}
+
+if ! "$dry_run" && use_prebuilt; then
+    printf '%s\n' 'Installing the matching LarpStation release binary.'
+    progress 65
+    mkdir -p "$root/rust/target/release"
+    install -m755 -- "$LARPSTATION_SETUP_BINARY" "$root/rust/target/release/larpstation"
+else
+    if [ -n "${LARPSTATION_SETUP_BINARY:-}" ]; then
+        printf '%s\n' 'This system needs a native build. Compiling LarpStation.'
+    fi
+    build_compositor
 fi
-progress 65
-run "$root/build-rust" "$@"
 if ! "$dry_run"; then
     build=debug
     if [ -n "$profile" ]; then build=release; fi

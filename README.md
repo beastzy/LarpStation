@@ -36,6 +36,12 @@ Follow a 62-second tour from the Welcome Hub to a game’s options, Control Cent
 
 ## Install
 
+[**Download the beta AppImage for x86-64 Linux**](https://github.com/beastzy/LarpStation/releases/download/installer-v0.1.0-beta.1/LarpStation-Installer-x86_64.AppImage) · [SHA-256 checksum](https://github.com/beastzy/LarpStation/releases/download/installer-v0.1.0-beta.1/LarpStation-Installer-x86_64.AppImage.sha256)
+
+The [graphical installer](installer/README.md) supports keyboard, mouse and controller navigation on x86-64 Linux. It offers a preview mode, a live installation log and optional setup for Larp-In, Steam, Spotify and Red.
+
+### Terminal installation
+
 Clone the beta branch as the user who will run the desktop.
 
 ```sh

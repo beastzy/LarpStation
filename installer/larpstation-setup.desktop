@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=LarpStation Setup
+Comment=Set up your LarpStation desktop, profile and apps
+Exec=larpstation-setup
+Icon=larpstation-setup
+Terminal=false
+Categories=System;
