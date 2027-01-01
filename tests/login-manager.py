@@ -88,13 +88,13 @@ class LoginManager(unittest.TestCase):
         self.assertFalse((self.profile / "selected").exists())
 
     def test_staged_install_and_uninstall(self):
-        # Exercise real launcher quoting, registration and idempotent removal.
+        # A login manager must never register a desktop, even on fallback greeters.
         self.path("/etc/systemd/system/larp-in.service").unlink()
         self.alias.symlink_to(self.vendor / "sddm.service")
         script = PROJECT / "bin/ps5-wc-greeter-switch"
         ns = {"__name__": "fixture", "__file__": str(script)}
         exec(compile(script.read_text(), str(script), "exec"), ns)
-        for key in ("HELPER", "UNIT_DIR", "OWNER", "PROFILE", "GENERATOR", "SESSION", "XSESSION",
+        for key in ("HELPER", "UNIT_DIR", "OWNER", "PROFILE", "GENERATOR",
                     "EXTENSION_DIR", "DEBIAN_DCONF", "SYSTEM_DCONF"):
             ns[key] = self.path(str(ns[key]))
         ns.update(account_exists=lambda name: name == "sddm", migrate_theme=lambda *args: None)
@@ -102,7 +102,7 @@ class LoginManager(unittest.TestCase):
 
         def run(command, **kwargs):
             if command[0] == HELPER:
-                return subprocess.CompletedProcess(command, 0, "SDDM\nLarp-In\n", "")
+                return subprocess.CompletedProcess(command, 0, "Default\nSDDM\nLarp-In\n", "")
             if command[0] == "sudo":
                 if command[1] == "systemctl":
                     return subprocess.CompletedProcess(command, 0)
@@ -110,19 +110,19 @@ class LoginManager(unittest.TestCase):
                 for dest in command[4:] if command[1] == "rm" else command[-1:]:
                     self.assertTrue(Path(dest).is_relative_to(self.root), dest)
                 return original_run(command[1:], **kwargs)
-            self.assertEqual(command[0], PROJECT / "install-session")
-            return original_run(command, **kwargs)
+            self.fail(f"Unexpected installer command: {command}")
 
         with patch.object(subprocess, "run", side_effect=run):
             for action in ("install", "install", "uninstall"):
                 with patch.object(sys, "argv", [str(script), action]):
                     ns["main"]()
                 if action == "install":
-                    self.assertIn("Name=Larp-In\n", ns["SESSION"].read_text())
-                    self.assertIn("start --larp-in\n", ns["SESSION"].read_text())
+                    self.assertEqual((self.profile / "managers").read_text().splitlines(),
+                                     ["Default", "SDDM", "Larp-In"])
+                    self.assertFalse(list(self.root.rglob("*.desktop")))
                     self.assertTrue(ns["GENERATOR"].is_file())
                     self.assertIn("BindReadOnlyPaths=", (ns["UNIT_DIR"] / "larp-in.service").read_text())
-            self.assertFalse(ns["SESSION"].exists())
+            self.assertFalse((self.profile / "managers").exists())
             self.assertFalse(ns["GENERATOR"].exists())
             self.assertEqual(self.alias.readlink(), self.vendor / "sddm.service")
 

@@ -66,8 +66,33 @@ is_registered() {
         grep -Fxq -e "$exec_line" -e "$legacy_exec" -- "$1"
 }
 
+# Older builds offered a login-manager shortcut as a desktop. Match the
+# original file exactly, including the quoted launcher for this checkout.
+clean_larp_in_session() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 0
+    if cmp -s -- "$1" - <<EOF
+[Desktop Entry]
+Name=Larp-In
+Comment=Choose Larp-In for the next startup
+Exec=$launcher $2
+Type=Application
+EOF
+    then
+        if "$dry_run"; then
+            printf 'Would remove obsolete Larp-In session: %s\n' "$1"
+        else
+            privileged rm -- "$1"
+            printf 'Removed obsolete Larp-In session: %s\n' "$1"
+        fi
+    fi
+}
+
 clean_switch_sessions() {
     for directory do
+        clean_larp_in_session "$directory/larp-in.desktop" --larp-in
+        case "$directory" in
+            */wayland-sessions) clean_larp_in_session "${directory%/*}/xsessions/larp-in.desktop" --larp-in-x11 ;;
+        esac
         for choice in '' GDM SDDM; do
             old="$directory/ps5-wc-login-manager${choice:+-$choice}.desktop"
             if [ -f "$old" ] && [ ! -L "$old" ] &&

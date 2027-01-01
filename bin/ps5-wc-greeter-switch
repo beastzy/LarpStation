@@ -24,8 +24,6 @@ OWNER = HELPER.with_name(".ps5-wc-greeter-switch")
 PROFILE = Path("/etc/larp-in")
 GENERATOR = Path("/etc/systemd/system-generators/larp-in")
 UNITS = ("larp-in.service", "larp-in-recover.service")
-SESSION = Path("/usr/share/wayland-sessions/larp-in.desktop")
-XSESSION = Path("/usr/share/xsessions/larp-in.desktop")
 UUID = "ps5-wc-login-manager@ps5-wc.local"
 EXTENSION_DIR = Path("/usr/share/gnome-shell/extensions") / UUID
 EXTENSIONS = ROOT / "gdm/login-manager"
@@ -88,7 +86,7 @@ def main():
     marker = PROFILE / "owner"
     if marker.is_symlink() or (marker.exists() and marker.read_text() != OWNERSHIP):
         parser.exit(1, "A different checkout owns Larp-In.\n")
-    managed = [GENERATOR, SESSION, XSESSION, *(UNIT_DIR / name for name in UNITS)]
+    managed = [GENERATOR, *(UNIT_DIR / name for name in UNITS)]
     if args.action == "uninstall":
         if not OWNER.is_file():
             return
@@ -131,16 +129,7 @@ def main():
             staged = tmp / unit
             staged.write_text((DATA / unit).read_text().replace("@SDDM@", daemon))
             install(staged, UNIT_DIR / unit)
-        # The launcher validates the checkout path and quotes it for Desktop Exec.
-        desktop = subprocess.check_output([ROOT / "install-session", "--print"], text=True)
-        desktop = desktop.replace("Name=LarpStation", "Name=Larp-In").replace(
-            "Comment=Console-style Wayland compositor", "Comment=Choose Larp-In for the next startup")
-        entry = tmp / "larp-in.desktop"
-        entry.write_text(desktop.replace(" --session-picker", " --larp-in"))
-        install(entry, SESSION)
-        if XSESSION.parent.is_dir() and choices[0] == "Default":
-            entry.write_text(desktop.replace(" --session-picker", " --larp-in-x11"))
-            install(entry, XSESSION)
+        # Larp-In belongs in Change Login Manager. Only install-session registers desktops.
         managers = tmp / "managers"
         managers.write_text("\n".join(choices) + "\n")
         install(managers, PROFILE / "managers")

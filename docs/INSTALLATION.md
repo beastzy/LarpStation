@@ -195,11 +195,13 @@ future updates.
   Choose **Larp-In** or your original manager and confirm **Switch and Restart**.
   This control is restricted to the active local greeter on seat0.
   GDM needs GNOME Shell 45–51 and a supported greeter dconf profile.
-* Stock SDDM and other greeters that read standard desktop sessions show
-  **Larp-In** in the session list. These greeters start the selection after
-  authentication. Confirm the change inside LarpStation, then restart.
-  A display manager with its own session allowlist may hide the entry.
-  Use **Updates** instead if the login screen lacks a session picker.
+* If your greeter has no **Change Login Manager** menu, sign in to
+  **LarpStation** and choose **Settings → System → Updates → Use Larp-In**.
+  Restart to switch login screens.
+
+The desktop session picker lists **LarpStation** alongside your other
+desktops. Updating removes older Larp-In session shortcuts from this
+installation while keeping the login manager and its selection intact.
 
 The boot selector leaves the distribution's display-manager alias intact.
 Only the Larp-In service sees the custom SDDM configuration. Its settings

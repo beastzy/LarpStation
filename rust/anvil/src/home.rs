@@ -353,8 +353,7 @@ impl Home {
                 .filter(|level| *level <= 100).unwrap_or(100)
         });
         let mut intro = Intro::default();
-        let login_choice = std::env::var_os("LARPSTATION_LOGIN_CHOICE").is_some();
-        intro.done = reduced_motion || login_choice;
+        intro.done = reduced_motion;
         intro.greeter_entrance = std::env::var_os("PS5_WC_SKIP_WELCOME").is_some();
         intro.notices = reduced_motion;
         let dock = fs::read_to_string(root.join("control_order")).ok()
@@ -375,7 +374,7 @@ impl Home {
             root,
             visible: true,
             scale,
-            page: if login_choice { Page::Settings } else { Page::Games },
+            page: Page::Games,
             overlay: Overlay::None,
             game: 0,
             app: 0,
@@ -384,7 +383,7 @@ impl Home {
             settings_rows: [0; SETTINGS.len()],
             settings_options: false,
             devices: Default::default(),
-            update_screen: login_choice.then(updates::Screen::login_choice),
+            update_screen: None,
             scale_menu: None,
             return_page: Page::Games,
             return_library: false,

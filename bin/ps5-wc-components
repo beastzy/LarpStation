@@ -47,7 +47,8 @@ choose_components() {
         if app_present spotify com.spotify.Client; then echo spotify; fi
         if [ -r /etc/larp-in/owner ] && [ "$(head -n 1 /etc/larp-in/owner)" = "# Installed by $root" ] &&
             [ -z "$sddm_package" ] && [ -x /usr/libexec/ps5-wc-login-manager-beta ] &&
-            [ -f /usr/share/wayland-sessions/larp-in.desktop ] && [ -x /etc/systemd/system-generators/larp-in ] &&
+            [ -x /etc/systemd/system-generators/larp-in ] && [ -r /etc/larp-in/managers ] &&
+            grep -Fxq 'Larp-In' /etc/larp-in/managers &&
             [ -r /etc/systemd/system/larp-in.service ] && [ -r /etc/larp-in/conf.d/larp-in.conf ] &&
             [ -r /usr/share/larp-in/themes/larp-in/Main.qml ] &&
             [ -r /usr/share/larp-in/themes/larp-in/controller/libps5wccontroller.so ]; then

@@ -325,7 +325,7 @@ if "$theme_only"; then
         "$root/bin/ps5-wc-boot" uninstall
     fi
     if ! "$dry_run"; then
-        printf 'Larp-In installed. Select it from Updates or your session picker.\n'
+        printf 'Larp-In installed. Select it from Change Login Manager or Settings → System → Updates.\n'
     fi
     exit 0
 fi
@@ -429,6 +429,6 @@ run "$root/bin/ps5-wc-updates" configure
 if ! "$dry_run"; then
     printf '\nSign out and select LarpStation in your session picker.\n'
     if [ "$theme" = yes ]; then
-        printf 'Select Larp-In from Updates or your session picker. Your original greeter remains available.\n'
+        printf 'Select Larp-In from Change Login Manager or Settings → System → Updates. Your original greeter remains available.\n'
     fi
 fi
