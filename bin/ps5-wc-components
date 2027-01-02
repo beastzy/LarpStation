@@ -105,15 +105,21 @@ install_apps() {
     ! "$failed"
 }
 
-install_cursor() {
+install_cursor() (
+    # Flatpak cannot see a host-only ~/.icons installation. Only this private
+    # cursor tree is exposed read-only to applications launched by LarpStation.
     name=Bibata-Material-Noir-Light
-    for base in "$root/state/icons" "${XDG_DATA_HOME:-$HOME/.local/share}/icons" "$HOME/.icons" /usr/local/share/icons /usr/share/icons; do
-        if [ -r "$base/$name/cursors/default" ]; then
-            printf 'Using existing %s cursor from %s.\n' "$name" "$base"
-            return 0
+    icons="$root/state/icons"
+    if [ ! -r "$icons/$name/cursors/default" ]; then
+        run mkdir -p "$icons"
+        run tar -xzf "$root/assets/cursors/$name.tar.gz" -C "$icons"
+    fi
+    # GTK can request Adwaita explicitly when the desktop portal has no
+    # cursor setting. Alias just the compiled cursors, never the icon theme.
+    for fallback in default Adwaita; do
+        if [ ! -e "$icons/$fallback/cursors" ] && [ ! -L "$icons/$fallback/cursors" ]; then
+            run mkdir -p "$icons/$fallback"
+            run ln -s "../$name/cursors" "$icons/$fallback/cursors"
         fi
     done
-    # The theme is private to this checkout. Never change GNOME's settings.
-    run mkdir -p "$root/state/icons"
-    run tar -xzf "$root/assets/cursors/$name.tar.gz" -C "$root/state/icons"
-}
+)

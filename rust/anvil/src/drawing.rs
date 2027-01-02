@@ -1,6 +1,9 @@
 #![allow(clippy::too_many_arguments)]
 
+use std::{collections::HashMap, time::Duration};
+
 use smithay::{
+    backend::allocator::Fourcc,
     backend::renderer::{
         element::{
             memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
@@ -9,9 +12,10 @@ use smithay::{
         },
         Color32F, ImportAll, ImportMem, Renderer, Texture,
     },
-    input::pointer::CursorImageStatus,
+    input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
     render_elements,
-    utils::{Physical, Point, Scale},
+    utils::{IsAlive, Logical, Physical, Point, Scale, Transform},
+    wayland::compositor,
 };
 #[cfg(feature = "debug")]
 use smithay::{
@@ -20,12 +24,14 @@ use smithay::{
         utils::CommitCounter,
         Frame,
     },
-    utils::{Buffer, Logical, Rectangle, Size, Transform},
+    utils::{Buffer, Rectangle, Size},
 };
 
 pub static CLEAR_COLOR: Color32F = Color32F::new(0.0, 0.0, 0.0, 1.0);
 
 pub struct PointerElement {
+    theme: crate::cursor::Cursor,
+    frames: HashMap<(CursorIcon, i32, usize), MemoryRenderBuffer>,
     buffer: Option<MemoryRenderBuffer>,
     status: CursorImageStatus,
 }
@@ -33,19 +39,64 @@ pub struct PointerElement {
 impl Default for PointerElement {
     fn default() -> Self {
         Self {
-            buffer: Default::default(),
+            theme: crate::cursor::Cursor::load(),
+            frames: HashMap::new(),
+            buffer: None,
             status: CursorImageStatus::default_named(),
         }
     }
 }
 
 impl PointerElement {
-    pub fn set_status(&mut self, status: CursorImageStatus) {
-        self.status = status;
-    }
-
-    pub fn set_buffer(&mut self, buffer: MemoryRenderBuffer) {
-        self.buffer = Some(buffer);
+    /// Render named shapes consistently on native and nested outputs. A client
+    /// submitting a custom cursor (including a game crosshair) owns its hotspot.
+    pub(crate) fn prepare(
+        &mut self,
+        status: &mut CursorImageStatus,
+        visible: bool,
+        scale: i32,
+        time: Duration,
+    ) -> Point<f64, Logical> {
+        if matches!(status, CursorImageStatus::Surface(surface) if !surface.alive()) {
+            *status = CursorImageStatus::default_named();
+        }
+        self.status = if visible {
+            status.clone()
+        } else {
+            CursorImageStatus::Hidden
+        };
+        match &self.status {
+            CursorImageStatus::Hidden => Point::default(),
+            CursorImageStatus::Surface(surface) => compositor::with_states(surface, |states| {
+                states
+                    .data_map
+                    .get::<CursorImageSurfaceData>()
+                    .unwrap()
+                    .lock()
+                    .unwrap()
+                    .hotspot
+                    .to_f64()
+            }),
+            CursorImageStatus::Named(icon) => {
+                let scale = scale.max(1);
+                let (index, frame) = self.theme.image(*icon, scale as u32, time);
+                let image = self.frames.entry((*icon, scale, index)).or_insert_with(|| {
+                    MemoryRenderBuffer::from_slice(
+                        &frame.pixels_rgba,
+                        Fourcc::Argb8888,
+                        (frame.width as i32, frame.height as i32),
+                        scale,
+                        Transform::Normal,
+                        None,
+                    )
+                });
+                self.buffer = Some(image.clone());
+                Point::from((
+                    f64::from(frame.xhot) / f64::from(scale),
+                    f64::from(frame.yhot) / f64::from(scale),
+                ))
+            }
+        }
     }
 }
 
@@ -250,5 +301,30 @@ where
         }
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires the bundled theme on XCURSOR_PATH"]
+    fn named_cursor_tracks_hotspot_scale_and_visibility() {
+        let mut pointer = PointerElement::default();
+        let mut shape = CursorImageStatus::Named(CursorIcon::Pointer);
+        let now = Duration::ZERO;
+        assert_eq!(pointer.prepare(&mut shape, true, 1, now), (10.0, 1.0).into());
+        pointer.prepare(&mut shape, false, 1, now);
+        assert_eq!(pointer.status, CursorImageStatus::Hidden);
+        assert_eq!(shape, CursorImageStatus::Named(CursorIcon::Pointer));
+        pointer.prepare(&mut shape, true, 1, now);
+        assert_eq!(pointer.frames.len(), 1);
+        shape = CursorImageStatus::default_named();
+        assert_eq!(pointer.prepare(&mut shape, true, 2, now), (5.0, 1.5).into());
+        shape = CursorImageStatus::Hidden;
+        pointer.prepare(&mut shape, true, 1, now);
+        assert_eq!(pointer.status, CursorImageStatus::Hidden);
+        assert_eq!(pointer.frames.len(), 2);
     }
 }

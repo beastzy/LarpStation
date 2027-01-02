@@ -1,5 +1,5 @@
 //! Launch an installed desktop entry in this compositor's session.
-use std::time::Duration;
+use std::{path::Path, process::Command, time::Duration};
 
 use gio::{
     glib::{KeyFile, KeyFileFlags},
@@ -39,7 +39,7 @@ impl MediaWindow {
 impl<B: Backend> AnvilState<B> {
     pub(crate) fn open_console_app(&mut self, id: &str) -> Result<(), String> {
         let app = DesktopAppInfo::new(id).ok_or_else(|| format!("{id} is no longer installed."))?;
-        let launch = launch_entry(&app)?;
+        let launch = launch_entry(&app, &self.home.root)?;
         let context = AppLaunchContext::new();
         context.unsetenv("WAYLAND_SOCKET");
         context.unsetenv("DESKTOP_STARTUP_ID");
@@ -118,7 +118,62 @@ impl<B: Backend> AnvilState<B> {
     }
 }
 
-fn launch_entry(app: &DesktopAppInfo) -> Result<DesktopAppInfo, String> {
+// Flatpak removes the host XCURSOR_PATH and cannot see ~/.icons. Limit
+// the read-only export to the bundled theme, with sandbox paths for fallback.
+fn flatpak_cursor_options(root: &Path) -> Option<[String; 2]> {
+    let icons = root.join("state/icons");
+    if !icons.join("Bibata-Material-Noir-Light/cursors/default").is_file()
+        || icons.canonicalize().ok()? != icons
+    {
+        return None;
+    }
+    let path = icons.to_str()?;
+    if path.contains([':', '%', '\n', '\r']) {
+        return None;
+    }
+    let fallback = "~/.icons:/app/share/icons:/usr/share/icons:/usr/share/pixmaps:\
+                    /usr/share/runtime/share/icons:/run/host/user-share/icons:/run/host/share/icons";
+    Some([
+        format!("--filesystem={path}:ro"),
+        format!("--env=XCURSOR_PATH={path}:{fallback}"),
+    ])
+}
+
+// Background Steam, URI requests and the Music panel do not use DesktopAppInfo.
+pub(crate) fn client_args(command: &mut Command, args: &[impl AsRef<str>], root: &Path) {
+    let mut rest = args;
+    if Path::new(command.get_program())
+        .file_name()
+        .is_some_and(|s| s == "flatpak")
+        && args.first().is_some_and(|s| s.as_ref() == "run")
+    {
+        if let Some(options) = flatpak_cursor_options(root) {
+            command.arg("run").args(options);
+            rest = &args[1..];
+        }
+    }
+    command.args(rest.iter().map(|arg| arg.as_ref()));
+}
+
+fn flatpak_exec(exec: &str, options: &[String; 2]) -> Option<String> {
+    let (program, args) = exec.split_once(char::is_whitespace)?;
+    if Path::new(program.trim_matches('"')).file_name()? != "flatpak" {
+        return None;
+    }
+    let (subcommand, tail) = args.trim_start().split_once(char::is_whitespace)?;
+    if subcommand != "run" {
+        return None;
+    }
+    // Keep the original quoting, file-forwarding markers and desktop field codes.
+    let [mount, path] = options.each_ref().map(|arg| gio::glib::shell_quote(arg));
+    Some(format!(
+        "{program} run {} {} {tail}",
+        mount.to_str()?,
+        path.to_str()?
+    ))
+}
+
+fn launch_entry(app: &DesktopAppInfo, root: &Path) -> Result<DesktopAppInfo, String> {
     let action = app.list_actions().into_iter().find(|action| {
         let name: String = action
             .chars()
@@ -127,7 +182,8 @@ fn launch_entry(app: &DesktopAppInfo) -> Result<DesktopAppInfo, String> {
             .collect();
         matches!(name.as_str(), "tvmode" | "fullscreen" | "bigpicture" | "kiosk")
     });
-    if action.is_none() && !app.boolean("DBusActivatable") {
+    let flatpak = app.has_key("X-Flatpak") || app.executable().file_name().is_some_and(|s| s == "flatpak");
+    if !flatpak && action.is_none() && !app.boolean("DBusActivatable") {
         return Ok(app.clone());
     }
 
@@ -144,5 +200,55 @@ fn launch_entry(app: &DesktopAppInfo) -> Result<DesktopAppInfo, String> {
             .map_err(|error| error.to_string())?;
         file.set_value(DESKTOP, "Exec", &exec);
     }
+    if flatpak {
+        if let (Some(options), Ok(exec)) = (flatpak_cursor_options(root), file.string(DESKTOP, "Exec")) {
+            if let Some(updated) = flatpak_exec(&exec, &options) {
+                file.set_string(DESKTOP, "Exec", &updated);
+            }
+        }
+    }
     DesktopAppInfo::from_keyfile(&file).ok_or_else(|| "Desktop entry has no usable command.".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flatpak_cursor_preserves_forwarding_and_background_arguments() {
+        let dir = std::env::temp_dir().join(format!("LarpStation player's cursor-{}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let root = dir.canonicalize().unwrap();
+        let cursors = root.join("state/icons/Bibata-Material-Noir-Light/cursors");
+        assert!(flatpak_cursor_options(&root).is_none());
+        std::fs::create_dir_all(&cursors).unwrap();
+        std::fs::write(cursors.join("default"), b"fixture").unwrap();
+
+        let options = flatpak_cursor_options(&root).unwrap();
+        let exec = "/usr/bin/flatpak run --file-forwarding example.Player --tv @@u %U @@";
+        let updated = flatpak_exec(exec, &options).unwrap();
+        let tokens = gio::glib::shell_parse_argv(updated).unwrap();
+        assert_eq!(
+            tokens[2],
+            format!("--filesystem={}/state/icons:ro", root.display()).as_str()
+        );
+        assert!(tokens[3].to_str().unwrap().starts_with("--env=XCURSOR_PATH="));
+        assert_eq!(
+            &tokens[4..],
+            &["--file-forwarding", "example.Player", "--tv", "@@u", "%U", "@@"]
+        );
+        assert!(flatpak_exec("flatpak info app", &options).is_none());
+        assert!(flatpak_exec("other run app", &options).is_none());
+
+        let mut command = Command::new("flatpak");
+        client_args(&mut command, &["run", "example.Music", "--minimized"], &root);
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["run", &options[0], &options[1], "example.Music", "--minimized"]
+        );
+        let mut native = Command::new("steam");
+        client_args(&mut native, &["-silent"], &root);
+        assert_eq!(native.get_args().collect::<Vec<_>>(), ["-silent"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

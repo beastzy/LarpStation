@@ -208,8 +208,8 @@ impl Session {
     fn command(&self, args: &[&str]) -> Command {
         let (program, prefix) = Package::current().launcher();
         let mut command = Command::new(program);
+        crate::apps::client_args(&mut command, prefix, &self.root);
         command
-            .args(prefix)
             .args(args)
             .env("DISPLAY", &self.display)
             .env("WAYLAND_DISPLAY", &self.wayland)

@@ -1,5 +1,5 @@
 use std::{
-    sync::{atomic::Ordering, Mutex},
+    sync::atomic::Ordering,
     time::Duration,
 };
 
@@ -29,10 +29,7 @@ use smithay::{
         x11::{WindowBuilder, X11Backend, X11Event, X11Surface},
     },
     delegate_dmabuf,
-    input::{
-        keyboard::LedState,
-        pointer::{CursorImageAttributes, CursorImageStatus},
-    },
+    input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{
         ash::ext,
@@ -43,7 +40,6 @@ use smithay::{
     },
     utils::{DeviceFd, IsAlive, Scale},
     wayland::{
-        compositor,
         dmabuf::{
             DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
         },
@@ -336,43 +332,18 @@ pub fn run_x11() {
 
             let mut elements: Vec<CustomRenderElements<GlesRenderer>> = Vec::new();
 
-            // draw the cursor as relevant
-            // reset the cursor if the surface is no longer alive
-            let mut reset = false;
-            if let CursorImageStatus::Surface(ref surface) = state.cursor_status {
-                reset = !surface.alive();
-            }
-            if reset {
-                state.cursor_status = CursorImageStatus::default_named();
-            }
-            let cursor_visible = pointer_visible
-                && matches!(state.cursor_status, CursorImageStatus::Named(_));
-
             let scale = Scale::from(output.current_scale().fractional_scale());
-            let cursor_hotspot = if let CursorImageStatus::Surface(ref surface) = state.cursor_status {
-                compositor::with_states(surface, |states| {
-                    states
-                        .data_map
-                        .get::<Mutex<CursorImageAttributes>>()
-                        .unwrap()
-                        .lock()
-                        .unwrap()
-                        .hotspot
-                })
-            } else {
-                (0, 0).into()
-            };
             let cursor_pos = state.pointer.current_location();
-
-            pointer_element.set_status(if pointer_visible {
-                state.cursor_status.clone()
-            } else {
-                CursorImageStatus::Hidden
-            });
+            let cursor_hotspot = pointer_element.prepare(
+                &mut state.cursor_status,
+                pointer_visible,
+                output.current_scale().integer_scale(),
+                frame_target.into(),
+            );
             elements.extend(
                 pointer_element.render_elements(
                     &mut backend_data.renderer,
-                    (cursor_pos - cursor_hotspot.to_f64())
+                    (cursor_pos - cursor_hotspot)
                         .to_physical(scale)
                         .to_i32_round(),
                     scale,
@@ -485,7 +456,6 @@ pub fn run_x11() {
 
             #[cfg(feature = "debug")]
             state.backend_data.fps.tick();
-            window.set_cursor_visible(cursor_visible);
             profiling::finish_frame!();
         }
 

@@ -22,10 +22,13 @@ one to eight jobs. Set `CARGO_BUILD_JOBS=1 ./install.sh` to force a single job.
 ## Cursor and optional components
 
 LarpStation uses [Bibata Material Noir Light](../assets/cursors/README.md)
-at size 24. The installer reuses an existing copy or extracts the bundled
-theme into `state/icons/` for this checkout. No download is needed for
-the cursor. The session sets its own cursor environment and leaves GNOME
-preferences unchanged. Applications and games can supply their own pointers.
+at size 24. The installer keeps a private copy in `state/icons/` even when the
+theme is already installed in `~/.icons`. The session draws named Wayland
+cursors and supplies XWayland with the same theme and size. Flatpak apps
+launched from LarpStation receive read-only access to this cursor directory
+for that launch. GNOME preferences and persistent Flatpak overrides stay
+unchanged. Games and apps can still hide the pointer or draw a custom one.
+After updating, sign out and sign back in to load the new compositor.
 
 Run `./install.sh` in a terminal for individual prompts. The installer
 checks native commands, user and system Flatpaks, and Snaps before offering

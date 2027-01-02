@@ -10,6 +10,7 @@ use xcursor::{
 static FALLBACK_CURSOR_DATA: &[u8] = include_bytes!("../resources/cursor.rgba");
 
 pub struct Cursor {
+    name: String,
     theme: CursorTheme,
     size: u32,
     frames: HashMap<(CursorIcon, u32), Vec<Image>>,
@@ -24,9 +25,18 @@ impl Cursor {
             .unwrap_or(24);
         Self {
             theme: CursorTheme::load(&name),
+            name,
             size,
             frames: HashMap::new(),
         }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn size(&self) -> u32 {
+        self.size
     }
 
     /// Cache only the requested size, including all frames of animated cursors.

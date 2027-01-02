@@ -10,7 +10,6 @@ mod apps;
 mod capture;
 mod recording;
 mod display_settings;
-#[cfg(any(feature = "udev", feature = "xwayland"))]
 pub mod cursor;
 pub mod drawing;
 pub mod focus;

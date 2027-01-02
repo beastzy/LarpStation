@@ -337,6 +337,7 @@ impl<BackendData: Backend> SeatHandler for AnvilState<BackendData> {
     }
 }
 delegate_seat!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
+smithay::delegate_cursor_shape!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
 
 impl<BackendData: Backend> TabletSeatHandler for AnvilState<BackendData> {
     fn tablet_tool_image(&mut self, _tool: &TabletToolDescriptor, image: CursorImageStatus) {
@@ -693,6 +694,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         if BackendData::HAS_GESTURES {
             PointerGesturesState::new::<Self>(&dh);
         }
+        smithay::wayland::cursor_shape::CursorShapeManagerState::new::<Self>(&dh);
         TabletManagerState::new::<Self>(&dh);
         SecurityContextState::new::<Self, _>(&dh, |client| {
             client
@@ -794,7 +796,10 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let (xwayland, client) = match XWayland::spawn(
             &self.display_handle,
             None,
-            std::iter::empty::<(String, String)>(),
+            // XWayland starts with a cleared environment. Pass only the cursor settings.
+            ["XCURSOR_THEME", "XCURSOR_SIZE", "XCURSOR_PATH"]
+                .into_iter()
+                .filter_map(|key| std::env::var_os(key).map(|value| (key, value))),
             true,
             Stdio::null(),
             Stdio::null(),
@@ -828,7 +833,15 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
                         }
                     };
 
+                    // GTK X11 clients use XSETTINGS before falling back to libXcursor.
                     let mut cursor = Cursor::load();
+                    let settings = [
+                        ("Gtk/CursorThemeName".into(), cursor.name().to_owned().into()),
+                        ("Gtk/CursorThemeSize".into(), (cursor.size() as i32).into()),
+                    ];
+                    if let Err(error) = wm.set_xsettings(settings.into_iter()) {
+                        warn!(%error, "Could not publish XWayland cursor settings");
+                    }
                     let (_, image) = cursor.image(Default::default(), 1, Duration::ZERO);
                     if let Err(error) = wm.set_cursor(
                         &image.pixels_rgba,

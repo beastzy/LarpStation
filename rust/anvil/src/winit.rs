@@ -1,5 +1,5 @@
 use std::{
-    sync::{atomic::Ordering, Mutex},
+    sync::atomic::Ordering,
     time::{Duration, Instant},
 };
 
@@ -22,10 +22,7 @@ use smithay::{
         SwapBuffersError,
     },
     delegate_dmabuf,
-    input::{
-        keyboard::LedState,
-        pointer::{CursorImageAttributes, CursorImageStatus},
-    },
+    input::keyboard::LedState,
     output::{Mode, Output, PhysicalProperties, Subpixel},
     reexports::{
         calloop::EventLoop,
@@ -35,7 +32,6 @@ use smithay::{
     },
     utils::{IsAlive, Scale, Transform},
     wayland::{
-        compositor,
         dmabuf::{
             DmabufFeedback, DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier,
         },
@@ -259,7 +255,6 @@ pub fn run_winit() {
     let mut next_frame = Instant::now();
     let mut check_monitor_at = next_frame;
     state.backend_data.backend.window().set_cursor_visible(false);
-    let mut last_cursor_visible = Some(false);
     let mut last_submit: Option<Instant> = None;
     while state.running.load(Ordering::SeqCst) {
         let now = Instant::now();
@@ -299,22 +294,6 @@ pub fn run_winit() {
             let pointer_visible = state.pointer_recently_moved();
             let backend = &mut state.backend_data.backend;
 
-            // draw the cursor as relevant
-            // reset the cursor if the surface is no longer alive
-            let mut reset = false;
-            if let CursorImageStatus::Surface(ref surface) = state.cursor_status {
-                reset = !surface.alive();
-            }
-            if reset {
-                state.cursor_status = CursorImageStatus::default_named();
-            }
-            let cursor_visible = pointer_visible && matches!(state.cursor_status, CursorImageStatus::Named(_));
-            pointer_element.set_status(if pointer_visible {
-                state.cursor_status.clone()
-            } else {
-                CursorImageStatus::Hidden
-            });
-
             #[cfg(feature = "debug")]
             let fps = state.backend_data.fps.avg().round() as u32;
             #[cfg(feature = "debug")]
@@ -335,19 +314,12 @@ pub fn run_winit() {
             let dnd_icon = state.dnd_icon.as_ref();
 
             let scale = Scale::from(output.current_scale().fractional_scale());
-            let cursor_hotspot = if let CursorImageStatus::Surface(ref surface) = state.cursor_status {
-                compositor::with_states(surface, |states| {
-                    states
-                        .data_map
-                        .get::<Mutex<CursorImageAttributes>>()
-                        .unwrap()
-                        .lock()
-                        .unwrap()
-                        .hotspot
-                })
-            } else {
-                (0, 0).into()
-            };
+            let cursor_hotspot = pointer_element.prepare(
+                &mut state.cursor_status,
+                pointer_visible,
+                output.current_scale().integer_scale(),
+                frame_target.into(),
+            );
             let cursor_pos = state.pointer.current_location();
 
             #[cfg(feature = "debug")]
@@ -383,7 +355,7 @@ pub fn run_winit() {
                 elements.extend(
                     pointer_element.render_elements(
                         renderer,
-                        (cursor_pos - cursor_hotspot.to_f64())
+                        (cursor_pos - cursor_hotspot)
                             .to_physical(scale)
                             .to_i32_round(),
                         scale,
@@ -494,11 +466,6 @@ pub fn run_winit() {
                         state.home.observe_render_time(pressure, frame_period);
                     } else {
                         last_submit = None;
-                    }
-
-                    if last_cursor_visible != Some(cursor_visible) {
-                        backend.window().set_cursor_visible(cursor_visible);
-                        last_cursor_visible = Some(cursor_visible);
                     }
 
                     let states = render_output_result.states;

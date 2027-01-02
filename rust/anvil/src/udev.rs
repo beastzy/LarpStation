@@ -5,7 +5,7 @@ use std::{
     io,
     ops::Not,
     path::Path,
-    sync::{atomic::Ordering, Mutex, Once},
+    sync::{atomic::Ordering, Once},
     time::{Duration, Instant},
 };
 
@@ -43,7 +43,7 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
             damage::Error as OutputDamageTrackerError,
-            element::{memory::MemoryRenderBuffer, AsRenderElements, RenderElementStates},
+            element::{AsRenderElements, RenderElementStates},
             gles::GlesRenderer,
             multigpu::{gbm::GbmGlesBackend, GpuManager, MultiRenderer},
             sync::Interrupted,
@@ -63,7 +63,7 @@ use smithay::{
     },
     input::{
         keyboard::LedState,
-        pointer::{CursorIcon, CursorImageAttributes, CursorImageStatus},
+        pointer::CursorImageStatus,
     },
     output::{Mode as WlMode, Output, PhysicalProperties},
     reexports::{
@@ -83,9 +83,8 @@ use smithay::{
         },
         wayland_server::{backend::GlobalId, protocol::wl_surface, Display, DisplayHandle},
     },
-    utils::{DeviceFd, IsAlive, Logical, Monotonic, Point, Scale, Time, Transform},
+    utils::{DeviceFd, IsAlive, Logical, Monotonic, Point, Scale, Time},
     wayland::{
-        compositor,
         dmabuf::{DmabufFeedbackBuilder, DmabufGlobal, DmabufHandler, DmabufState, ImportNotifier},
         drm_lease::{
             DrmLease, DrmLeaseBuilder, DrmLeaseHandler, DrmLeaseRequest, DrmLeaseState, LeaseRejected,
@@ -138,11 +137,9 @@ pub struct UdevData {
     software_primary: bool,
     gpus: GpuManager<GbmGlesBackend<GlesRenderer, DrmDeviceFd>>,
     backends: HashMap<DrmNode, BackendData>,
-    pointer_images: HashMap<(CursorIcon, i32, usize), MemoryRenderBuffer>,
     pointer_element: PointerElement,
     #[cfg(feature = "debug")]
     fps_texture: Option<MultiTexture>,
-    pointer_image: crate::cursor::Cursor,
     debug_flags: DebugFlags,
     keyboards: Vec<smithay::reexports::input::Device>,
 }
@@ -342,8 +339,6 @@ pub fn run_udev() -> Result<(), String> {
         software_primary: false,
         gpus,
         backends: HashMap::new(),
-        pointer_image: crate::cursor::Cursor::load(),
-        pointer_images: HashMap::new(),
         pointer_element: PointerElement::default(),
         #[cfg(feature = "debug")]
         fps_texture: None,
@@ -1785,32 +1780,6 @@ impl AnvilState<UdevData> {
         }
         .unwrap();
 
-        let pointer_image = pointer_visible.then(|| {
-            let shape = match self.cursor_status {
-                CursorImageStatus::Named(shape) => shape,
-                _ => CursorIcon::Default,
-            };
-            let scale = output.current_scale().integer_scale().max(1);
-            let (index, frame) = self.backend_data.pointer_image.image(
-                shape, scale as u32, self.clock.now().into(),
-            );
-            let buffer = self.backend_data.pointer_images.entry((shape, scale, index)).or_insert_with(|| {
-                MemoryRenderBuffer::from_slice(
-                    &frame.pixels_rgba,
-                    Fourcc::Argb8888,
-                    (frame.width as i32, frame.height as i32),
-                    scale,
-                    Transform::Normal,
-                    None,
-                )
-            });
-            let hotspot = Point::from((
-                f64::from(frame.xhot) / f64::from(scale),
-                f64::from(frame.yhot) / f64::from(scale),
-            ));
-            (buffer.clone(), hotspot)
-        });
-
         let primary_output = self.space.outputs().next() == Some(&output);
         let greeter_entrance =
             self.backend_data.login.as_ref().is_some_and(|login| login.wallpaper.is_none())
@@ -1830,7 +1799,8 @@ impl AnvilState<UdevData> {
             &self.space,
             &output,
             self.pointer.current_location(),
-            pointer_image.as_ref(),
+            pointer_visible,
+            self.clock.now().into(),
             &mut self.backend_data.pointer_element,
             &self.dnd_icon,
             &mut self.cursor_status,
@@ -2009,7 +1979,8 @@ fn render_surface<'a>(
     space: &Space<WindowElement>,
     output: &Output,
     pointer_location: Point<f64, Logical>,
-    pointer_image: Option<&(MemoryRenderBuffer, Point<f64, Logical>)>,
+    pointer_visible: bool,
+    cursor_time: Duration,
     pointer_element: &mut PointerElement,
     dnd_icon: &Option<DndIcon>,
     cursor_status: &mut CursorImageStatus,
@@ -2027,42 +1998,13 @@ fn render_surface<'a>(
     let mut custom_elements: Vec<CustomRenderElements<_>> = Vec::new();
 
     if output_geometry.to_f64().contains(pointer_location) {
-        let cursor_hotspot = if let CursorImageStatus::Surface(ref surface) = cursor_status {
-            compositor::with_states(surface, |states| {
-                states
-                    .data_map
-                    .get::<Mutex<CursorImageAttributes>>()
-                    .unwrap()
-                    .lock()
-                    .unwrap()
-                    .hotspot
-            }).to_f64()
-        } else {
-            pointer_image.map(|(_, hotspot)| *hotspot).unwrap_or_default()
-        };
+        let cursor_hotspot = pointer_element.prepare(
+            cursor_status,
+            pointer_visible,
+            output.current_scale().integer_scale(),
+            cursor_time,
+        );
         let cursor_pos = pointer_location - output_geometry.loc.to_f64();
-
-        if let Some((image, _)) = pointer_image {
-            pointer_element.set_buffer(image.clone());
-        }
-
-        // draw the cursor as relevant
-        {
-            // reset the cursor if the surface is no longer alive
-            let mut reset = false;
-            if let CursorImageStatus::Surface(ref surface) = *cursor_status {
-                reset = !surface.alive();
-            }
-            if reset {
-                *cursor_status = CursorImageStatus::default_named();
-            }
-
-            pointer_element.set_status(if pointer_image.is_some() {
-                cursor_status.clone()
-            } else {
-                CursorImageStatus::Hidden
-            });
-        }
 
         custom_elements.extend(
             pointer_element.render_elements(

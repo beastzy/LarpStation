@@ -409,7 +409,7 @@ impl<BackendData: Backend> AnvilState<BackendData> {
                 hide_home,
             } => {
                 let mut command = self.client_command(&program);
-                command.args(arguments);
+                crate::apps::client_args(&mut command, &arguments, &self.home.root);
                 match command.spawn() {
                     Ok(mut child) => {
                         if hide_home {

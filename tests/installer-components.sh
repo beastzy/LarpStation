@@ -99,12 +99,27 @@ touch "$root/themes/larp-in/controller/libps5wccontroller.so"
 test -z "$(status)"
 printf 'SDDM\nLarp-In\n' > "$root/larp-in/managers"
 test "$(status)" = "$(printf 'larp-in\nselected')"
-# Offline cursor installation and a second run with the theme already available.
+# A host-only cursor is invisible to Flatpak. An existing theme with only
+# scalable artwork must not cause the private Xcursor install to be skipped.
+theme=Bibata-Material-Noir-Light
+mkdir -p "$HOME/.icons/$theme/cursors" "$XDG_DATA_HOME/icons/$theme/cursors_scalable"
+printf 'host cursor' > "$HOME/.icons/$theme/cursors/default"
 run() { "$@"; }
 dry_run=false
 install_cursor
 test -r "$root/state/icons/Bibata-Material-Noir-Light/cursors/default"
 test -r "$root/state/icons/Bibata-Material-Noir-Light/cursors_scalable/left_ptr/left_ptr.svg"
+test "$(cat "$HOME/.icons/$theme/cursors/default")" = "host cursor"
+test ! -e "$XDG_DATA_HOME/icons/$theme/cursors"
+for alias in Adwaita default; do
+    for shape in left_ptr hand2 xterm ew-resize; do
+        test "$root/state/icons/$alias/cursors/$shape" -ef "$root/state/icons/$theme/cursors/$shape"
+    done
+done
+# Upgrades from an existing private installation only need missing aliases.
+rm "$root/state/icons/Adwaita/cursors"
+install_cursor
+test -r "$root/state/icons/Adwaita/cursors/default"
 run() { exit 1; }
 install_cursor
 printf '%s\n' 'Optional component checks passed.'
